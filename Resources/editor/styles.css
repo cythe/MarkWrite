@@ -1,30 +1,64 @@
-/* MarkWrite 编辑器样式（ProseMirror 版）：只管文书本身的排版，
-   页面外壳、滚动容器、高亮/公式/图表分别由 vendor 里的资源负责 */
+/* MarkWrite 编辑器样式（ProseMirror 版）
+   主题配色要和 WPF 侧 Services/ThemePalette.cs 对齐：宿主通过 setPrefs 把主题名、
+   字号、页宽、正文字体、代码字体发过来，这里落成 CSS 变量。
+   github=简约 / night=夜间 / paper=纸张 / solarized=日光 */
 
 :root {
-  --text: #2b2b2e;
-  --text-strong: #111114;
-  --text-muted: #8a8a94;
-  --border: #e4e4e8;
   --bg: #ffffff;
-  --bg-page: #f7f7f8;
-  --bg-code: #f6f6f8;
-  --accent: #3a6ff2;
+  --panel: #ffffff;
+  --sub: #f3f4f6;
+  --fg: #202124;
+  --fg-muted: #767676;
+  --line: #e3e4e6;
+  --accent: #0969da;
+  --accent-soft: #e8f0fe;
+  --hover: #efefef;
+  --code-bg: #f6f7f9;
+
   --font-body: "Segoe UI", "Microsoft YaHei", -apple-system, sans-serif;
   --font-mono: "Cascadia Mono", "Consolas", "SFMono-Regular", monospace;
+  --font-size: 16px;
   --page-width: 780px;
   --page-pad-x: 56px;
 }
 
-html.dark {
-  --text: #d6d6dc;
-  --text-strong: #f2f2f6;
-  --text-muted: #8b8b96;
-  --border: #33333a;
-  --bg: #1e1e22;
-  --bg-page: #16161a;
-  --bg-code: #26262c;
-  --accent: #6f9bff;
+html[data-theme="night"] {
+  --bg: #1B1D21;
+  --panel: #1F2226;
+  --sub: #26292E;
+  --fg: #D8D8D8;
+  --fg-muted: #8B8F96;
+  --line: #2E3238;
+  --accent: #6CB6FF;
+  --accent-soft: #22303D;
+  --hover: #2A2E34;
+  --code-bg: #24272c;
+}
+
+html[data-theme="paper"] {
+  --bg: #F4ECD8;
+  --panel: #F4ECD8;
+  --sub: #EFE5CD;
+  --fg: #2C2720;
+  --fg-muted: #8A7D64;
+  --line: #DDD0B3;
+  --accent: #8A6A3B;
+  --accent-soft: #E7DAC0;
+  --hover: #EADFC7;
+  --code-bg: #EFE5CD;
+}
+
+html[data-theme="solarized"] {
+  --bg: #FDF6E3;
+  --panel: #FDF6E3;
+  --sub: #F5EEDB;
+  --fg: #073642;
+  --fg-muted: #93A1A1;
+  --line: #E3D9C0;
+  --accent: #268BD2;
+  --accent-soft: #E4EDE8;
+  --hover: #F0E8D2;
+  --code-bg: #F5EEDB;
 }
 
 * { box-sizing: border-box; }
@@ -32,30 +66,37 @@ html.dark {
 html, body {
   margin: 0;
   height: 100%;
-  background: var(--bg-page);
-  color: var(--text);
+  /* 页面底色 = 宿主给的 Bg：编辑区和外面窗口同一个颜色，
+     不会再出现"编辑区外面套了一圈框"的观感 */
+  background: var(--bg);
+  color: var(--fg);
   font-family: var(--font-body);
-  font-size: 16px;
+  font-size: var(--font-size);
   line-height: 1.72;
 }
 
+/* 正文列：只有留白，没有背景块、没有边框 */
 #page {
   max-width: calc(var(--page-width) + var(--page-pad-x) * 2);
   margin: 0 auto;
-  min-height: 100%;
-  padding: 36px var(--page-pad-x) 240px;
-  background: var(--bg);
+  padding: 32px var(--page-pad-x) 220px;
+  background: transparent;
 }
 
 #editor { outline: none; }
-#editor:focus-within { outline: none; }
+#editor:focus { outline: none; }
+/* Chrome 会给获得焦点的 contenteditable 画一圈 1px 的 focus 框，
+   看着就像编辑区外面套了个框 —— 我们的焦点态不需要它 */
+#editor .ProseMirror,
+#editor .ProseMirror:focus,
+#editor .ProseMirror:focus-visible { outline: none; }
 
 /* ---------- 正文 ---------- */
 #editor p { margin: 0 0 .72em; }
 
 #editor h1, #editor h2, #editor h3,
 #editor h4, #editor h5, #editor h6 {
-  color: var(--text-strong);
+  color: var(--fg);
   line-height: 1.35;
   margin: 1.05em 0 .5em;
   font-weight: 700;
@@ -65,15 +106,15 @@ html, body {
 #editor h3 { font-size: 1.32em; }
 #editor h4 { font-size: 1.14em; }
 #editor h5 { font-size: 1.03em; font-weight: 600; }
-#editor h6 { font-size: .96em; color: var(--text-muted); font-weight: 600; }
+#editor h6 { font-size: .96em; color: var(--fg-muted); font-weight: 600; }
 
 #editor ul, #editor ol { margin: .18em 0 .3em; padding-left: 1.9em; }
 #editor li { margin: .12em 0; }
 #editor li > p { margin: 0 0 .35em; }
 #editor li > p:last-child { margin-bottom: 0; }
-#editor ul li::marker { color: var(--text-muted); }
+#editor ul li::marker { color: var(--fg-muted); }
 
-/* 任务项：勾选框和正文同一行 */
+/* 任务项 */
 #editor li.task { list-style: none; margin-left: -1.45em; }
 #editor li.task > input[type="checkbox"] {
   margin: 0 .5em 0 0;
@@ -88,26 +129,26 @@ html, body {
 #editor blockquote {
   margin: .6em 0;
   padding: .1em 0 .1em 1em;
-  /* 竖线要看得见：--border 太淡，压在白底上几乎不可见 */
-  border-left: 3px solid rgba(138, 138, 148, .45);
-  color: var(--text-muted);
+  /* 用 fg-muted 混出来的颜色：比 --line 明显，又不会抢正文 */
+  border-left: 3px solid color-mix(in srgb, var(--fg-muted) 55%, transparent);
+  color: var(--fg-muted);
 }
-html.dark #editor blockquote { border-left-color: rgba(200, 200, 210, .35); }
+
 #editor blockquote p { margin: .3em 0; }
 
-#editor hr { border: none; border-top: 1px solid var(--border); margin: 1.6em 0; }
+#editor hr { border: none; border-top: 1px solid var(--line); margin: 1.6em 0; }
 
 #editor code {
   font-family: var(--font-mono);
   font-size: .875em;
-  background: var(--bg-code);
+  background: var(--code-bg);
   padding: .12em .35em;
   border-radius: 4px;
 }
 
 #editor pre {
-  background: var(--bg-code);
-  border: 1px solid var(--border);
+  background: var(--code-bg);
+  border: 1px solid var(--line);
   border-radius: 7px;
   padding: 1em 1.15em;
   overflow-x: auto;
@@ -116,32 +157,48 @@ html.dark #editor blockquote { border-left-color: rgba(200, 200, 210, .35); }
   font-size: .875em;
   line-height: 1.62;
 }
-#editor pre code { background: none; padding: 0; font-size: 1em; }
+#editor pre code { background: none; padding: 0; font-size: 1em; font-family: var(--font-mono); }
 
 #editor img { max-width: 100%; border-radius: 4px; }
 
 #editor a { color: var(--accent); text-decoration: none; }
 #editor a:hover { text-decoration: underline; }
 
-/* 表格先按原文只读展示（真表格后面接 prosemirror-tables） */
-#editor .table-raw {
-  font-family: var(--font-mono);
-  font-size: .82em;
-  white-space: pre;
-  overflow-x: auto;
-  background: var(--bg-code);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: .7em .9em;
-  margin: .8em 0;
-  color: var(--text-muted);
-}
+/* 表格：原文存在节点里，这里渲染成真表格（只读） */
+#editor .table-render { margin: .9em 0; overflow-x: auto; }
+#editor .table-render table { border-collapse: collapse; font-size: .95em; min-width: 40%; }
+#editor .table-render th,
+#editor .table-render td { border: 1px solid var(--line); padding: .38em .7em; text-align: left; }
+#editor .table-render th { background: var(--sub); font-weight: 600; }
 
-/* ProseMirror 的选中态 */
+/* ProseMirror 选中态 */
 .ProseMirror-selectednode { outline: 2px solid var(--accent); border-radius: 4px; }
 
-/* 打印 / 导出 PDF：去掉外壳留白 */
+/* ---------- 源码视图 ---------- */
+#source {
+  display: none;
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 32px var(--page-pad-x);
+  border: none;
+  outline: none;
+  resize: none;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: calc(var(--font-size) * .94);
+  line-height: 1.7;
+  tab-size: 4;
+}
+html[data-mode="source"] #page { display: none; }
+html[data-mode="source"] #source { display: block; }
+
+/* 打印 / 导出 PDF */
 @media print {
   html, body { background: #fff; }
   #page { max-width: none; padding: 0; }
+  #source { display: none !important; }
 }

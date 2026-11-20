@@ -17,7 +17,7 @@ import { splitListItem, liftListItem, sinkListItem } from 'prosemirror-schema-li
 import { history, undo, redo } from 'prosemirror-history';
 import { inputRules, wrappingInputRule, textblockTypeInputRule } from 'prosemirror-inputrules';
 import { schema, isTask } from './schema.js';
-import { parseMarkdown, serializeMarkdown, IND } from './md.js';
+import { parseMarkdown, serializeMarkdown, renderTableHTML, IND } from './md.js';
 
 const editorEl = document.getElementById('editor');
 const S = {
@@ -136,6 +136,7 @@ function buildPlugins() {
     'Mod-z': undo,
     'Mod-y': redo,
     'Mod-Shift-z': redo,
+    'Mod-/': () => { toggleSource(); return true; },
     'Mod-a': (state, dispatch) => {
       // 用 AllSelection：直接 TextSelection.create(doc, 0, size) 的两个端点不在行内内容上，
       // 会报 "endpoint not pointing into a node with inline content"
@@ -194,6 +195,15 @@ function codeView(node) {
   return { dom: pre };
 }
 
+/* 表格：节点里存的是 GFM 原文，这里渲染成真表格（只读，保证往返一字不改） */
+function tableView(node) {
+  const wrap = document.createElement('div');
+  wrap.className = 'table-render';
+  wrap.setAttribute('data-table-raw', '1');
+  wrap.innerHTML = renderTableHTML(node.attrs.raw);
+  return { dom: wrap };
+}
+
 const view = new EditorView(editorEl, {
   state: EditorState.create({
     doc: parseMarkdown(''),
@@ -201,6 +211,7 @@ const view = new EditorView(editorEl, {
   }),
   nodeViews: {
     code_block: (node) => codeView(node),
+    table_raw: (node) => tableView(node),
   },
   // 纯文本粘贴按 markdown 解析成块。这里不用 clipboardTextParser + replaceSelection：
   // PM 的 Fitter 会把"闭合切片"拆开，第一块的内容被并进当前段落（文本混进正文里）。
@@ -283,6 +294,80 @@ function setDoc(md) {
   requestAnimationFrame(() => view.focus());
 }
 
+/* ---------------- 主题 / 字号 / 页宽 ---------------- */
+
+function applyPrefs(m) {
+  const root = document.documentElement;
+  const theme = (m.theme || S.theme || 'github').toLowerCase();
+  S.theme = theme;
+  root.setAttribute('data-theme', theme);
+  root.classList.toggle('dark', theme === 'night');
+  if (m.fontSize) root.style.setProperty('--font-size', m.fontSize + 'px');
+  if (m.pageWidth) root.style.setProperty('--page-width', m.pageWidth + 'px');
+  if (m.bookFont) root.style.setProperty('--font-body', `"${m.bookFont}", "Microsoft YaHei", sans-serif`);
+  if (m.codeFont) root.style.setProperty('--font-mono', `"${m.codeFont}", Consolas, monospace`);
+}
+
+/* ---------------- 源码视图 ----------------
+   所见即所得和源码之间切换：进源码时把当前 markdown 灌进 textarea，
+   切回来时重新解析。两边都以"文本"为交接点，不需要两套模型。 */
+
+let sourceEl = null;
+function ensureSourceEl() {
+  if (sourceEl) return sourceEl;
+  sourceEl = document.createElement('textarea');
+  sourceEl.id = 'source';
+  sourceEl.spellcheck = false;
+  sourceEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const el = sourceEl;
+      const p0 = el.selectionStart;
+      el.setRangeText('    ', p0, el.selectionEnd, 'end');
+    } else if (e.key === 'Escape' || ((e.ctrlKey || e.metaKey) && e.key === '/')) {
+      e.preventDefault();
+      toggleSource();
+    }
+  });
+  document.body.appendChild(sourceEl);
+  return sourceEl;
+}
+
+function inSourceMode() {
+  return document.documentElement.getAttribute('data-mode') === 'source';
+}
+
+/* 切换时保住阅读位置：按"滚动比例"换算，两边的排版差异不会让人迷路 */
+function scrollRatioOf(el) {
+  const max = Math.max(1, el.scrollHeight - el.clientHeight);
+  return el.scrollTop / max;
+}
+function applyScrollRatio(el, ratio) {
+  const max = Math.max(0, el.scrollHeight - el.clientHeight);
+  el.scrollTop = max * ratio;
+}
+
+function toggleSource() {
+  const root = document.documentElement;
+  if (!inSourceMode()) {
+    const ratio = scrollRatioOf(document.scrollingElement || document.documentElement);
+    ensureSourceEl().value = currentMarkdown();
+    root.setAttribute('data-mode', 'source');
+    sourceEl.focus();
+    sourceEl.scrollTop = 0;
+    applyScrollRatio(sourceEl, ratio);
+    post({ type: 'mode', mode: 'source' });
+  } else {
+    const ratio = scrollRatioOf(sourceEl);
+    const text = sourceEl.value;
+    root.setAttribute('data-mode', 'wysiwyg');
+    setDoc(text);
+    applyScrollRatio(document.scrollingElement || document.documentElement, ratio);
+    post({ type: 'mode', mode: 'wysiwyg' });
+    post({ type: 'change', md: currentMarkdown(), dirty: true });
+  }
+}
+
 /* ---------------- 宿主 → 页面 ---------------- */
 
 function onHost(msg) {
@@ -326,15 +411,11 @@ function onHost(msg) {
     }
     case 'setPrefs':
     case 'setTheme': {
-      const theme = m.theme || 'light';
-      S.theme = theme;
-      document.documentElement.classList.toggle('dark', theme === 'dark');
+      applyPrefs(m);
       break;
     }
     case 'toggleSource':
-      // 还没做源码态：先如实告诉宿主，让它别把按钮状态改乱
-      post({ type: 'toast', text: '迁移中：源码视图还没接' });
-      post({ type: 'mode', mode: 'wysiwyg' });
+      toggleSource();
       break;
     case 'printMode':
       document.body.classList.toggle('print', !!m.on);
@@ -363,6 +444,8 @@ window.addEventListener('scroll', () => {
 
 /* 调试/测试入口 */
 window.MW = {
+  prefs: (m) => applyPrefs(m),
+  toggleSource: () => toggleSource(),
   toMarkdown: () => currentMarkdown(),
   pm: { TextSelection },
   loadText: (md) => setDoc(md),

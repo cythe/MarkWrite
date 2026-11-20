@@ -103,6 +103,12 @@ export function parseMarkdown(text) {
   return tr.doc;
 }
 
+/* 把一段 GFM 表格原文渲染成 <table>（只读展示用）。
+   原文仍然原样保存在 table_raw.raw 里，序列化时按原文写回，不动一个字符。 */
+export function renderTableHTML(raw) {
+  return mdBase.render(String(raw || ''));
+}
+
 /* ---------------- 序列化 ---------------- */
 
 const wrap = (mark, text) => `${mark}${text}${mark}`;

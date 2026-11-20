@@ -19701,6 +19701,9 @@
     }
     return tr.doc;
   }
+  function renderTableHTML(raw) {
+    return mdBase.render(String(raw || ""));
+  }
   var wrap2 = (mark, text2) => `${mark}${text2}${mark}`;
   function inline2(node) {
     let out = "";
@@ -19912,6 +19915,10 @@
       "Mod-z": undo,
       "Mod-y": redo,
       "Mod-Shift-z": redo,
+      "Mod-/": () => {
+        toggleSource();
+        return true;
+      },
       "Mod-a": (state, dispatch) => {
         if (dispatch) dispatch(state.tr.setSelection(new AllSelection(state.doc)));
         return true;
@@ -19962,13 +19969,21 @@
     }
     return { dom: pre };
   }
+  function tableView(node) {
+    const wrap3 = document.createElement("div");
+    wrap3.className = "table-render";
+    wrap3.setAttribute("data-table-raw", "1");
+    wrap3.innerHTML = renderTableHTML(node.attrs.raw);
+    return { dom: wrap3 };
+  }
   var view = new EditorView(editorEl, {
     state: EditorState.create({
       doc: parseMarkdown(""),
       plugins: buildPlugins()
     }),
     nodeViews: {
-      code_block: (node) => codeView(node)
+      code_block: (node) => codeView(node),
+      table_raw: (node) => tableView(node)
     },
     // 纯文本粘贴按 markdown 解析成块。这里不用 clipboardTextParser + replaceSelection：
     // PM 的 Fitter 会把"闭合切片"拆开，第一块的内容被并进当前段落（文本混进正文里）。
@@ -20042,6 +20057,68 @@
     post({ type: "outlineNow", outline: outlineOf(doc3) });
     requestAnimationFrame(() => view.focus());
   }
+  function applyPrefs(m) {
+    const root = document.documentElement;
+    const theme = (m.theme || S.theme || "github").toLowerCase();
+    S.theme = theme;
+    root.setAttribute("data-theme", theme);
+    root.classList.toggle("dark", theme === "night");
+    if (m.fontSize) root.style.setProperty("--font-size", m.fontSize + "px");
+    if (m.pageWidth) root.style.setProperty("--page-width", m.pageWidth + "px");
+    if (m.bookFont) root.style.setProperty("--font-body", `"${m.bookFont}", "Microsoft YaHei", sans-serif`);
+    if (m.codeFont) root.style.setProperty("--font-mono", `"${m.codeFont}", Consolas, monospace`);
+  }
+  var sourceEl = null;
+  function ensureSourceEl() {
+    if (sourceEl) return sourceEl;
+    sourceEl = document.createElement("textarea");
+    sourceEl.id = "source";
+    sourceEl.spellcheck = false;
+    sourceEl.addEventListener("keydown", (e) => {
+      if (e.key === "Tab") {
+        e.preventDefault();
+        const el = sourceEl;
+        const p0 = el.selectionStart;
+        el.setRangeText("    ", p0, el.selectionEnd, "end");
+      } else if (e.key === "Escape" || (e.ctrlKey || e.metaKey) && e.key === "/") {
+        e.preventDefault();
+        toggleSource();
+      }
+    });
+    document.body.appendChild(sourceEl);
+    return sourceEl;
+  }
+  function inSourceMode() {
+    return document.documentElement.getAttribute("data-mode") === "source";
+  }
+  function scrollRatioOf(el) {
+    const max = Math.max(1, el.scrollHeight - el.clientHeight);
+    return el.scrollTop / max;
+  }
+  function applyScrollRatio(el, ratio) {
+    const max = Math.max(0, el.scrollHeight - el.clientHeight);
+    el.scrollTop = max * ratio;
+  }
+  function toggleSource() {
+    const root = document.documentElement;
+    if (!inSourceMode()) {
+      const ratio = scrollRatioOf(document.scrollingElement || document.documentElement);
+      ensureSourceEl().value = currentMarkdown();
+      root.setAttribute("data-mode", "source");
+      sourceEl.focus();
+      sourceEl.scrollTop = 0;
+      applyScrollRatio(sourceEl, ratio);
+      post({ type: "mode", mode: "source" });
+    } else {
+      const ratio = scrollRatioOf(sourceEl);
+      const text2 = sourceEl.value;
+      root.setAttribute("data-mode", "wysiwyg");
+      setDoc(text2);
+      applyScrollRatio(document.scrollingElement || document.documentElement, ratio);
+      post({ type: "mode", mode: "wysiwyg" });
+      post({ type: "change", md: currentMarkdown(), dirty: true });
+    }
+  }
   function onHost(msg) {
     const m = typeof msg === "string" ? JSON.parse(msg) : msg;
     if (!m || !m.cmd) return;
@@ -20083,14 +20160,11 @@
       }
       case "setPrefs":
       case "setTheme": {
-        const theme = m.theme || "light";
-        S.theme = theme;
-        document.documentElement.classList.toggle("dark", theme === "dark");
+        applyPrefs(m);
         break;
       }
       case "toggleSource":
-        post({ type: "toast", text: "\u8FC1\u79FB\u4E2D\uFF1A\u6E90\u7801\u89C6\u56FE\u8FD8\u6CA1\u63A5" });
-        post({ type: "mode", mode: "wysiwyg" });
+        toggleSource();
         break;
       case "printMode":
         document.body.classList.toggle("print", !!m.on);
@@ -20113,6 +20187,8 @@
     }, 150);
   });
   window.MW = {
+    prefs: (m) => applyPrefs(m),
+    toggleSource: () => toggleSource(),
     toMarkdown: () => currentMarkdown(),
     pm: { TextSelection },
     loadText: (md2) => setDoc(md2),

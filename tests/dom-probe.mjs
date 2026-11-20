@@ -69,9 +69,14 @@ const out = await ev(`(() => {
     const el = document.querySelector(sel);
     if (!el) return 'selector not found: ' + sel;
     const cs = getComputedStyle(el);
-    return { tag: el.tagName, html: el.outerHTML.slice(0, 200),
-      borderLeft: cs.borderLeftWidth + ' ' + cs.borderLeftStyle + ' ' + cs.borderLeftColor,
-      paddingLeft: cs.paddingLeft, color: cs.color, margin: cs.margin };
+    const r = el.getBoundingClientRect();
+    return { tag: el.tagName, cls: el.className, rect: { left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) },
+      paddingLeft: cs.paddingLeft, margin: cs.margin,
+      border: cs.borderWidth + ' ' + cs.borderStyle + ' ' + cs.borderColor,
+      outline: cs.outlineWidth + ' ' + cs.outlineStyle + ' ' + cs.outlineColor + ' offset=' + cs.outlineOffset,
+      focused: document.activeElement === el,
+      activeEl: document.activeElement && (document.activeElement.className || document.activeElement.tagName),
+      scrollX: window.scrollX, innerWidth: window.innerWidth };
   }
   const all = [...document.querySelectorAll('#editor *')];
   const hit = all.find((e) => e.children.length === 0 && e.textContent.includes(needle)) || all.find((e) => e.textContent.includes(needle));

@@ -53,6 +53,12 @@ const send = (method, params = {}) => new Promise((res, rej) => {
 
 await send('Page.enable');
 await sleep(1200);
+if (process.env.SHOT_EVAL) {
+  const r = await send('Runtime.evaluate', { expression: process.env.SHOT_EVAL, returnByValue: true, awaitPromise: true });
+  if (r.exceptionDetails) console.log('SHOT_EVAL 出错:', JSON.stringify(r.exceptionDetails.exception));
+  else console.log('SHOT_EVAL 结果:', JSON.stringify(r.result.value));
+  await sleep(500);
+}
 if (process.env.SHOT_SCROLL) {
   await send('Runtime.evaluate', { expression: `window.scrollTo(0, ${+process.env.SHOT_SCROLL})` });
   await sleep(400);
