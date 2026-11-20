@@ -273,6 +273,58 @@ function buildPlugins() {
     tableArrowsPlugin, tableEditing()];
 }
 
+/* ---------------- 图片 ----------------
+   markdown 里存的是相对路径（assets/xxx.png），显示时要换成宿主注册的
+   mw-img://local/<绝对路径>，否则 WebView 里请求的是 https://app.local/assets/xxx.png，必然 404。 */
+function absImagePath(src) {
+  if (!src) return '';
+  const low = src.toLowerCase();
+  if (low.startsWith('http:') || low.startsWith('https:') || low.startsWith('data:')
+    || low.startsWith('mw-img:') || low.startsWith('file:') || low.startsWith('blob:')) return src;
+
+  const BS = String.fromCharCode(92);
+  let dir = (S.docDir || '').split(BS).join('/');
+  while (dir.endsWith('/')) dir = dir.slice(0, -1);
+  if (!dir) return src;
+
+  let raw = src.split(BS).join('/');
+  if (raw.startsWith('/')) raw = raw.slice(1);
+  const joined = dir + '/' + raw;
+  const out = [];
+  for (const seg of joined.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') { if (out.length > 1) out.pop(); continue; }
+    out.push(seg);
+  }
+  const abs = out.join('/');
+  if (/^[a-zA-Z]:/.test(abs)) return 'mw-img://local/' + abs;
+  return 'mw-img://local/' + encodeURI(abs);
+}
+
+function imageView(node) {
+  const img = document.createElement('img');
+  img.className = 'md-image';
+  const sync = (nd, first) => {
+    img.alt = nd.attrs.alt || '';
+    if (nd.attrs.title) img.title = nd.attrs.title;
+    const want = absImagePath(nd.attrs.src || '');
+    if (first || img.getAttribute('src') !== want) img.setAttribute('src', want);
+    img.setAttribute('data-src', nd.attrs.src || '');
+  };
+  sync(node, true);
+  img.addEventListener('error', () => img.classList.add('broken'));
+  img.addEventListener('load', () => img.classList.remove('broken'));
+  return {
+    dom: img,
+    update(nd) {
+      if (nd.type !== node.type) return false;
+      sync(nd, false);
+      return true;
+    },
+    ignoreMutation() { return true; },
+  };
+}
+
 /* ---------------- 公式（KaTeX） ----------------
    原子节点，渲染成 KaTeX；双击就地改 LaTeX 原文，回车应用、Esc 取消。
    和代码块的语言输入框同一个套路：输入框长在节点上，keydown 不外泄。 */
@@ -776,6 +828,7 @@ const view = new EditorView(editorEl, {
   }),
   nodeViews: {
     code_block: (node, view, getPos) => codeView(node, view, getPos),
+    image: (node) => imageView(node),
     math_inline: (node, view, getPos) => mathView(node, view, getPos, false),
     math_block: (node, view, getPos) => mathView(node, view, getPos, true),
     // table_raw 只在"表格原文解析不出来"时兜底显示
@@ -787,6 +840,15 @@ const view = new EditorView(editorEl, {
   handlePaste(view, event) {
     const cd = event.clipboardData;
     if (!cd) return false;
+    // 剪贴板里的图片文件：交给宿主存成 assets/xxx.png 再回插
+    const files = cd.files ? Array.from(cd.files) : [];
+    const imgFile = files.find((f) => (f.type || '').indexOf('image/') === 0);
+    if (imgFile) {
+      const reader = new FileReader();
+      reader.onload = () => post({ type: 'imagePaste', dataUrl: String(reader.result || '') });
+      reader.readAsDataURL(imgFile);
+      return true;
+    }
     const text = cd.getData('text/plain');
     if (!text) return false;
     if (cd.getData('text/html')) return false;      // 有 HTML 的粘贴交给默认逻辑
@@ -983,6 +1045,7 @@ function onHost(msg) {
       }
       break;
     case 'insertImage': {
+      if (m.docDir) S.docDir = m.docDir;
       const src = m.path ? (m.path.startsWith('http') || m.path.startsWith('data:') ? m.path : m.path) : '';
       if (src) {
         const node = schema.nodes.image.create({ src, alt: '', title: null });

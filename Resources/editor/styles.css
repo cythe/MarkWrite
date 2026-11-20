@@ -453,3 +453,18 @@ html[data-theme="night"] { color-scheme: dark; }
   font-family: var(--font-mono);
   padding: 4px 2px;
 }
+
+/* ---------- 图片 ---------- */
+#editor img.md-image {
+  max-width: 100%;
+  height: auto;
+  border-radius: 4px;
+  display: block;
+  margin: .6em 0;
+}
+#editor img.md-image.broken {
+  min-height: 2em;
+  min-width: 8em;
+  outline: 1px dashed var(--line);
+  background: var(--sub);
+}

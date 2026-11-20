@@ -21487,6 +21487,55 @@
       tableEditing()
     ];
   }
+  function absImagePath(src) {
+    if (!src) return "";
+    const low = src.toLowerCase();
+    if (low.startsWith("http:") || low.startsWith("https:") || low.startsWith("data:") || low.startsWith("mw-img:") || low.startsWith("file:") || low.startsWith("blob:")) return src;
+    const BS = String.fromCharCode(92);
+    let dir = (S.docDir || "").split(BS).join("/");
+    while (dir.endsWith("/")) dir = dir.slice(0, -1);
+    if (!dir) return src;
+    let raw = src.split(BS).join("/");
+    if (raw.startsWith("/")) raw = raw.slice(1);
+    const joined = dir + "/" + raw;
+    const out = [];
+    for (const seg of joined.split("/")) {
+      if (!seg || seg === ".") continue;
+      if (seg === "..") {
+        if (out.length > 1) out.pop();
+        continue;
+      }
+      out.push(seg);
+    }
+    const abs = out.join("/");
+    if (/^[a-zA-Z]:/.test(abs)) return "mw-img://local/" + abs;
+    return "mw-img://local/" + encodeURI(abs);
+  }
+  function imageView(node) {
+    const img = document.createElement("img");
+    img.className = "md-image";
+    const sync = (nd, first) => {
+      img.alt = nd.attrs.alt || "";
+      if (nd.attrs.title) img.title = nd.attrs.title;
+      const want = absImagePath(nd.attrs.src || "");
+      if (first || img.getAttribute("src") !== want) img.setAttribute("src", want);
+      img.setAttribute("data-src", nd.attrs.src || "");
+    };
+    sync(node, true);
+    img.addEventListener("error", () => img.classList.add("broken"));
+    img.addEventListener("load", () => img.classList.remove("broken"));
+    return {
+      dom: img,
+      update(nd) {
+        if (nd.type !== node.type) return false;
+        sync(nd, false);
+        return true;
+      },
+      ignoreMutation() {
+        return true;
+      }
+    };
+  }
   function katexHtml(text2, display) {
     const k = window.katex;
     if (!k || !k.renderToString) return null;
@@ -21978,6 +22027,7 @@
     }),
     nodeViews: {
       code_block: (node, view2, getPos) => codeView(node, view2, getPos),
+      image: (node) => imageView(node),
       math_inline: (node, view2, getPos) => mathView(node, view2, getPos, false),
       math_block: (node, view2, getPos) => mathView(node, view2, getPos, true),
       // table_raw 只在"表格原文解析不出来"时兜底显示
@@ -21989,6 +22039,14 @@
     handlePaste(view2, event) {
       const cd = event.clipboardData;
       if (!cd) return false;
+      const files = cd.files ? Array.from(cd.files) : [];
+      const imgFile = files.find((f) => (f.type || "").indexOf("image/") === 0);
+      if (imgFile) {
+        const reader = new FileReader();
+        reader.onload = () => post({ type: "imagePaste", dataUrl: String(reader.result || "") });
+        reader.readAsDataURL(imgFile);
+        return true;
+      }
       const text2 = cd.getData("text/plain");
       if (!text2) return false;
       if (cd.getData("text/html")) return false;
@@ -22159,6 +22217,7 @@
         }
         break;
       case "insertImage": {
+        if (m.docDir) S.docDir = m.docDir;
         const src = m.path ? m.path.startsWith("http") || m.path.startsWith("data:") ? m.path : m.path : "";
         if (src) {
           const node = schema2.nodes.image.create({ src, alt: "", title: null });
