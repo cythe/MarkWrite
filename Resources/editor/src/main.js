@@ -889,6 +889,94 @@ window.addEventListener('scroll', () => {
     };
   }
 
+/* ---------------- 补标记：先写内容、再回头在两端补 ** * ` ~~ ----------------
+   输入规则只在"收尾标记刚打完、紧贴光标"的那一刻命中。
+   先写"粗"再回头补 ** 的时候，两个标记是分两次、在两端打的，
+   输入规则永远不会触发。这里在光标离开这个段落/单元格时补一遍：
+   把已经是完整成对标记的文本就地转成 mark。 */
+const INLINE_MARKS = [
+  { type: 'strong', re: /\*\*(?=\S)([^\n]+?\S)\*\*/g, open: 2 },
+  { type: 'strike', re: /~~(?=\S)([^\n]+?\S)~~/g, open: 2 },
+  { type: 'code', re: /`([^`\n]+)`/g, open: 1 },
+  { type: 'em', re: /\*(?=\S)([^*\n]+?\S)\*/g, open: 1 },
+];
+
+function textblockAt(selection) {
+  const $from = selection.$from;
+  for (let d = $from.depth; d > 0; d--) {
+    if ($from.node(d).isTextblock) return { pos: $from.before(d) };
+  }
+  return null;
+}
+
+function normalizeMarksInBlock(pos) {
+  const node = view.state.doc.nodeAt(pos);
+  if (!node || !node.isTextblock || node.type.name === 'code_block') return false;
+  const text = node.textContent;
+  if (!text) return false;
+  if (text.indexOf('*') < 0 && text.indexOf('~~') < 0 && text.indexOf('`') < 0) return false;
+
+  const candidates = [];
+  for (const spec of INLINE_MARKS) {
+    const markType = schema.marks[spec.type];
+    if (!markType) continue;
+    spec.re.lastIndex = 0;
+    let m;
+    while ((m = spec.re.exec(text))) {
+      const content = m[1];
+      if (!content) continue;
+      const start = m.index + spec.open;
+      const end = start + content.length;
+      if (end > m.index + m[0].length) continue;
+      candidates.push({ start, end, markStart: m.index, markEnd: m.index + m[0].length, markType });
+    }
+  }
+  if (!candidates.length) return false;
+
+  // 先按位置排序，再贪心去重叠（** 比 * 先收集，等长时优先）
+  candidates.sort((a, b) => a.markStart - b.markStart || b.markEnd - a.markEnd);
+  const picked = [];
+  let lastEnd = -1;
+  for (const c of candidates) {
+    if (c.markStart < lastEnd) continue;
+    picked.push(c);
+    lastEnd = c.markEnd;
+  }
+  if (!picked.length) return false;
+
+  // 从后往前改，前面的偏移就不会动
+  const base = pos + 1;
+  let tr = view.state.tr;
+  for (let i = picked.length - 1; i >= 0; i--) {
+    const f = picked[i];
+    const closeLen = f.markEnd - f.end;
+    const openLen = f.start - f.markStart;
+    if (closeLen > 0) tr = tr.delete(base + f.end, base + f.end + closeLen);
+    if (openLen > 0) tr = tr.delete(base + f.markStart, base + f.start);
+    const at = base + f.markStart;
+    tr = tr.addMark(at, at + (f.end - f.start), f.markType.create());
+  }
+  const cur = view.state.selection;
+  const mapped = tr.mapping.map(cur.from);
+  tr = tr.setSelection(selectionNear(tr.doc, mapped, 1));
+  view.dispatch(tr);
+  return true;
+}
+
+let lastTextblockPos = null;
+function syncMarkedBlock() {
+  const cur = textblockAt(view.state.selection);
+  const curPos = cur ? cur.pos : null;
+  if (lastTextblockPos != null && lastTextblockPos !== curPos) {
+    normalizeMarksInBlock(lastTextblockPos);
+  }
+  lastTextblockPos = curPos;
+}
+document.addEventListener('selectionchange', syncMarkedBlock);
+window.addEventListener('blur', () => {
+  if (lastTextblockPos != null) normalizeMarksInBlock(lastTextblockPos);
+});
+
 window.MW = {
   nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
   debugQuoteBackspace: () => quoteBackspace(view.state, view.dispatch),

@@ -21971,6 +21971,80 @@
       return r;
     };
   }
+  var INLINE_MARKS = [
+    { type: "strong", re: /\*\*(?=\S)([^\n]+?\S)\*\*/g, open: 2 },
+    { type: "strike", re: /~~(?=\S)([^\n]+?\S)~~/g, open: 2 },
+    { type: "code", re: /`([^`\n]+)`/g, open: 1 },
+    { type: "em", re: /\*(?=\S)([^*\n]+?\S)\*/g, open: 1 }
+  ];
+  function textblockAt2(selection) {
+    const $from = selection.$from;
+    for (let d = $from.depth; d > 0; d--) {
+      if ($from.node(d).isTextblock) return { pos: $from.before(d) };
+    }
+    return null;
+  }
+  function normalizeMarksInBlock(pos) {
+    const node = view.state.doc.nodeAt(pos);
+    if (!node || !node.isTextblock || node.type.name === "code_block") return false;
+    const text2 = node.textContent;
+    if (!text2) return false;
+    if (text2.indexOf("*") < 0 && text2.indexOf("~~") < 0 && text2.indexOf("`") < 0) return false;
+    const candidates = [];
+    for (const spec of INLINE_MARKS) {
+      const markType = schema2.marks[spec.type];
+      if (!markType) continue;
+      spec.re.lastIndex = 0;
+      let m;
+      while (m = spec.re.exec(text2)) {
+        const content = m[1];
+        if (!content) continue;
+        const start = m.index + spec.open;
+        const end = start + content.length;
+        if (end > m.index + m[0].length) continue;
+        candidates.push({ start, end, markStart: m.index, markEnd: m.index + m[0].length, markType });
+      }
+    }
+    if (!candidates.length) return false;
+    candidates.sort((a, b) => a.markStart - b.markStart || b.markEnd - a.markEnd);
+    const picked = [];
+    let lastEnd = -1;
+    for (const c of candidates) {
+      if (c.markStart < lastEnd) continue;
+      picked.push(c);
+      lastEnd = c.markEnd;
+    }
+    if (!picked.length) return false;
+    const base3 = pos + 1;
+    let tr = view.state.tr;
+    for (let i = picked.length - 1; i >= 0; i--) {
+      const f = picked[i];
+      const closeLen = f.markEnd - f.end;
+      const openLen = f.start - f.markStart;
+      if (closeLen > 0) tr = tr.delete(base3 + f.end, base3 + f.end + closeLen);
+      if (openLen > 0) tr = tr.delete(base3 + f.markStart, base3 + f.start);
+      const at = base3 + f.markStart;
+      tr = tr.addMark(at, at + (f.end - f.start), f.markType.create());
+    }
+    const cur = view.state.selection;
+    const mapped = tr.mapping.map(cur.from);
+    tr = tr.setSelection(selectionNear(tr.doc, mapped, 1));
+    view.dispatch(tr);
+    return true;
+  }
+  var lastTextblockPos = null;
+  function syncMarkedBlock() {
+    const cur = textblockAt2(view.state.selection);
+    const curPos = cur ? cur.pos : null;
+    if (lastTextblockPos != null && lastTextblockPos !== curPos) {
+      normalizeMarksInBlock(lastTextblockPos);
+    }
+    lastTextblockPos = curPos;
+  }
+  document.addEventListener("selectionchange", syncMarkedBlock);
+  window.addEventListener("blur", () => {
+    if (lastTextblockPos != null) normalizeMarksInBlock(lastTextblockPos);
+  });
   window.MW = {
     nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
     debugQuoteBackspace: () => quoteBackspace(view.state, view.dispatch),
