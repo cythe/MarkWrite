@@ -21565,18 +21565,42 @@
       "makefile",
       "dockerfile"
     ];
-    const ensureLangList = () => {
-      let dl = document.getElementById("mw-langs");
-      if (dl) return dl;
-      dl = document.createElement("datalist");
-      dl.id = "mw-langs";
-      for (const l of LANGS) {
-        const o = document.createElement("option");
-        o.value = l;
-        dl.appendChild(o);
+    let langList = null;
+    const closeLangList = () => {
+      if (langList) {
+        langList.remove();
+        langList = null;
       }
-      document.body.appendChild(dl);
-      return dl;
+    };
+    const openLangList = (input) => {
+      closeLangList();
+      langList = document.createElement("div");
+      langList.className = "code-lang-pop";
+      const render = () => {
+        const q = input.value.trim().toLowerCase();
+        const items = LANGS.filter((l) => !q || l.indexOf(q) >= 0);
+        langList.textContent = "";
+        for (const l of items.slice(0, 8)) {
+          const row = document.createElement("div");
+          row.className = "code-lang-item";
+          row.textContent = l;
+          row.addEventListener("mousedown", (e) => {
+            e.preventDefault();
+            input.value = l;
+            finish(true);
+          });
+          langList.appendChild(row);
+        }
+        if (!items.length) {
+          const row = document.createElement("div");
+          row.className = "code-lang-item muted";
+          row.textContent = '\u56DE\u8F66\u7528 "' + q + '"';
+          langList.appendChild(row);
+        }
+      };
+      render();
+      wrap3.appendChild(langList);
+      input.addEventListener("input", render);
     };
     const applyLang = (raw) => {
       if (typeof getPos !== "function") return;
@@ -21587,25 +21611,34 @@
       if (next === langOf(current)) return;
       view2.dispatch(view2.state.tr.setNodeMarkup(pos, null, { ...n.attrs, params: next }));
     };
+    let finish = () => {
+    };
     const startLangEdit = () => {
       if (wrap3.querySelector(".code-lang-input")) return;
-      ensureLangList();
       const input = document.createElement("input");
       input.className = "code-lang-input";
       input.type = "text";
       input.value = langOf(current);
       input.placeholder = "js / python / text";
       input.spellcheck = false;
-      input.setAttribute("list", "mw-langs");
       badge.style.display = "none";
       wrap3.appendChild(input);
       let done = false;
-      const finish = (commit) => {
+      finish = (commit) => {
         if (done) return;
         done = true;
         if (commit) applyLang(input.value);
+        closeLangList();
         input.remove();
         badge.style.display = "";
+      };
+      const move = (delta) => {
+        if (!langList) return;
+        const rows = [...langList.querySelectorAll(".code-lang-item")];
+        const idx = rows.findIndex((r) => r.classList.contains("active"));
+        const next = Math.max(0, Math.min(rows.length - 1, idx + delta));
+        rows.forEach((r, i) => r.classList.toggle("active", i === next));
+        if (rows[next]) input.value = rows[next].textContent;
       };
       input.addEventListener("keydown", (e) => {
         e.stopPropagation();
@@ -21615,9 +21648,16 @@
         } else if (e.key === "Escape") {
           e.preventDefault();
           finish(false);
+        } else if (e.key === "ArrowDown") {
+          e.preventDefault();
+          move(1);
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          move(-1);
         }
       });
-      input.addEventListener("blur", () => finish(true));
+      input.addEventListener("blur", () => setTimeout(() => finish(true), 120));
+      openLangList(input);
       input.focus();
       input.select();
     };
@@ -21635,9 +21675,11 @@
         if (!sameText) paint(nd);
         return true;
       },
-      // 高亮层是我们自己动的 DOM，别让 PM 当成外部改动
-      ignoreMutation() {
-        return true;
+      // 只忽略高亮层（.code-hl）里我们自己动的 DOM。
+      // 千万别整体返回 true —— 那样连 contentDOM 里的输入都会被 PM 忽略，
+      // 字只落在 DOM 上、更新不进模型（现象：光标在动但代码不显示，保存也丢）
+      ignoreMutation(m) {
+        return !!hl && hl.contains(m.target);
       }
     };
   }
@@ -21645,7 +21687,13 @@
     const wrap3 = document.createElement("div");
     wrap3.className = "table-render";
     wrap3.setAttribute("data-table-raw", "1");
-    wrap3.innerHTML = renderTableHTML(node.attrs.raw);
+    const hint = document.createElement("div");
+    hint.className = "table-raw-hint";
+    hint.textContent = "\u53EA\u8BFB\u8868\u683C\uFF1A\u8FD9\u6BB5\u6CA1\u6CD5\u8F6C\u6210\u53EF\u7F16\u8F91\u8868\u683C\uFF08\u5207\u5230\u6E90\u7801\u53EF\u4EE5\u6539\u539F\u6587\uFF09";
+    wrap3.appendChild(hint);
+    const body = document.createElement("div");
+    body.innerHTML = renderTableHTML(node.attrs.raw);
+    wrap3.appendChild(body);
     return { dom: wrap3 };
   }
   var view = new EditorView(editorEl, {

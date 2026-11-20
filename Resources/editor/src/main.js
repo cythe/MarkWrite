@@ -445,18 +445,37 @@ function codeView(node, view, getPos) {
   const LANGS = ['js', 'javascript', 'jsx', 'ts', 'typescript', 'tsx', 'json', 'html', 'css', 'scss',
     'python', 'bash', 'shell', 'powershell', 'c', 'cpp', 'csharp', 'java', 'go', 'rust', 'php', 'ruby',
     'sql', 'yaml', 'toml', 'xml', 'markdown', 'diff', 'ini', 'makefile', 'dockerfile'];
-  const ensureLangList = () => {
-    let dl = document.getElementById('mw-langs');
-    if (dl) return dl;
-    dl = document.createElement('datalist');
-    dl.id = 'mw-langs';
-    for (const l of LANGS) {
-      const o = document.createElement('option');
-      o.value = l;
-      dl.appendChild(o);
-    }
-    document.body.appendChild(dl);
-    return dl;
+  // 语言候选：自己画一个跟主题一致的下拉，不用 <datalist>
+  // （datalist 的弹层是 Chromium 原生 UI，主题没法跟，而且输入框右边会出现两个小箭头）
+  let langList = null;
+  const closeLangList = () => {
+    if (langList) { langList.remove(); langList = null; }
+  };
+  const openLangList = (input) => {
+    closeLangList();
+    langList = document.createElement('div');
+    langList.className = 'code-lang-pop';
+    const render = () => {
+      const q = input.value.trim().toLowerCase();
+      const items = LANGS.filter((l) => !q || l.indexOf(q) >= 0);
+      langList.textContent = '';
+      for (const l of items.slice(0, 8)) {
+        const row = document.createElement('div');
+        row.className = 'code-lang-item';
+        row.textContent = l;
+        row.addEventListener('mousedown', (e) => { e.preventDefault(); input.value = l; finish(true); });
+        langList.appendChild(row);
+      }
+      if (!items.length) {
+        const row = document.createElement('div');
+        row.className = 'code-lang-item muted';
+        row.textContent = '回车用 "' + q + '"';
+        langList.appendChild(row);
+      }
+    };
+    render();
+    wrap.appendChild(langList);
+    input.addEventListener('input', render);
   };
 
   const applyLang = (raw) => {
@@ -469,33 +488,44 @@ function codeView(node, view, getPos) {
     view.dispatch(view.state.tr.setNodeMarkup(pos, null, { ...n.attrs, params: next }));
   };
 
+  let finish = () => {};
   const startLangEdit = () => {
     if (wrap.querySelector('.code-lang-input')) return;
-    ensureLangList();
     const input = document.createElement('input');
     input.className = 'code-lang-input';
     input.type = 'text';
     input.value = langOf(current);
     input.placeholder = 'js / python / text';
     input.spellcheck = false;
-    input.setAttribute('list', 'mw-langs');
     badge.style.display = 'none';
     wrap.appendChild(input);
     let done = false;
-    const finish = (commit) => {
+    finish = (commit) => {
       if (done) return;
       done = true;
       if (commit) applyLang(input.value);
+      closeLangList();
       input.remove();
       badge.style.display = '';
+    };
+    const move = (delta) => {
+      if (!langList) return;
+      const rows = [...langList.querySelectorAll('.code-lang-item')];
+      const idx = rows.findIndex((r) => r.classList.contains('active'));
+      const next = Math.max(0, Math.min(rows.length - 1, idx + delta));
+      rows.forEach((r, i) => r.classList.toggle('active', i === next));
+      if (rows[next]) input.value = rows[next].textContent;
     };
     input.addEventListener('keydown', (e) => {
       // 别让编辑区的 keymap 接到（回车、退格、Ctrl+B...）
       e.stopPropagation();
       if (e.key === 'Enter') { e.preventDefault(); finish(true); }
       else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
     });
-    input.addEventListener('blur', () => finish(true));
+    input.addEventListener('blur', () => setTimeout(() => finish(true), 120));
+    openLangList(input);
     input.focus();
     input.select();
   };
@@ -515,8 +545,12 @@ function codeView(node, view, getPos) {
       if (!sameText) paint(nd);
       return true;
     },
-    // 高亮层是我们自己动的 DOM，别让 PM 当成外部改动
-    ignoreMutation() { return true; },
+    // 只忽略高亮层（.code-hl）里我们自己动的 DOM。
+    // 千万别整体返回 true —— 那样连 contentDOM 里的输入都会被 PM 忽略，
+    // 字只落在 DOM 上、更新不进模型（现象：光标在动但代码不显示，保存也丢）
+    ignoreMutation(m) {
+      return !!hl && hl.contains(m.target);
+    },
   };
 }
 
@@ -525,7 +559,13 @@ function tableView(node) {
   const wrap = document.createElement('div');
   wrap.className = 'table-render';
   wrap.setAttribute('data-table-raw', '1');
-  wrap.innerHTML = renderTableHTML(node.attrs.raw);
+  const hint = document.createElement('div');
+  hint.className = 'table-raw-hint';
+  hint.textContent = '只读表格：这段没法转成可编辑表格（切到源码可以改原文）';
+  wrap.appendChild(hint);
+  const body = document.createElement('div');
+  body.innerHTML = renderTableHTML(node.attrs.raw);
+  wrap.appendChild(body);
   return { dom: wrap };
 }
 

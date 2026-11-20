@@ -338,6 +338,34 @@ html[data-mode="source"] #source { display: block; }
   outline: none;
 }
 
+/* 语言候选下拉：自己画的，颜色跟主题走（原生 datalist 弹层没法跟主题） */
+#editor .code-lang-pop {
+  position: absolute;
+  right: .5em;
+  bottom: 2em;
+  z-index: 4;
+  min-width: 9em;
+  max-height: 13em;
+  overflow: auto;
+  padding: 3px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .18);
+}
+#editor .code-lang-item {
+  font-size: 12px;
+  line-height: 1.7;
+  padding: 1px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  color: var(--fg);
+  white-space: nowrap;
+}
+#editor .code-lang-item:hover,
+#editor .code-lang-item.active { background: var(--hover); }
+#editor .code-lang-item.muted { color: var(--fg-muted); cursor: default; }
+
 /* ---------- 滚动条：跟着主题走，不要系统白底 ---------- */
 html { color-scheme: light; }
 html[data-theme="night"] { color-scheme: dark; }
@@ -354,4 +382,12 @@ html[data-theme="night"] { color-scheme: dark; }
 ::-webkit-scrollbar-thumb:hover {
   background: var(--fg-muted);
   background-clip: padding-box;
+}
+
+/* 兜底的只读表格：告诉用户这不是可编辑表格，省得以为是 bug */
+#editor .table-raw-hint {
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--fg-muted);
+  padding: 2px 0 4px;
 }
