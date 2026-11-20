@@ -125,7 +125,7 @@ const BOX = (want) => `(() => {
     el = cands.find((e) => norm(e.textContent).indexOf(want) === 0);
     prefix = !!el;
   }
-  if (!el) el = [...document.querySelectorAll('#editor > .blk')].find((b) => norm(b.textContent) === want);
+  if (!el) el = [...document.querySelectorAll('#editor > .blk, #editor .ProseMirror > *')].find((b) => norm(b.textContent) === want);
   if (!el) return null;
   let last = null, n;
   const walk = document.createTreeWalker(el, 4, null, false);
@@ -271,7 +271,10 @@ let wsInvoke = false;
       const dt = new DataTransfer();
       dt.setData('text/plain', ${JSON.stringify(text)});
       const ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
-      document.getElementById('editor').dispatchEvent(ev);
+      // ProseMirror 的 contenteditable 在挂载点里面那一层，粘贴要派发到它上面
+      const root = document.getElementById('editor');
+      const target = root.querySelector('[contenteditable]') || root;
+      target.dispatchEvent(ev);
       return true;
     })()`);
     for (const wait of [0, 60, 200, 600]) {

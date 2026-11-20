@@ -7,6 +7,7 @@
  *   - 和宿主（C#）的协议保持不变：post({type:...}) / chrome.webview message
  */
 import { EditorState, Plugin, TextSelection } from 'prosemirror-state';
+import { Slice } from 'prosemirror-model';
 import { EditorView } from 'prosemirror-view';
 import { keymap } from 'prosemirror-keymap';
 import {
@@ -199,6 +200,43 @@ const view = new EditorView(editorEl, {
   nodeViews: {
     code_block: (node) => codeView(node),
   },
+  // 纯文本粘贴按 markdown 解析成块。这里不用 clipboardTextParser + replaceSelection：
+  // PM 的 Fitter 会把"闭合切片"拆开，第一块的内容被并进当前段落（文本混进正文里）。
+  // 自己按块边界插入，顺序和层级才不会被揉。
+  handlePaste(view, event) {
+    const cd = event.clipboardData;
+    if (!cd) return false;
+    const text = cd.getData('text/plain');
+    if (!text) return false;
+    if (cd.getData('text/html')) return false;      // 有 HTML 的粘贴交给默认逻辑
+    const pasted = parseMarkdown(text);
+    if (pasted.childCount === 0) return true;
+
+    const first = pasted.firstChild;
+    const inlineOnly = pasted.childCount === 1 && first.isTextblock && text.trim().indexOf(String.fromCharCode(10)) < 0;
+    const { state } = view;
+    const tr = state.tr;
+    const { $from } = state.selection;
+
+    if (inlineOnly) {
+      tr.replaceSelection(new Slice(pasted.content, 1, 1));
+    } else {
+      // 光标不在段落边界上时先切开，让粘贴的块能落在整块的位置
+      let pos = $from.pos;
+      const atStart = $from.parentOffset === 0;
+      const atEnd = $from.parentOffset === $from.parent.content.size;
+      if (!atStart && !atEnd) {
+        tr.split(pos);
+        pos = tr.mapping.map(pos);
+      }
+      const nodes = [];
+      pasted.forEach((n) => nodes.push(n));
+      tr.insert(pos, nodes);
+      tr.setSelection(TextSelection.near(tr.doc.resolve(pos + pasted.content.size)));
+    }
+    view.dispatch(tr.scrollIntoView());
+    return true;
+  },
   dispatchTransaction(tr) {
     const next = view.state.apply(tr);
     view.updateState(next);
@@ -325,6 +363,7 @@ window.addEventListener('scroll', () => {
 /* 调试/测试入口 */
 window.MW = {
   toMarkdown: () => currentMarkdown(),
+  pm: { TextSelection },
   loadText: (md) => setDoc(md),
   view: () => view,
   schema,

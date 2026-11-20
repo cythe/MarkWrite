@@ -19970,6 +19970,40 @@
     nodeViews: {
       code_block: (node) => codeView(node)
     },
+    // 纯文本粘贴按 markdown 解析成块。这里不用 clipboardTextParser + replaceSelection：
+    // PM 的 Fitter 会把"闭合切片"拆开，第一块的内容被并进当前段落（文本混进正文里）。
+    // 自己按块边界插入，顺序和层级才不会被揉。
+    handlePaste(view2, event) {
+      const cd = event.clipboardData;
+      if (!cd) return false;
+      const text2 = cd.getData("text/plain");
+      if (!text2) return false;
+      if (cd.getData("text/html")) return false;
+      const pasted = parseMarkdown(text2);
+      if (pasted.childCount === 0) return true;
+      const first = pasted.firstChild;
+      const inlineOnly = pasted.childCount === 1 && first.isTextblock && text2.trim().indexOf(String.fromCharCode(10)) < 0;
+      const { state } = view2;
+      const tr = state.tr;
+      const { $from } = state.selection;
+      if (inlineOnly) {
+        tr.replaceSelection(new Slice(pasted.content, 1, 1));
+      } else {
+        let pos = $from.pos;
+        const atStart = $from.parentOffset === 0;
+        const atEnd = $from.parentOffset === $from.parent.content.size;
+        if (!atStart && !atEnd) {
+          tr.split(pos);
+          pos = tr.mapping.map(pos);
+        }
+        const nodes2 = [];
+        pasted.forEach((n) => nodes2.push(n));
+        tr.insert(pos, nodes2);
+        tr.setSelection(TextSelection.near(tr.doc.resolve(pos + pasted.content.size)));
+      }
+      view2.dispatch(tr.scrollIntoView());
+      return true;
+    },
     dispatchTransaction(tr) {
       const next = view.state.apply(tr);
       view.updateState(next);
@@ -20082,6 +20116,7 @@
   });
   window.MW = {
     toMarkdown: () => currentMarkdown(),
+    pm: { TextSelection },
     loadText: (md2) => setDoc(md2),
     view: () => view,
     schema: schema2
