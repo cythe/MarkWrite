@@ -21530,21 +21530,73 @@
     if (dispatch) moveInTable(view2, "down");
     return true;
   }
-  function codeView(node) {
+  function codeView(node, view2, getPos) {
+    const wrap3 = document.createElement("div");
+    wrap3.className = "code-block";
+    const hl = document.createElement("pre");
+    hl.className = "code-hl";
+    hl.setAttribute("aria-hidden", "true");
+    const hlCode = document.createElement("code");
+    hl.appendChild(hlCode);
     const pre = document.createElement("pre");
+    pre.className = "code-edit";
     const code2 = document.createElement("code");
-    const lang = (node.attrs.params || "").trim().split(/\s+/)[0];
-    if (lang) code2.className = "language-" + lang;
-    code2.textContent = node.textContent;
     pre.appendChild(code2);
-    const hl = window.hljs;
-    if (hl && lang && hl.getLanguage && hl.getLanguage(lang)) {
-      try {
-        code2.innerHTML = hl.highlight(node.textContent, { language: lang, ignoreIllegals: true }).value;
-      } catch (e) {
+    const badge = document.createElement("button");
+    badge.type = "button";
+    badge.className = "code-lang";
+    const langOf = (n) => (n.attrs.params || "").trim().split(/\s+/)[0] || "";
+    let current = node;
+    const paint = (n) => {
+      const lang = langOf(n);
+      const text2 = n.textContent;
+      const h = window.hljs;
+      if (h && lang && h.getLanguage && h.getLanguage(lang)) {
+        try {
+          hlCode.innerHTML = h.highlight(text2, { language: lang, ignoreIllegals: true }).value;
+          return;
+        } catch (e) {
+        }
       }
-    }
-    return { dom: pre };
+      hlCode.textContent = text2;
+    };
+    const syncChrome = (n) => {
+      const lang = langOf(n);
+      code2.className = lang ? "language-" + lang : "";
+      badge.textContent = lang || "text";
+      badge.title = "\u70B9\u51FB\u6539\u8BED\u8A00";
+    };
+    syncChrome(node);
+    paint(node);
+    wrap3.append(hl, pre, badge);
+    badge.addEventListener("mousedown", (e) => e.preventDefault());
+    badge.addEventListener("click", () => {
+      if (typeof getPos !== "function") return;
+      const cur = langOf(current);
+      const next = window.prompt("\u4EE3\u7801\u5757\u8BED\u8A00\uFF08\u7559\u7A7A\u8868\u793A\u7EAF\u6587\u672C\uFF09", cur);
+      if (next == null) return;
+      const pos = getPos();
+      const n = view2.state.doc.nodeAt(pos);
+      if (!n) return;
+      view2.dispatch(view2.state.tr.setNodeMarkup(pos, null, { ...n.attrs, params: next.trim() }));
+    });
+    return {
+      dom: wrap3,
+      contentDOM: code2,
+      update(nd) {
+        if (nd.type !== node.type) return false;
+        const sameText = nd.textContent === current.textContent;
+        const sameLang = langOf(nd) === langOf(current);
+        current = nd;
+        if (!sameLang) syncChrome(nd);
+        if (!sameText) paint(nd);
+        return true;
+      },
+      // 高亮层是我们自己动的 DOM，别让 PM 当成外部改动
+      ignoreMutation() {
+        return true;
+      }
+    };
   }
   function tableView(node) {
     const wrap3 = document.createElement("div");
@@ -21559,7 +21611,7 @@
       plugins: buildPlugins()
     }),
     nodeViews: {
-      code_block: (node) => codeView(node),
+      code_block: (node, view2, getPos) => codeView(node, view2, getPos),
       // table_raw 只在"表格原文解析不出来"时兜底显示
       table_raw: (node) => tableView(node)
     },
@@ -21641,6 +21693,11 @@
     S.theme = theme;
     root.setAttribute("data-theme", theme);
     root.classList.toggle("dark", theme === "night");
+    const light = document.getElementById("hljs-light");
+    const darkCss = document.getElementById("hljs-dark");
+    const wantDark = theme === "night";
+    if (light) light.disabled = wantDark;
+    if (darkCss) darkCss.disabled = !wantDark;
     if (m.fontSize) root.style.setProperty("--font-size", m.fontSize + "px");
     if (m.pageWidth) root.style.setProperty("--page-width", m.pageWidth + "px");
     if (m.bookFont) root.style.setProperty("--font-body", `"${m.bookFont}", "Microsoft YaHei", sans-serif`);

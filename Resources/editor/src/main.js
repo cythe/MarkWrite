@@ -433,18 +433,79 @@ function enterInTable(state, dispatch, view) {
 
 /* ---------------- 代码块高亮（node view） ---------------- */
 
-function codeView(node) {
+function codeView(node, view, getPos) {
+  /* 可编辑的代码块：contentDOM 是 <code>，模型里的文字直接编进这里。
+     高亮放在一层不接鼠标的 .code-hl 里（编辑层的文字是透明的，只留光标），
+     打字时只更新那层 span，光标和 DOM 结构不会被 hljs 搅乱。 */
+  const wrap = document.createElement('div');
+  wrap.className = 'code-block';
+
+  const hl = document.createElement('pre');
+  hl.className = 'code-hl';
+  hl.setAttribute('aria-hidden', 'true');
+  const hlCode = document.createElement('code');
+  hl.appendChild(hlCode);
+
   const pre = document.createElement('pre');
+  pre.className = 'code-edit';
   const code = document.createElement('code');
-  const lang = (node.attrs.params || '').trim().split(/\s+/)[0];
-  if (lang) code.className = 'language-' + lang;
-  code.textContent = node.textContent;
   pre.appendChild(code);
-  const hl = window.hljs;
-  if (hl && lang && hl.getLanguage && hl.getLanguage(lang)) {
-    try { code.innerHTML = hl.highlight(node.textContent, { language: lang, ignoreIllegals: true }).value; } catch (e) { /* 高亮失败就纯文本 */ }
-  }
-  return { dom: pre };
+
+  const badge = document.createElement('button');
+  badge.type = 'button';
+  badge.className = 'code-lang';
+
+  const langOf = (n) => (n.attrs.params || '').trim().split(/\s+/)[0] || '';
+  let current = node;
+
+  const paint = (n) => {
+    const lang = langOf(n);
+    const text = n.textContent;
+    const h = window.hljs;
+    if (h && lang && h.getLanguage && h.getLanguage(lang)) {
+      try { hlCode.innerHTML = h.highlight(text, { language: lang, ignoreIllegals: true }).value; return; } catch (e) { /* 纯文本兜底 */ }
+    }
+    hlCode.textContent = text;
+  };
+  const syncChrome = (n) => {
+    const lang = langOf(n);
+    code.className = lang ? 'language-' + lang : '';
+    badge.textContent = lang || 'text';
+    badge.title = '点击改语言';
+  };
+
+  syncChrome(node);
+  paint(node);
+  wrap.append(hl, pre, badge);
+
+  // 点右下角的语言标记改语言（markdown 里就是 ```lang 那一截）
+  badge.addEventListener('mousedown', (e) => e.preventDefault());
+  badge.addEventListener('click', () => {
+    if (typeof getPos !== 'function') return;
+    const cur = langOf(current);
+    const next = window.prompt('代码块语言（留空表示纯文本）', cur);
+    if (next == null) return;
+    const pos = getPos();
+    const n = view.state.doc.nodeAt(pos);
+    if (!n) return;
+    view.dispatch(view.state.tr.setNodeMarkup(pos, null, { ...n.attrs, params: next.trim() }));
+  });
+
+  return {
+    dom: wrap,
+    contentDOM: code,
+    update(nd) {
+      if (nd.type !== node.type) return false;
+      const sameText = nd.textContent === current.textContent;
+      const sameLang = langOf(nd) === langOf(current);
+      current = nd;
+      if (!sameLang) syncChrome(nd);
+      if (!sameText) paint(nd);
+      return true;
+    },
+    // 高亮层是我们自己动的 DOM，别让 PM 当成外部改动
+    ignoreMutation() { return true; },
+  };
 }
 
 /* 表格：节点里存的是 GFM 原文，这里渲染成真表格（只读，保证往返一字不改） */
@@ -462,7 +523,7 @@ const view = new EditorView(editorEl, {
     plugins: buildPlugins(),
   }),
   nodeViews: {
-    code_block: (node) => codeView(node),
+    code_block: (node, view, getPos) => codeView(node, view, getPos),
     // table_raw 只在"表格原文解析不出来"时兜底显示
     table_raw: (node) => tableView(node),
   },
@@ -555,6 +616,12 @@ function applyPrefs(m) {
   S.theme = theme;
   root.setAttribute('data-theme', theme);
   root.classList.toggle('dark', theme === 'night');
+  // 代码高亮主题跟着整体主题走（两套 hljs css 都引了，靠 disabled 切）
+  const light = document.getElementById('hljs-light');
+  const darkCss = document.getElementById('hljs-dark');
+  const wantDark = theme === 'night';
+  if (light) light.disabled = wantDark;
+  if (darkCss) darkCss.disabled = !wantDark;
   if (m.fontSize) root.style.setProperty('--font-size', m.fontSize + 'px');
   if (m.pageWidth) root.style.setProperty('--page-width', m.pageWidth + 'px');
   if (m.bookFont) root.style.setProperty('--font-body', `"${m.bookFont}", "Microsoft YaHei", sans-serif`);

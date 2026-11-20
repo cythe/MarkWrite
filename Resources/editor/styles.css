@@ -262,3 +262,60 @@ html[data-mode="source"] #source { display: block; }
   #page { max-width: none; padding: 0; }
   #source { display: none !important; }
 }
+
+/* ---------- 代码块：可编辑 + 高亮叠层 + 右下角语言标记 ---------- */
+#editor .code-block {
+  position: relative;
+  margin: .8em 0;
+}
+#editor .code-block pre {
+  margin: 0;
+  padding: 1em 1.15em;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font-family: var(--font-mono);
+  font-size: .875em;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow: visible;
+  background: var(--code-bg);
+}
+/* 高亮层只负责上色，不接鼠标、不占位 */
+#editor .code-block .code-hl {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: transparent;
+  border-color: transparent;
+  color: var(--fg);
+}
+/* 编辑层：文字透明，只留光标和选区，真正可编辑的是这一层 */
+#editor .code-block .code-edit {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--fg);
+  min-height: 2.9em;
+}
+#editor .code-block .code-edit ::selection,
+#editor .code-block .code-edit::selection { background: rgba(90, 140, 255, .35); }
+#editor .code-lang {
+  position: absolute;
+  right: .5em;
+  bottom: .4em;
+  z-index: 2;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  padding: 3px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--panel, rgba(127,127,127,.12));
+  color: var(--muted, #888);
+  cursor: pointer;
+  opacity: .75;
+}
+#editor .code-lang:hover { opacity: 1; }
