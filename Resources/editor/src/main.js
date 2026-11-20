@@ -269,7 +269,7 @@ function buildPlugins() {
     },
   });
 
-  return [rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge,
+  return [rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge, markSrcPlugin(),
     tableArrowsPlugin, tableEditing()];
 }
 
@@ -728,8 +728,16 @@ function applyPrefs(m) {
   if (darkCss) darkCss.disabled = !wantDark;
   if (m.fontSize) root.style.setProperty('--font-size', m.fontSize + 'px');
   if (m.pageWidth) root.style.setProperty('--page-width', m.pageWidth + 'px');
-  if (m.bookFont) root.style.setProperty('--font-body', `"${m.bookFont}", "Microsoft YaHei", sans-serif`);
-  if (m.codeFont) root.style.setProperty('--font-mono', `"${m.codeFont}", Consolas, monospace`);
+  // 选"默认（跟随主题）"时宿主发的是 null，必须把内联变量清掉，
+  // 否则 CSS 变量还停在上一款字体上（"切换字体无反应"就是这个）
+  if (m.bookFont !== undefined) {
+    if (m.bookFont) root.style.setProperty('--font-body', `"${m.bookFont}", "Microsoft YaHei", sans-serif`);
+    else root.style.removeProperty('--font-body');
+  }
+  if (m.codeFont !== undefined) {
+    if (m.codeFont) root.style.setProperty('--font-mono', `"${m.codeFont}", Consolas, monospace`);
+    else root.style.removeProperty('--font-mono');
+  }
 }
 
 /* ---------------- 源码视图 ----------------
@@ -888,6 +896,67 @@ window.addEventListener('scroll', () => {
       return r;
     };
   }
+
+/* ---------------- 光标进入格式文字时显示 markdown 标记 ----------------
+   装饰而已，不动文档：光标落在带 mark 的文字上（或紧挨着）时，
+   在两端各挂一个不可编辑的小 span，显示 ** * ` ~~ 和链接的 [](url)。
+   这样一眼能看出这块是粗体还是斜体，也方便知道该删什么。 */
+const MARK_SYNTAX = {
+  strong: ['**', '**'],
+  em: ['*', '*'],
+  code: ['`', '`'],
+  strike: ['~~', '~~'],
+};
+
+function markSrcSpan(text) {
+  const el = document.createElement('span');
+  el.className = 'mark-src';
+  el.textContent = text;
+  el.setAttribute('contenteditable', 'false');
+  return el;
+}
+
+function markSrcPlugin() {
+  return new Plugin({
+    props: {
+      decorations(state) {
+        const sel = state.selection;
+        const $from = sel.$from;
+        if (!$from.parent.isTextblock || $from.parent.type.name === 'code_block') return null;
+        const start = $from.start();
+        const runs = [];
+        $from.parent.forEach((child, offset) => {
+          if (!child.isText) return;
+          const from = start + offset;
+          const to = from + child.nodeSize;
+          for (const m of child.marks) {
+            const key = m.type.name + ':' + JSON.stringify(m.attrs || {});
+            const prev = runs.find((r) => r.key === key && r.to === from);
+            if (prev) prev.to = to;
+            else runs.push({ key, mark: m, from, to });
+          }
+        });
+        if (!runs.length) return null;
+
+        const decos = [];
+        for (const r of runs) {
+          // 只在光标落在这段格式里（或正好贴着边界）时露出来
+          if (sel.from > r.to || sel.to < r.from) continue;
+          const syn = MARK_SYNTAX[r.mark.type.name];
+          if (syn) {
+            decos.push(Decoration.widget(r.from, markSrcSpan(syn[0]), { side: -1 }));
+            decos.push(Decoration.widget(r.to, markSrcSpan(syn[1]), { side: 1 }));
+          } else if (r.mark.type.name === 'link') {
+            decos.push(Decoration.widget(r.from, markSrcSpan('['), { side: -1 }));
+            const href = r.mark.attrs.href || '';
+            decos.push(Decoration.widget(r.to, markSrcSpan('](' + href + ')'), { side: 1 }));
+          }
+        }
+        return decos.length ? DecorationSet.create(state.doc, decos) : null;
+      },
+    },
+  });
+}
 
 /* ---------------- 补标记：先写内容、再回头在两端补 ** * ` ~~ ----------------
    输入规则只在"收尾标记刚打完、紧贴光标"的那一刻命中。

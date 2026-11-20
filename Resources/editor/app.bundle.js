@@ -21393,6 +21393,7 @@
       history(),
       taskClick,
       headingBadge,
+      markSrcPlugin(),
       tableArrowsPlugin,
       tableEditing()
     ];
@@ -21828,8 +21829,14 @@
     if (darkCss) darkCss.disabled = !wantDark;
     if (m.fontSize) root.style.setProperty("--font-size", m.fontSize + "px");
     if (m.pageWidth) root.style.setProperty("--page-width", m.pageWidth + "px");
-    if (m.bookFont) root.style.setProperty("--font-body", `"${m.bookFont}", "Microsoft YaHei", sans-serif`);
-    if (m.codeFont) root.style.setProperty("--font-mono", `"${m.codeFont}", Consolas, monospace`);
+    if (m.bookFont !== void 0) {
+      if (m.bookFont) root.style.setProperty("--font-body", `"${m.bookFont}", "Microsoft YaHei", sans-serif`);
+      else root.style.removeProperty("--font-body");
+    }
+    if (m.codeFont !== void 0) {
+      if (m.codeFont) root.style.setProperty("--font-mono", `"${m.codeFont}", Consolas, monospace`);
+      else root.style.removeProperty("--font-mono");
+    }
   }
   var sourceEl = null;
   function ensureSourceEl() {
@@ -21970,6 +21977,58 @@
       }
       return r;
     };
+  }
+  var MARK_SYNTAX = {
+    strong: ["**", "**"],
+    em: ["*", "*"],
+    code: ["`", "`"],
+    strike: ["~~", "~~"]
+  };
+  function markSrcSpan(text2) {
+    const el = document.createElement("span");
+    el.className = "mark-src";
+    el.textContent = text2;
+    el.setAttribute("contenteditable", "false");
+    return el;
+  }
+  function markSrcPlugin() {
+    return new Plugin({
+      props: {
+        decorations(state) {
+          const sel = state.selection;
+          const $from = sel.$from;
+          if (!$from.parent.isTextblock || $from.parent.type.name === "code_block") return null;
+          const start = $from.start();
+          const runs = [];
+          $from.parent.forEach((child, offset) => {
+            if (!child.isText) return;
+            const from2 = start + offset;
+            const to = from2 + child.nodeSize;
+            for (const m of child.marks) {
+              const key = m.type.name + ":" + JSON.stringify(m.attrs || {});
+              const prev = runs.find((r) => r.key === key && r.to === from2);
+              if (prev) prev.to = to;
+              else runs.push({ key, mark: m, from: from2, to });
+            }
+          });
+          if (!runs.length) return null;
+          const decos = [];
+          for (const r of runs) {
+            if (sel.from > r.to || sel.to < r.from) continue;
+            const syn = MARK_SYNTAX[r.mark.type.name];
+            if (syn) {
+              decos.push(Decoration.widget(r.from, markSrcSpan(syn[0]), { side: -1 }));
+              decos.push(Decoration.widget(r.to, markSrcSpan(syn[1]), { side: 1 }));
+            } else if (r.mark.type.name === "link") {
+              decos.push(Decoration.widget(r.from, markSrcSpan("["), { side: -1 }));
+              const href = r.mark.attrs.href || "";
+              decos.push(Decoration.widget(r.to, markSrcSpan("](" + href + ")"), { side: 1 }));
+            }
+          }
+          return decos.length ? DecorationSet.create(state.doc, decos) : null;
+        }
+      }
+    });
   }
   var INLINE_MARKS = [
     { type: "strong", re: /\*\*(?=\S)([^\n]+?\S)\*\*/g, open: 2 },
