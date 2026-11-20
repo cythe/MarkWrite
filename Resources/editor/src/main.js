@@ -6,7 +6,7 @@
  *   - markdown 进出全在 ./md.js（解析 markdown-it，序列化自己写，保证 4 空格缩进与原文一致）
  *   - 和宿主（C#）的协议保持不变：post({type:...}) / chrome.webview message
  */
-import { EditorState, Plugin, TextSelection } from 'prosemirror-state';
+import { EditorState, Plugin, TextSelection, AllSelection } from 'prosemirror-state';
 import { Slice } from 'prosemirror-model';
 import { EditorView } from 'prosemirror-view';
 import { keymap } from 'prosemirror-keymap';
@@ -137,7 +137,9 @@ function buildPlugins() {
     'Mod-y': redo,
     'Mod-Shift-z': redo,
     'Mod-a': (state, dispatch) => {
-      if (dispatch) dispatch(state.tr.setSelection(TextSelection.create(state.doc, 0, state.doc.content.size)));
+      // 用 AllSelection：直接 TextSelection.create(doc, 0, size) 的两个端点不在行内内容上，
+      // 会报 "endpoint not pointing into a node with inline content"
+      if (dispatch) dispatch(state.tr.setSelection(new AllSelection(state.doc)));
       return true;
     },
   };
@@ -298,8 +300,7 @@ function onHost(msg) {
       if (m.op === 'undo') undo(view.state, view.dispatch);
       else if (m.op === 'redo') redo(view.state, view.dispatch);
       else if (m.op === 'selectAll') {
-        view.dispatch(view.state.tr.setSelection(
-          TextSelection.create(view.state.doc, 0, view.state.doc.content.size)));
+        view.dispatch(view.state.tr.setSelection(new AllSelection(view.state.doc)));
       }
       break;
     case 'format': {

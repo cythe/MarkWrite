@@ -88,9 +88,11 @@ html, body {
 #editor blockquote {
   margin: .6em 0;
   padding: .1em 0 .1em 1em;
-  border-left: 3px solid var(--border);
+  /* 竖线要看得见：--border 太淡，压在白底上几乎不可见 */
+  border-left: 3px solid rgba(138, 138, 148, .45);
   color: var(--text-muted);
 }
+html.dark #editor blockquote { border-left-color: rgba(200, 200, 210, .35); }
 #editor blockquote p { margin: .3em 0; }
 
 #editor hr { border: none; border-top: 1px solid var(--border); margin: 1.6em 0; }

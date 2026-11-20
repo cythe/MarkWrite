@@ -19913,7 +19913,7 @@
       "Mod-y": redo,
       "Mod-Shift-z": redo,
       "Mod-a": (state, dispatch) => {
-        if (dispatch) dispatch(state.tr.setSelection(TextSelection.create(state.doc, 0, state.doc.content.size)));
+        if (dispatch) dispatch(state.tr.setSelection(new AllSelection(state.doc)));
         return true;
       }
     };
@@ -20057,9 +20057,7 @@
         if (m.op === "undo") undo(view.state, view.dispatch);
         else if (m.op === "redo") redo(view.state, view.dispatch);
         else if (m.op === "selectAll") {
-          view.dispatch(view.state.tr.setSelection(
-            TextSelection.create(view.state.doc, 0, view.state.doc.content.size)
-          ));
+          view.dispatch(view.state.tr.setSelection(new AllSelection(view.state.doc)));
         }
         break;
       case "format": {

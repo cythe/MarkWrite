@@ -241,6 +241,28 @@ let wsInvoke = false;
       + '\n   松开 ' + JSON.stringify(up));
   }
 
+  // CLICK_SEL=<css 选择器> 直接点某个元素的中心（点勾选框、点按钮用）
+  if (process.env.CLICK_SEL) {
+    const rc = await evaluate(`(() => {
+      const el = document.querySelector(${JSON.stringify(process.env.CLICK_SEL)});
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`);
+    if (rc) {
+      for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+        await send('Input.dispatchMouseEvent', {
+          type, x: rc.x, y: rc.y, button: 'left',
+          buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1, pointerType: 'mouse',
+        });
+      }
+      await sleep(250);
+      console.log('  点了 ' + process.env.CLICK_SEL + ' → ' + JSON.stringify(await evaluate(WHERE)));
+    } else {
+      console.log('  (找不到 ' + process.env.CLICK_SEL + ')');
+    }
+  }
+
   // KEYS=Enter,Tab,... 点完之后按键；text:xxx 插入文字
   if (process.env.KEYS) {
     const KEYMAP = { Enter: 13, Tab: 9, Backspace: 8, Escape: 27, ArrowDown: 40, ArrowUp: 38, ArrowRight: 39, ArrowLeft: 37 };
@@ -248,10 +270,23 @@ let wsInvoke = false;
       if (k.startsWith('text:')) {
         await send('Input.insertText', { text: k.slice(5) });
       } else {
-        const code = KEYMAP[k] || 0;
+        // 支持 Ctrl-/Shift- 前缀，例如 Ctrl-a、Ctrl-b、Shift-Tab
+        const parts = k.split('-');
+        let mods = 0;
+        let key = k;
+        if (parts.length > 1) {
+          const mod = parts.slice(0, -1).map((x) => x.toLowerCase());
+          key = parts[parts.length - 1];
+          if (mod.includes('ctrl')) mods |= 2;
+          if (mod.includes('shift')) mods |= 8;
+          if (mod.includes('alt')) mods |= 1;
+        }
+        const code = KEYMAP[key] || (key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0);
         for (const type of ['keyDown', 'keyUp']) {
           await send('Input.dispatchKeyEvent', {
-            type, key: k, code: k, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code,
+            type, key: mods & 2 ? key : key, code: 'Key' + key.toUpperCase(),
+            windowsVirtualKeyCode: code, nativeVirtualKeyCode: code,
+            modifiers: mods, text: mods ? undefined : (key.length === 1 ? key : undefined),
           });
         }
       }
