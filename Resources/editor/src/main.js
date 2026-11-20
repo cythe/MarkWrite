@@ -17,7 +17,7 @@ import {
 } from 'prosemirror-commands';
 import { splitListItem, liftListItem, sinkListItem } from 'prosemirror-schema-list';
 import { history, undo, redo } from 'prosemirror-history';
-import { inputRules, wrappingInputRule, textblockTypeInputRule } from 'prosemirror-inputrules';
+import { inputRules, wrappingInputRule, textblockTypeInputRule, InputRule } from 'prosemirror-inputrules';
 import { schema, isTask } from './schema.js';
 import { parseMarkdown, serializeMarkdown, renderTableHTML, IND } from './md.js';
 
@@ -207,6 +207,11 @@ function buildPlugins() {
     rules: [
       textblockTypeInputRule(/^(#{1,6})\s$/, schema.nodes.heading, (m) => ({ level: m[1].length })),
       textblockTypeInputRule(/^```$/, schema.nodes.code_block),
+      // 手打 markdown 标记就地转换：**粗** *斜* `行内代码` ~~删~~
+      markRule(/(?:\*\*|__)([^*_]+)(?:\*\*|__)$/, schema.marks.strong),
+      markRule(/(?:^|[^*_])(?:\*|_)([^*_]+)(?:\*|_)$/, schema.marks.em),
+      markRule(/(?:~~)([^~]+)(?:~~)$/, schema.marks.strike),
+      markRule(/(?:`)([^`]+)(?:`)$/, schema.marks.code),
       wrappingInputRule(/^\s*([-+*])\s$/, schema.nodes.bullet_list),
       wrappingInputRule(/^(\d+)\.\s$/, schema.nodes.ordered_list, (m) => ({ order: +m[1] })),
       wrappingInputRule(/^\s*>\s$/, schema.nodes.blockquote),
@@ -392,6 +397,23 @@ function enterInTable(state, dispatch, view) {
   return true;
 }
 
+
+/* 行内 mark 的输入规则：手打 **粗** / *斜* / ~~删~~ / `代码` 就地转换。
+   prosemirror-inputrules 只给块级规则，mark 规则得自己写（官方示例里那个 markInputRule）。 */
+function markRule(regexp, markType, getAttrs) {
+  return new InputRule(regexp, (state, match, start, end) => {
+    const attrs = getAttrs instanceof Function ? getAttrs(match) : getAttrs;
+    const tr = state.tr;
+    const textStart = start + match[0].indexOf(match[1]);
+    const textEnd = textStart + match[1].length;
+    if (textEnd < end) tr.delete(textEnd, end);
+    if (textStart > start) tr.delete(start, textStart);
+    const newEnd = start + match[1].length;
+    tr.addMark(start, newEnd, markType.create(attrs));
+    tr.removeStoredMark(markType);
+    return tr;
+  });
+}
 
 /* ---------------- 代码块高亮（node view） ---------------- */
 

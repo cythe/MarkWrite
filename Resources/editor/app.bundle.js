@@ -21331,6 +21331,11 @@
       rules: [
         textblockTypeInputRule(/^(#{1,6})\s$/, schema2.nodes.heading, (m) => ({ level: m[1].length })),
         textblockTypeInputRule(/^```$/, schema2.nodes.code_block),
+        // 手打 markdown 标记就地转换：**粗** *斜* `行内代码` ~~删~~
+        markRule(/(?:\*\*|__)([^*_]+)(?:\*\*|__)$/, schema2.marks.strong),
+        markRule(/(?:^|[^*_])(?:\*|_)([^*_]+)(?:\*|_)$/, schema2.marks.em),
+        markRule(/(?:~~)([^~]+)(?:~~)$/, schema2.marks.strike),
+        markRule(/(?:`)([^`]+)(?:`)$/, schema2.marks.code),
         wrappingInputRule(/^\s*([-+*])\s$/, schema2.nodes.bullet_list),
         wrappingInputRule(/^(\d+)\.\s$/, schema2.nodes.ordered_list, (m) => ({ order: +m[1] })),
         wrappingInputRule(/^\s*>\s$/, schema2.nodes.blockquote)
@@ -21492,6 +21497,20 @@
     if (!isInTable(state) || !view2) return false;
     if (dispatch) moveInTable(view2, "down");
     return true;
+  }
+  function markRule(regexp, markType, getAttrs) {
+    return new InputRule(regexp, (state, match2, start, end) => {
+      const attrs2 = getAttrs instanceof Function ? getAttrs(match2) : getAttrs;
+      const tr = state.tr;
+      const textStart = start + match2[0].indexOf(match2[1]);
+      const textEnd = textStart + match2[1].length;
+      if (textEnd < end) tr.delete(textEnd, end);
+      if (textStart > start) tr.delete(start, textStart);
+      const newEnd = start + match2[1].length;
+      tr.addMark(start, newEnd, markType.create(attrs2));
+      tr.removeStoredMark(markType);
+      return tr;
+    });
   }
   function codeView(node, view2, getPos) {
     const wrap3 = document.createElement("div");
