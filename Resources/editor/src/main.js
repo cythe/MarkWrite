@@ -273,6 +273,96 @@ function buildPlugins() {
     tableArrowsPlugin, tableEditing()];
 }
 
+/* ---------------- 公式（KaTeX） ----------------
+   原子节点，渲染成 KaTeX；双击就地改 LaTeX 原文，回车应用、Esc 取消。
+   和代码块的语言输入框同一个套路：输入框长在节点上，keydown 不外泄。 */
+function katexHtml(text, display) {
+  const k = window.katex;
+  if (!k || !k.renderToString) return null;
+  try {
+    return k.renderToString(text, { displayMode: display, throwOnError: false, strict: false });
+  } catch (e) {
+    return null;
+  }
+}
+
+function mathView(node, view, getPos, display) {
+  const dom = document.createElement(display ? 'div' : 'span');
+  dom.className = display ? 'math-block' : 'math-inline';
+  dom.setAttribute('contenteditable', 'false');
+  let current = node;
+  let editing = false;
+
+  const paint = () => {
+    const text = current.attrs.text || '';
+    const html = katexHtml(text, display);
+    dom.textContent = '';
+    if (html) dom.innerHTML = html;
+    else {
+      const raw = document.createElement('code');
+      raw.className = 'math-raw';
+      raw.textContent = (display ? '$$' : '$') + text + (display ? '$$' : '$');
+      dom.appendChild(raw);
+    }
+    dom.title = '双击改公式';
+  };
+
+  const commit = (text) => {
+    if (typeof getPos !== 'function') return;
+    const pos = getPos();
+    const n = view.state.doc.nodeAt(pos);
+    if (!n) return;
+    view.dispatch(view.state.tr.setNodeMarkup(pos, null, { ...n.attrs, text }));
+  };
+
+  const startEdit = () => {
+    if (editing) return;
+    editing = true;
+    const input = document.createElement(display ? 'textarea' : 'input');
+    input.className = 'math-edit';
+    input.value = current.attrs.text || '';
+    input.spellcheck = false;
+    if (display) input.rows = Math.min(6, Math.max(2, (input.value.split('\n').length || 1)));
+    dom.appendChild(input);
+    let done = false;
+    const finish = (save) => {
+      if (done) return;
+      done = true;
+      editing = false;
+      const val = input.value;
+      input.remove();
+      if (save) commit(val);
+      else paint();
+    };
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter' && (display ? e.ctrlKey || e.metaKey : true)) { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    });
+    input.addEventListener('blur', () => setTimeout(() => finish(true), 120));
+    input.focus();
+    input.select();
+  };
+
+  paint();
+  dom.addEventListener('dblclick', (e) => { e.preventDefault(); e.stopPropagation(); startEdit(); });
+
+  return {
+    dom,
+    update(nd) {
+      if (nd.type !== node.type) return false;
+      current = nd;
+      if (!editing) paint();
+      return true;
+    },
+    stopEvent(e) {
+      const t = e.target;
+      return !!(t && t.closest && (t.closest('.math-edit')));
+    },
+    ignoreMutation() { return true; },
+  };
+}
+
 /* ---------------- 表格里的方向键 ----------------
    浏览器的默认行为在单元格里很不讲理：↑ 直接跳到表格上面那一段、↓ 把光标丢到元素级、
    ←/→ 在单元格边界上会把选区弄丢。这里自己接管：
@@ -442,6 +532,11 @@ function codeView(node, view, getPos) {
   const code = document.createElement('code');
   pre.appendChild(code);
 
+  // mermaid：代码块下面挂一个预览（代码仍然可编辑，改完自动重画）
+  const preview = document.createElement('div');
+  preview.className = 'mermaid-preview';
+  preview.setAttribute('contenteditable', 'false');
+
   const badge = document.createElement('button');
   badge.type = 'button';
   badge.className = 'code-lang';
@@ -467,7 +562,55 @@ function codeView(node, view, getPos) {
 
   syncChrome(node);
   paint(node);
-  wrap.append(hl, pre, badge);
+
+  let mermaidTimer = null;
+  let mermaidSeq = 0;
+  const renderMermaid = () => {
+    preview.dataset.lang = langOf(current) || '(empty)';
+    if (langOf(current) !== 'mermaid') {
+      preview.textContent = '';
+      preview.style.display = 'none';
+      return;
+    }
+    const mm = window.mermaid;
+    if (!mm) { preview.style.display = 'none'; return; }
+    preview.style.display = '';
+    const text = current.textContent;
+    const seq = ++mermaidSeq;
+    const finish = (svg) => {
+      if (seq !== mermaidSeq) return;
+      if (typeof svg === 'string' && svg.indexOf('<svg') >= 0) {
+        preview.innerHTML = svg;
+      } else if (svg && svg.svg) {
+        preview.innerHTML = svg.svg;
+      } else {
+        preview.innerHTML = '';
+      }
+    };
+    const fail = (err) => {
+      if (seq !== mermaidSeq) return;
+      preview.innerHTML = '';
+      const msg = document.createElement('div');
+      msg.className = 'mermaid-error';
+      const detail = err && (err.message || err.str || err);
+      msg.textContent = 'Mermaid 解析失败：' + String(detail || '').split(String.fromCharCode(10))[0].slice(0, 120);
+      preview.appendChild(msg);
+    };
+    try {
+      const theme = document.documentElement.classList.contains('dark') ? 'dark' : 'default';
+      mm.initialize({ startOnLoad: false, theme, securityLevel: 'loose' });
+      const id = 'mmd-' + seq + '-' + Math.random().toString(36).slice(2);
+      // 老版本（0.x）是回调式：render(id, text, cb)；新版本返回 Promise
+      // v10 的 render 只返回 Promise（第三个参数不是回调，传函数反而会炸）
+      const ret = mm.render(id, text);
+      if (ret && typeof ret.then === 'function') ret.then(finish).catch(fail);
+      else if (typeof ret === 'string') finish(ret);
+    } catch (e) { fail(e); }
+  };
+  const scheduleMermaid = () => {
+    if (mermaidTimer) clearTimeout(mermaidTimer);
+    mermaidTimer = setTimeout(renderMermaid, 350);
+  };
 
   // 点右下角的语言标记就地改语言（不用 window.prompt：WebView2 弹的是系统白框，
   // 和主题完全不搭）。输入框直接长在代码块右下角，回车确认、Esc 取消。
@@ -575,6 +718,10 @@ function codeView(node, view, getPos) {
   });
   badge.addEventListener('click', startLangEdit);
 
+  wrap.append(hl, pre, badge);
+  wrap.append(preview);
+  renderMermaid();
+
   return {
     dom: wrap,
     contentDOM: code,
@@ -585,6 +732,7 @@ function codeView(node, view, getPos) {
       current = nd;
       if (!sameLang) syncChrome(nd);
       if (!sameText) paint(nd);
+      if (!sameLang || !sameText) scheduleMermaid();
       return true;
     },
     // badge / 下拉 / 输入框这些外壳不归 PM 管：不让它接事件，也别因为它重画 node view
@@ -628,6 +776,8 @@ const view = new EditorView(editorEl, {
   }),
   nodeViews: {
     code_block: (node, view, getPos) => codeView(node, view, getPos),
+    math_inline: (node, view, getPos) => mathView(node, view, getPos, false),
+    math_block: (node, view, getPos) => mathView(node, view, getPos, true),
     // table_raw 只在"表格原文解析不出来"时兜底显示
     table_raw: (node) => tableView(node),
   },

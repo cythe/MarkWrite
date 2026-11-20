@@ -20828,7 +20828,7 @@
     ...withTable.get("ordered_list"),
     attrs: { order: { default: 1 }, delim: { default: "." } }
   });
-  var nodes = withBullet.update("list_item", {
+  var taskListItem = {
     ...schema.spec.nodes.get("list_item"),
     // null = 普通列表项；true / false = 任务项（序列化成 "- [x] " / "- [ ] "）
     attrs: { checked: { default: null } },
@@ -20840,6 +20840,23 @@
         ["input", { type: "checkbox", checked: node.attrs.checked ? "checked" : null, tabindex: "-1" }],
         ["div", { class: "task-body" }, 0]
       ];
+    }
+  };
+  var nodes = withBullet.update("list_item", taskListItem).append({
+    math_inline: {
+      inline: true,
+      group: "inline",
+      atom: true,
+      attrs: { text: { default: "" } },
+      parseDOM: [{ tag: "span[data-math-inline]", getAttrs: (dom) => ({ text: dom.getAttribute("data-text") || "" }) }],
+      toDOM: (node) => ["span", { "data-math-inline": "1", "data-text": node.attrs.text }]
+    },
+    math_block: {
+      group: "block",
+      atom: true,
+      attrs: { text: { default: "" } },
+      parseDOM: [{ tag: "div[data-math-block]", getAttrs: (dom) => ({ text: dom.getAttribute("data-text") || "" }) }],
+      toDOM: (node) => ["div", { "data-math-block": "1", "data-text": node.attrs.text }]
     }
   });
   var marks = schema.spec.marks.addToEnd("strike", {
@@ -20853,6 +20870,70 @@
   var IND = 4;
   var mdBase = lib_default({ html: true, linkify: false });
   mdBase.disable("escape");
+  mdBase.inline.ruler.after("escape", "math_inline", (state, silent) => {
+    const start = state.pos;
+    if (state.src.charCodeAt(start) !== 36) return false;
+    if (state.src.charCodeAt(start + 1) === 36) return false;
+    let pos = start + 1;
+    while (pos < state.posMax) {
+      const ch = state.src.charCodeAt(pos);
+      if (ch === 92) {
+        pos += 2;
+        continue;
+      }
+      if (ch === 36) break;
+      pos++;
+    }
+    if (pos >= state.posMax) return false;
+    const content = state.src.slice(start + 1, pos);
+    if (!content.trim() || /^\s/.test(content) || /\s$/.test(content)) return false;
+    if (!silent) {
+      const token = state.push("math_inline", "math", 0);
+      token.content = content;
+      token.markup = "$";
+    }
+    state.pos = pos + 1;
+    return true;
+  });
+  mdBase.block.ruler.before("fence", "math_block", (state, startLine, endLine, silent) => {
+    const begin = state.bMarks[startLine] + state.tShift[startLine];
+    const first = state.src.slice(begin, state.eMarks[startLine]);
+    if (first.slice(0, 2) !== "$$") return false;
+    const rest = first.slice(2);
+    if (rest.length > 4 && rest.slice(-2) === "$$") {
+      if (silent) return true;
+      const token2 = state.push("math_block", "math", 0);
+      token2.block = true;
+      token2.content = rest.slice(0, -2).trim();
+      token2.map = [startLine, startLine + 1];
+      state.line = startLine + 1;
+      return true;
+    }
+    let next = startLine + 1;
+    let closed = -1;
+    let lastBody = "";
+    for (; next < endLine; next++) {
+      const text2 = state.src.slice(state.bMarks[next] + state.tShift[next], state.eMarks[next]);
+      if (text2.trim().slice(-2) === "$$") {
+        lastBody = text2.trim().slice(0, -2);
+        closed = next;
+        break;
+      }
+    }
+    if (closed < 0) return false;
+    if (silent) return true;
+    const lines = [];
+    for (let i = startLine + 1; i < closed; i++) {
+      lines.push(state.src.slice(state.bMarks[i] + state.tShift[i], state.eMarks[i]));
+    }
+    lines.push(lastBody);
+    const token = state.push("math_block", "math", 0);
+    token.block = true;
+    token.content = lines.join(String.fromCharCode(10)).trim();
+    token.map = [startLine, closed + 1];
+    state.line = closed + 1;
+    return true;
+  });
   function pruneTables(tokens, src) {
     const out = [];
     const lines = src.split(String.fromCharCode(10));
@@ -20913,6 +20994,10 @@
   var parser = new MarkdownParser(schema2, md, {
     ...defaultMarkdownParser.tokens,
     softbreak: { node: "hard_break" },
+    math_inline: { node: "math_inline", getAttrs: (tok) => ({ text: tok.content }) },
+    // 用 node:（addNode）而不是 block:：math_block 是原子节点，
+    // block: 的处理方式会往节点里塞文本，原子节点塞不进去，结果整块被丢掉
+    math_block: { node: "math_block", getAttrs: (tok) => ({ text: tok.content }) },
     s: { mark: "strike" },
     table_raw: { block: "table_raw", getAttrs: (tok) => ({ raw: tok.content || "" }) },
     bullet_list: {
@@ -21042,6 +21127,8 @@
         out += t;
       } else if (child.type.name === "hard_break") {
         out += "\n";
+      } else if (child.type.name === "math_inline") {
+        out += "$" + (child.attrs.text || "") + "$";
       } else if (child.type.name === "image") {
         out += `![${child.attrs.alt || ""}](${child.attrs.src}${child.attrs.title ? ' "' + child.attrs.title + '"' : ""})`;
       }
@@ -21071,6 +21158,8 @@
         return pad + "```" + (node.attrs.params || "") + "\n" + node.textContent + "\n" + pad + "```";
       case "horizontal_rule":
         return pad + "---";
+      case "math_block":
+        return pad + "$$" + String.fromCharCode(10) + (node.attrs.text || "") + String.fromCharCode(10) + pad + "$$";
       case "table_raw":
         return node.attrs.raw;
       case "table": {
@@ -21398,6 +21487,97 @@
       tableEditing()
     ];
   }
+  function katexHtml(text2, display) {
+    const k = window.katex;
+    if (!k || !k.renderToString) return null;
+    try {
+      return k.renderToString(text2, { displayMode: display, throwOnError: false, strict: false });
+    } catch (e) {
+      return null;
+    }
+  }
+  function mathView(node, view2, getPos, display) {
+    const dom = document.createElement(display ? "div" : "span");
+    dom.className = display ? "math-block" : "math-inline";
+    dom.setAttribute("contenteditable", "false");
+    let current = node;
+    let editing = false;
+    const paint = () => {
+      const text2 = current.attrs.text || "";
+      const html = katexHtml(text2, display);
+      dom.textContent = "";
+      if (html) dom.innerHTML = html;
+      else {
+        const raw = document.createElement("code");
+        raw.className = "math-raw";
+        raw.textContent = (display ? "$$" : "$") + text2 + (display ? "$$" : "$");
+        dom.appendChild(raw);
+      }
+      dom.title = "\u53CC\u51FB\u6539\u516C\u5F0F";
+    };
+    const commit = (text2) => {
+      if (typeof getPos !== "function") return;
+      const pos = getPos();
+      const n = view2.state.doc.nodeAt(pos);
+      if (!n) return;
+      view2.dispatch(view2.state.tr.setNodeMarkup(pos, null, { ...n.attrs, text: text2 }));
+    };
+    const startEdit = () => {
+      if (editing) return;
+      editing = true;
+      const input = document.createElement(display ? "textarea" : "input");
+      input.className = "math-edit";
+      input.value = current.attrs.text || "";
+      input.spellcheck = false;
+      if (display) input.rows = Math.min(6, Math.max(2, input.value.split("\n").length || 1));
+      dom.appendChild(input);
+      let done = false;
+      const finish = (save) => {
+        if (done) return;
+        done = true;
+        editing = false;
+        const val = input.value;
+        input.remove();
+        if (save) commit(val);
+        else paint();
+      };
+      input.addEventListener("keydown", (e) => {
+        e.stopPropagation();
+        if (e.key === "Enter" && (display ? e.ctrlKey || e.metaKey : true)) {
+          e.preventDefault();
+          finish(true);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          finish(false);
+        }
+      });
+      input.addEventListener("blur", () => setTimeout(() => finish(true), 120));
+      input.focus();
+      input.select();
+    };
+    paint();
+    dom.addEventListener("dblclick", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      startEdit();
+    });
+    return {
+      dom,
+      update(nd) {
+        if (nd.type !== node.type) return false;
+        current = nd;
+        if (!editing) paint();
+        return true;
+      },
+      stopEvent(e) {
+        const t = e.target;
+        return !!(t && t.closest && t.closest(".math-edit"));
+      },
+      ignoreMutation() {
+        return true;
+      }
+    };
+  }
   function selectionNear(doc3, pos, bias = 1) {
     const at = Math.max(0, Math.min(pos, doc3.content.size));
     const $p = doc3.resolve(at);
@@ -21528,6 +21708,9 @@
     pre.className = "code-edit";
     const code2 = document.createElement("code");
     pre.appendChild(code2);
+    const preview = document.createElement("div");
+    preview.className = "mermaid-preview";
+    preview.setAttribute("contenteditable", "false");
     const badge = document.createElement("button");
     badge.type = "button";
     badge.className = "code-lang";
@@ -21554,7 +21737,57 @@
     };
     syncChrome(node);
     paint(node);
-    wrap3.append(hl, pre, badge);
+    let mermaidTimer = null;
+    let mermaidSeq = 0;
+    const renderMermaid = () => {
+      preview.dataset.lang = langOf(current) || "(empty)";
+      if (langOf(current) !== "mermaid") {
+        preview.textContent = "";
+        preview.style.display = "none";
+        return;
+      }
+      const mm = window.mermaid;
+      if (!mm) {
+        preview.style.display = "none";
+        return;
+      }
+      preview.style.display = "";
+      const text2 = current.textContent;
+      const seq = ++mermaidSeq;
+      const finish2 = (svg) => {
+        if (seq !== mermaidSeq) return;
+        if (typeof svg === "string" && svg.indexOf("<svg") >= 0) {
+          preview.innerHTML = svg;
+        } else if (svg && svg.svg) {
+          preview.innerHTML = svg.svg;
+        } else {
+          preview.innerHTML = "";
+        }
+      };
+      const fail = (err) => {
+        if (seq !== mermaidSeq) return;
+        preview.innerHTML = "";
+        const msg = document.createElement("div");
+        msg.className = "mermaid-error";
+        const detail = err && (err.message || err.str || err);
+        msg.textContent = "Mermaid \u89E3\u6790\u5931\u8D25\uFF1A" + String(detail || "").split(String.fromCharCode(10))[0].slice(0, 120);
+        preview.appendChild(msg);
+      };
+      try {
+        const theme = document.documentElement.classList.contains("dark") ? "dark" : "default";
+        mm.initialize({ startOnLoad: false, theme, securityLevel: "loose" });
+        const id = "mmd-" + seq + "-" + Math.random().toString(36).slice(2);
+        const ret = mm.render(id, text2);
+        if (ret && typeof ret.then === "function") ret.then(finish2).catch(fail);
+        else if (typeof ret === "string") finish2(ret);
+      } catch (e) {
+        fail(e);
+      }
+    };
+    const scheduleMermaid = () => {
+      if (mermaidTimer) clearTimeout(mermaidTimer);
+      mermaidTimer = setTimeout(renderMermaid, 350);
+    };
     const LANGS = [
       "js",
       "javascript",
@@ -21695,6 +21928,9 @@
       startLangEdit();
     });
     badge.addEventListener("click", startLangEdit);
+    wrap3.append(hl, pre, badge);
+    wrap3.append(preview);
+    renderMermaid();
     return {
       dom: wrap3,
       contentDOM: code2,
@@ -21705,6 +21941,7 @@
         current = nd;
         if (!sameLang) syncChrome(nd);
         if (!sameText) paint(nd);
+        if (!sameLang || !sameText) scheduleMermaid();
         return true;
       },
       // badge / 下拉 / 输入框这些外壳不归 PM 管：不让它接事件，也别因为它重画 node view
@@ -21741,6 +21978,8 @@
     }),
     nodeViews: {
       code_block: (node, view2, getPos) => codeView(node, view2, getPos),
+      math_inline: (node, view2, getPos) => mathView(node, view2, getPos, false),
+      math_block: (node, view2, getPos) => mathView(node, view2, getPos, true),
       // table_raw 只在"表格原文解析不出来"时兜底显示
       table_raw: (node) => tableView(node)
     },

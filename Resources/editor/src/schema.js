@@ -42,7 +42,7 @@ const withBullet = withTableNodes
     attrs: { order: { default: 1 }, delim: { default: '.' } },
   });
 
-const nodes = withBullet.update('list_item', {
+const taskListItem = {
   ...base.spec.nodes.get('list_item'),
   // null = 普通列表项；true / false = 任务项（序列化成 "- [x] " / "- [ ] "）
   attrs: { checked: { default: null } },
@@ -52,6 +52,15 @@ const nodes = withBullet.update('list_item', {
       ['input', { type: 'checkbox', checked: node.attrs.checked ? 'checked' : null, tabindex: '-1' }],
       ['div', { class: 'task-body' }, 0]];
   },
+};
+
+const nodes = withBullet.update('list_item', taskListItem).append({
+  math_inline: { inline: true, group: 'inline', atom: true, attrs: { text: { default: '' } },
+    parseDOM: [{ tag: 'span[data-math-inline]', getAttrs: (dom) => ({ text: dom.getAttribute('data-text') || '' }) }],
+    toDOM: (node) => ['span', { 'data-math-inline': '1', 'data-text': node.attrs.text }] },
+  math_block: { group: 'block', atom: true, attrs: { text: { default: '' } },
+    parseDOM: [{ tag: 'div[data-math-block]', getAttrs: (dom) => ({ text: dom.getAttribute('data-text') || '' }) }],
+    toDOM: (node) => ['div', { 'data-math-block': '1', 'data-text': node.attrs.text }] },
 });
 
 // GFM 删除线

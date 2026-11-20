@@ -402,3 +402,54 @@ html[data-theme="night"] { color-scheme: dark; }
   font-size: .92em;
   user-select: none;
 }
+
+/* ---------- 公式 ---------- */
+#editor .math-inline {
+  display: inline-block;
+  padding: 0 2px;
+  border-radius: 3px;
+  cursor: default;
+}
+#editor .math-block {
+  position: relative;
+  margin: .8em 0;
+  padding: .2em 0;
+  text-align: center;
+  overflow-x: auto;
+  cursor: default;
+}
+#editor .math-inline:hover,
+#editor .math-block:hover { background: var(--accent-soft); }
+#editor .math-raw { color: var(--fg-muted); font-family: var(--font-mono); font-size: .9em; }
+#editor .math-edit {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  padding: 6px 8px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--fg);
+  outline: none;
+  resize: vertical;
+}
+#editor .math-inline .math-edit { position: absolute; min-width: 12em; }
+
+/* ---------- Mermaid 预览 ---------- */
+#editor .mermaid-preview {
+  margin-top: -.4em;
+  padding: .5em 0 0;
+  text-align: center;
+  cursor: default;
+}
+#editor .mermaid-preview svg { max-width: 100%; height: auto; }
+#editor .mermaid-error {
+  text-align: left;
+  font-size: 12px;
+  color: #c0392b;
+  font-family: var(--font-mono);
+  padding: 4px 2px;
+}

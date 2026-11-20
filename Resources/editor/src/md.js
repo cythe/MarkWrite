@@ -23,6 +23,78 @@ const mdBase = MarkdownIt({ html: true, linkify: false });
 // 否则 $$...$$ 里的公式每过一次编辑器就少几个反斜杠
 mdBase.disable('escape');
 
+/* ---------- 公式：$...$ 行内、$$ ... $$ 块级 ----------
+   markdown-it 默认把 $ 当普通字符，这里补两条规则。
+   escape 规则已经关掉，所以公式里的 \frac、\, 不会被 CommonMark 吃掉。 */
+mdBase.inline.ruler.after('escape', 'math_inline', (state, silent) => {
+  const start = state.pos;
+  if (state.src.charCodeAt(start) !== 0x24) return false;        // $
+  if (state.src.charCodeAt(start + 1) === 0x24) return false;    // $$ 交给块级
+  let pos = start + 1;
+  while (pos < state.posMax) {
+    const ch = state.src.charCodeAt(pos);
+    if (ch === 0x5c) { pos += 2; continue; }                     // 跳过反斜杠
+    if (ch === 0x24) break;
+    pos++;
+  }
+  if (pos >= state.posMax) return false;
+  const content = state.src.slice(start + 1, pos);
+  if (!content.trim() || /^\s/.test(content) || /\s$/.test(content)) return false;
+  if (!silent) {
+    const token = state.push('math_inline', 'math', 0);
+    token.content = content;
+    token.markup = '$';
+  }
+  state.pos = pos + 1;
+  return true;
+});
+
+mdBase.block.ruler.before('fence', 'math_block', (state, startLine, endLine, silent) => {
+  const begin = state.bMarks[startLine] + state.tShift[startLine];
+  const first = state.src.slice(begin, state.eMarks[startLine]);
+  if (first.slice(0, 2) !== '$$') return false;
+
+  // 单行写法 $$x$$
+  const rest = first.slice(2);
+  if (rest.length > 4 && rest.slice(-2) === '$$') {
+    if (silent) return true;
+    const token = state.push('math_block', 'math', 0);
+    token.block = true;
+    token.content = rest.slice(0, -2).trim();
+    token.map = [startLine, startLine + 1];
+    state.line = startLine + 1;
+    return true;
+  }
+
+  // 多行写法：$$ 换行 内容 换行 $$
+  let next = startLine + 1;
+  let closed = -1;
+  let lastBody = '';
+  for (; next < endLine; next++) {
+    const text = state.src.slice(state.bMarks[next] + state.tShift[next], state.eMarks[next]);
+    if (text.trim().slice(-2) === '$$') {
+      lastBody = text.trim().slice(0, -2);
+      closed = next;
+      break;
+    }
+  }
+  if (closed < 0) return false;
+  if (silent) return true;
+
+  const lines = [];
+  for (let i = startLine + 1; i < closed; i++) {
+    lines.push(state.src.slice(state.bMarks[i] + state.tShift[i], state.eMarks[i]));
+  }
+  lines.push(lastBody);
+  const token = state.push('math_block', 'math', 0);
+  token.block = true;
+  token.content = lines.join(String.fromCharCode(10)).trim();
+  token.map = [startLine, closed + 1];
+  state.line = closed + 1;
+  return true;
+});
+
+
 /* markdown-it 把表格拆成 table_open / thead_open / tr_open / th_open … 一串 token，
    prosemirror-markdown 会当成未知 token 直接报错。这里先把整段表格压成一个
    table_raw token（内容用源码行切片，一字不改），后面再换真表格。 */
@@ -59,6 +131,10 @@ const md = {
 export const parser = new MarkdownParser(schema, md, {
   ...defaultMarkdownParser.tokens,
   softbreak: { node: 'hard_break' },
+  math_inline: { node: 'math_inline', getAttrs: (tok) => ({ text: tok.content }) },
+  // 用 node:（addNode）而不是 block:：math_block 是原子节点，
+  // block: 的处理方式会往节点里塞文本，原子节点塞不进去，结果整块被丢掉
+  math_block: { node: 'math_block', getAttrs: (tok) => ({ text: tok.content }) },
   s: { mark: 'strike' },
   table_raw: { block: 'table_raw', getAttrs: (tok) => ({ raw: tok.content || '' }) },
   bullet_list: {
@@ -216,6 +292,8 @@ function inline(node) {
       out += t;
     } else if (child.type.name === 'hard_break') {
       out += '\n';
+    } else if (child.type.name === 'math_inline') {
+      out += '$' + (child.attrs.text || '') + '$';
     } else if (child.type.name === 'image') {
       out += `![${child.attrs.alt || ''}](${child.attrs.src}${child.attrs.title ? ' "' + child.attrs.title + '"' : ''})`;
     }
@@ -259,6 +337,8 @@ function oneBlock(node, indent, ctx) {
       return pad + '```' + (node.attrs.params || '') + '\n' + node.textContent + '\n' + pad + '```';
     case 'horizontal_rule':
       return pad + '---';
+    case 'math_block':
+      return pad + '$$' + String.fromCharCode(10) + (node.attrs.text || '') + String.fromCharCode(10) + pad + '$$';
     case 'table_raw':
       return node.attrs.raw;
     case 'table': {
