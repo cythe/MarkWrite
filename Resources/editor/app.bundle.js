@@ -21261,7 +21261,7 @@
     const out = [];
     doc3.forEach((node, offset) => {
       if (node.type.name === "heading") {
-        out.push({ level: node.attrs.level, text: node.textContent, pos: offset });
+        out.push({ level: node.attrs.level, text: node.textContent, pos: offset, id: String(offset) });
       }
     });
     return out;
@@ -21407,6 +21407,14 @@
       "Mod-z": undo,
       "Mod-y": redo,
       "Mod-Shift-z": redo,
+      "Mod-f": () => {
+        openFind(false);
+        return true;
+      },
+      "Mod-h": () => {
+        openFind(true);
+        return true;
+      },
       "Mod-/": () => {
         toggleSource();
         return true;
@@ -21483,6 +21491,7 @@
       taskClick,
       headingBadge,
       markSrcPlugin(),
+      findDecoPlugin,
       tableArrowsPlugin,
       tableEditing()
     ];
@@ -22020,6 +22029,131 @@
     wrap3.appendChild(body);
     return { dom: wrap3 };
   }
+  var findState = { open: false, replace: false, query: "", index: 0, matches: [] };
+  function collectMatches(doc3, query) {
+    const out = [];
+    if (!query) return out;
+    const q = query.toLowerCase();
+    doc3.descendants((node, pos) => {
+      if (!node.isText || !node.text) return;
+      const text2 = node.text.toLowerCase();
+      let idx = text2.indexOf(q);
+      while (idx >= 0) {
+        out.push({ from: pos + idx, to: pos + idx + q.length });
+        idx = text2.indexOf(q, idx + 1);
+      }
+    });
+    return out;
+  }
+  var findDecoPlugin = new Plugin({
+    props: {
+      decorations(state) {
+        if (!findState.open || !findState.matches.length) return null;
+        const decos = findState.matches.map((m, i) => Decoration.inline(m.from, m.to, {
+          class: i === findState.index ? "find-hit find-hit-current" : "find-hit"
+        }));
+        return DecorationSet.create(state.doc, decos);
+      }
+    }
+  });
+  var findBar = null;
+  function ensureFindBar() {
+    if (findBar) return findBar;
+    findBar = document.createElement("div");
+    findBar.id = "findbar";
+    findBar.innerHTML = `
+    <input id="find-input" type="text" placeholder="\u67E5\u627E" spellcheck="false">
+    <span id="find-count">0/0</span>
+    <button id="find-prev" type="button" title="\u4E0A\u4E00\u4E2A\uFF08Shift+\u56DE\u8F66\uFF09">\u2191</button>
+    <button id="find-next" type="button" title="\u4E0B\u4E00\u4E2A\uFF08\u56DE\u8F66\uFF09">\u2193</button>
+    <input id="find-replace-input" type="text" placeholder="\u66FF\u6362\u4E3A" spellcheck="false">
+    <button id="find-replace-one" type="button">\u66FF\u6362</button>
+    <button id="find-replace-all" type="button">\u5168\u90E8</button>
+    <button id="find-close" type="button" title="\u5173\u95ED\uFF08Esc\uFF09">\xD7</button>
+  `;
+    document.body.appendChild(findBar);
+    const input = findBar.querySelector("#find-input");
+    const count = findBar.querySelector("#find-count");
+    const refresh = () => {
+      findState.query = input.value;
+      findState.matches = collectMatches(view.state.doc, findState.query);
+      if (findState.index >= findState.matches.length) findState.index = 0;
+      count.textContent = (findState.matches.length ? findState.index + 1 : 0) + "/" + findState.matches.length;
+      rerenderFind();
+    };
+    const go = (delta) => {
+      if (!findState.matches.length) return;
+      findState.index = (findState.index + delta + findState.matches.length) % findState.matches.length;
+      count.textContent = findState.index + 1 + "/" + findState.matches.length;
+      const m = findState.matches[findState.index];
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, m.from, m.to)).scrollIntoView());
+      rerenderFind();
+    };
+    const replaceOne = () => {
+      const m = findState.matches[findState.index];
+      const text2 = findBar.querySelector("#find-replace-input").value;
+      if (!m) return;
+      view.dispatch(view.state.tr.insertText(text2, m.from, m.to));
+      refresh();
+      go(0);
+    };
+    const replaceAll = () => {
+      const text2 = findBar.querySelector("#find-replace-input").value;
+      if (!findState.query) return;
+      let tr = view.state.tr;
+      for (let i = findState.matches.length - 1; i >= 0; i--) {
+        const m = findState.matches[i];
+        tr = tr.insertText(text2, m.from, m.to);
+      }
+      view.dispatch(tr);
+      refresh();
+    };
+    input.addEventListener("input", refresh);
+    input.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") {
+        e.preventDefault();
+        go(e.shiftKey ? -1 : 1);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        closeFind();
+      }
+    });
+    findBar.querySelector("#find-next").addEventListener("click", () => go(1));
+    findBar.querySelector("#find-prev").addEventListener("click", () => go(-1));
+    findBar.querySelector("#find-replace-one").addEventListener("click", replaceOne);
+    findBar.querySelector("#find-replace-all").addEventListener("click", replaceAll);
+    findBar.querySelector("#find-close").addEventListener("click", closeFind);
+    findBar.addEventListener("mousedown", (e) => e.stopPropagation());
+    return findBar;
+  }
+  function rerenderFind() {
+    view.dispatch(view.state.tr.setMeta("findRefresh", Date.now()));
+  }
+  function openFind(replace3) {
+    const bar = ensureFindBar();
+    findState.open = true;
+    findState.replace = !!replace3;
+    bar.classList.toggle("with-replace", !!replace3);
+    bar.style.display = "flex";
+    const input = bar.querySelector("#find-input");
+    const sel = view.state.selection;
+    if (!sel.empty && sel.to - sel.from < 80) input.value = view.state.doc.textBetween(sel.from, sel.to, " ");
+    input.focus();
+    input.select();
+    findState.matches = collectMatches(view.state.doc, input.value);
+    findState.index = 0;
+    bar.querySelector("#find-count").textContent = (findState.matches.length ? 1 : 0) + "/" + findState.matches.length;
+    rerenderFind();
+  }
+  function closeFind() {
+    if (!findBar) return;
+    findState.open = false;
+    findState.matches = [];
+    findBar.style.display = "none";
+    rerenderFind();
+    view.focus();
+  }
   var view = new EditorView(editorEl, {
     state: EditorState.create({
       doc: parseMarkdown(""),
@@ -22237,8 +22371,28 @@
       case "printMode":
         document.body.classList.toggle("print", !!m.on);
         break;
-      case "gotoBlock":
+      case "find":
+        openFind(false);
         break;
+      case "findReplace":
+        openFind(true);
+        break;
+      case "gotoBlock": {
+        const raw = String(m.id == null ? "" : m.id);
+        let target = Number(raw);
+        if (!Number.isFinite(target)) {
+          let found2 = null;
+          view.state.doc.descendants((n, p2) => {
+            if (found2 == null && n.type.name === "heading" && n.textContent === raw) found2 = p2;
+          });
+          target = found2 == null ? NaN : found2;
+        }
+        if (Number.isFinite(target) && target >= 0 && target <= view.state.doc.content.size) {
+          view.dispatch(view.state.tr.setSelection(selectionNear(view.state.doc, target + 1, 1)).scrollIntoView());
+          view.focus();
+        }
+        break;
+      }
       default:
         break;
     }

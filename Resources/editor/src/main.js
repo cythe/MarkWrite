@@ -51,7 +51,8 @@ function outlineOf(doc) {
   const out = [];
   doc.forEach((node, offset) => {
     if (node.type.name === 'heading') {
-      out.push({ level: node.attrs.level, text: node.textContent, pos: offset });
+      // 宿主的大纲按 id 跳转，id 就用块的位置（稳定、不用维护额外状态）
+      out.push({ level: node.attrs.level, text: node.textContent, pos: offset, id: String(offset) });
     }
   });
   return out;
@@ -193,6 +194,8 @@ function buildPlugins() {
     'Mod-z': undo,
     'Mod-y': redo,
     'Mod-Shift-z': redo,
+    'Mod-f': () => { openFind(false); return true; },
+    'Mod-h': () => { openFind(true); return true; },
     'Mod-/': () => { toggleSource(); return true; },
     'Mod-a': (state, dispatch) => {
       // 用 AllSelection：直接 TextSelection.create(doc, 0, size) 的两个端点不在行内内容上，
@@ -269,7 +272,7 @@ function buildPlugins() {
     },
   });
 
-  return [rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge, markSrcPlugin(),
+  return [rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge, markSrcPlugin(), findDecoPlugin,
     tableArrowsPlugin, tableEditing()];
 }
 
@@ -821,6 +824,140 @@ function tableView(node) {
   return { dom: wrap };
 }
 
+/* ---------------- 查找 / 替换 ----------------
+   宿主菜单发 {cmd:'find'} / {cmd:'findReplace'}，这里弹一个自己的小条：
+   输入即高亮所有命中，回车下一个、Shift+回车上一个、Esc 关闭；
+   替换模式多一个输入框和一个"替换 / 全部替换"。 */
+const findState = { open: false, replace: false, query: '', index: 0, matches: [] };
+
+function collectMatches(doc, query) {
+  const out = [];
+  if (!query) return out;
+  const q = query.toLowerCase();
+  doc.descendants((node, pos) => {
+    if (!node.isText || !node.text) return;
+    const text = node.text.toLowerCase();
+    let idx = text.indexOf(q);
+    while (idx >= 0) {
+      out.push({ from: pos + idx, to: pos + idx + q.length });
+      idx = text.indexOf(q, idx + 1);
+    }
+  });
+  return out;
+}
+
+const findDecoPlugin = new Plugin({
+  props: {
+    decorations(state) {
+      if (!findState.open || !findState.matches.length) return null;
+      const decos = findState.matches.map((m, i) => Decoration.inline(m.from, m.to, {
+        class: i === findState.index ? 'find-hit find-hit-current' : 'find-hit',
+      }));
+      return DecorationSet.create(state.doc, decos);
+    },
+  },
+});
+
+let findBar = null;
+function ensureFindBar() {
+  if (findBar) return findBar;
+  findBar = document.createElement('div');
+  findBar.id = 'findbar';
+  findBar.innerHTML = `
+    <input id="find-input" type="text" placeholder="查找" spellcheck="false">
+    <span id="find-count">0/0</span>
+    <button id="find-prev" type="button" title="上一个（Shift+回车）">↑</button>
+    <button id="find-next" type="button" title="下一个（回车）">↓</button>
+    <input id="find-replace-input" type="text" placeholder="替换为" spellcheck="false">
+    <button id="find-replace-one" type="button">替换</button>
+    <button id="find-replace-all" type="button">全部</button>
+    <button id="find-close" type="button" title="关闭（Esc）">×</button>
+  `;
+  document.body.appendChild(findBar);
+
+  const input = findBar.querySelector('#find-input');
+  const count = findBar.querySelector('#find-count');
+  const refresh = () => {
+    findState.query = input.value;
+    findState.matches = collectMatches(view.state.doc, findState.query);
+    if (findState.index >= findState.matches.length) findState.index = 0;
+    count.textContent = (findState.matches.length ? findState.index + 1 : 0) + '/' + findState.matches.length;
+    rerenderFind();
+  };
+  const go = (delta) => {
+    if (!findState.matches.length) return;
+    findState.index = (findState.index + delta + findState.matches.length) % findState.matches.length;
+    count.textContent = (findState.index + 1) + '/' + findState.matches.length;
+    const m = findState.matches[findState.index];
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, m.from, m.to)).scrollIntoView());
+    rerenderFind();
+  };
+  const replaceOne = () => {
+    const m = findState.matches[findState.index];
+    const text = findBar.querySelector('#find-replace-input').value;
+    if (!m) return;
+    view.dispatch(view.state.tr.insertText(text, m.from, m.to));
+    refresh();
+    go(0);
+  };
+  const replaceAll = () => {
+    const text = findBar.querySelector('#find-replace-input').value;
+    if (!findState.query) return;
+    let tr = view.state.tr;
+    for (let i = findState.matches.length - 1; i >= 0; i--) {
+      const m = findState.matches[i];
+      tr = tr.insertText(text, m.from, m.to);
+    }
+    view.dispatch(tr);
+    refresh();
+  };
+
+  input.addEventListener('input', refresh);
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') { e.preventDefault(); go(e.shiftKey ? -1 : 1); }
+    else if (e.key === 'Escape') { e.preventDefault(); closeFind(); }
+  });
+  findBar.querySelector('#find-next').addEventListener('click', () => go(1));
+  findBar.querySelector('#find-prev').addEventListener('click', () => go(-1));
+  findBar.querySelector('#find-replace-one').addEventListener('click', replaceOne);
+  findBar.querySelector('#find-replace-all').addEventListener('click', replaceAll);
+  findBar.querySelector('#find-close').addEventListener('click', closeFind);
+  findBar.addEventListener('mousedown', (e) => e.stopPropagation());
+  return findBar;
+}
+
+function rerenderFind() {
+  // 用一个空事务把 decoration 插件唤醒
+  view.dispatch(view.state.tr.setMeta('findRefresh', Date.now()));
+}
+
+function openFind(replace) {
+  const bar = ensureFindBar();
+  findState.open = true;
+  findState.replace = !!replace;
+  bar.classList.toggle('with-replace', !!replace);
+  bar.style.display = 'flex';
+  const input = bar.querySelector('#find-input');
+  const sel = view.state.selection;
+  if (!sel.empty && sel.to - sel.from < 80) input.value = view.state.doc.textBetween(sel.from, sel.to, ' ');
+  input.focus();
+  input.select();
+  findState.matches = collectMatches(view.state.doc, input.value);
+  findState.index = 0;
+  bar.querySelector('#find-count').textContent = (findState.matches.length ? 1 : 0) + '/' + findState.matches.length;
+  rerenderFind();
+}
+
+function closeFind() {
+  if (!findBar) return;
+  findState.open = false;
+  findState.matches = [];
+  findBar.style.display = 'none';
+  rerenderFind();
+  view.focus();
+}
+
 const view = new EditorView(editorEl, {
   state: EditorState.create({
     doc: parseMarkdown(''),
@@ -1065,8 +1202,29 @@ function onHost(msg) {
     case 'printMode':
       document.body.classList.toggle('print', !!m.on);
       break;
-    case 'gotoBlock':
+    case 'find':
+      openFind(false);
       break;
+    case 'findReplace':
+      openFind(true);
+      break;
+    case 'gotoBlock': {
+      const raw = String(m.id == null ? '' : m.id);
+      let target = Number(raw);
+      if (!Number.isFinite(target)) {
+        // 也允许按标题文字跳
+        let found = null;
+        view.state.doc.descendants((n, p2) => {
+          if (found == null && n.type.name === 'heading' && n.textContent === raw) found = p2;
+        });
+        target = found == null ? NaN : found;
+      }
+      if (Number.isFinite(target) && target >= 0 && target <= view.state.doc.content.size) {
+        view.dispatch(view.state.tr.setSelection(selectionNear(view.state.doc, target + 1, 1)).scrollIntoView());
+        view.focus();
+      }
+      break;
+    }
     default:
       break;
   }
