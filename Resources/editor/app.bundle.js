@@ -21332,10 +21332,10 @@
         textblockTypeInputRule(/^(#{1,6})\s$/, schema2.nodes.heading, (m) => ({ level: m[1].length })),
         textblockTypeInputRule(/^```$/, schema2.nodes.code_block),
         // 手打 markdown 标记就地转换：**粗** *斜* `行内代码` ~~删~~
-        markRule(/(?:\*\*|__)([^*_]+)(?:\*\*|__)$/, schema2.marks.strong),
-        markRule(/(?:^|[^*_])(?:\*|_)([^*_]+)(?:\*|_)$/, schema2.marks.em),
-        markRule(/(?:~~)([^~]+)(?:~~)$/, schema2.marks.strike),
-        markRule(/(?:`)([^`]+)(?:`)$/, schema2.marks.code),
+        markRule(/(\*\*|__)([^*_]+)(?:\*\*|__)$/, schema2.marks.strong),
+        markRule(/(?:^|[^*_])(\*|_)([^*_]+)(?:\*|_)$/, schema2.marks.em),
+        markRule(/(~~)([^~]+)(?:~~)$/, schema2.marks.strike),
+        markRule(/(`)([^`]+)(?:`)$/, schema2.marks.code),
         wrappingInputRule(/^\s*([-+*])\s$/, schema2.nodes.bullet_list),
         wrappingInputRule(/^(\d+)\.\s$/, schema2.nodes.ordered_list, (m) => ({ order: +m[1] })),
         wrappingInputRule(/^\s*>\s$/, schema2.nodes.blockquote)
@@ -21500,14 +21500,17 @@
   }
   function markRule(regexp, markType, getAttrs) {
     return new InputRule(regexp, (state, match2, start, end) => {
+      const marker = match2[1];
+      const text2 = match2[2];
+      if (!text2) return null;
       const attrs2 = getAttrs instanceof Function ? getAttrs(match2) : getAttrs;
       const tr = state.tr;
-      const textStart = start + match2[0].indexOf(match2[1]);
-      const textEnd = textStart + match2[1].length;
-      if (textEnd < end) tr.delete(textEnd, end);
-      if (textStart > start) tr.delete(start, textStart);
-      const newEnd = start + match2[1].length;
-      tr.addMark(start, newEnd, markType.create(attrs2));
+      const contentStart = start + match2[0].indexOf(text2);
+      const contentEnd = contentStart + text2.length;
+      const openStart = contentStart - marker.length;
+      if (contentEnd < end) tr.delete(contentEnd, end);
+      if (contentStart > openStart) tr.delete(openStart, contentStart);
+      tr.addMark(openStart, openStart + text2.length, markType.create(attrs2));
       tr.removeStoredMark(markType);
       return tr;
     });
@@ -21675,12 +21678,21 @@
           move(-1);
         }
       });
-      input.addEventListener("blur", () => setTimeout(() => finish(true), 120));
       openLangList(input);
+      const onDocDown = (e) => {
+        if (input.contains(e.target) || langList && langList.contains(e.target)) return;
+        finish(true);
+        document.removeEventListener("mousedown", onDocDown, true);
+      };
+      document.addEventListener("mousedown", onDocDown, true);
       input.focus();
       input.select();
     };
-    badge.addEventListener("mousedown", (e) => e.preventDefault());
+    badge.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      startLangEdit();
+    });
     badge.addEventListener("click", startLangEdit);
     return {
       dom: wrap3,
@@ -21694,11 +21706,17 @@
         if (!sameText) paint(nd);
         return true;
       },
+      // badge / 下拉 / 输入框这些外壳不归 PM 管：不让它接事件，也别因为它重画 node view
+      stopEvent(e) {
+        const t = e.target;
+        if (!t || !t.closest) return false;
+        return !!(t.closest(".code-lang") || t.closest(".code-lang-pop") || t.closest(".code-lang-input"));
+      },
       // 只忽略高亮层（.code-hl）里我们自己动的 DOM。
       // 千万别整体返回 true —— 那样连 contentDOM 里的输入都会被 PM 忽略，
       // 字只落在 DOM 上、更新不进模型（现象：光标在动但代码不显示，保存也丢）
       ignoreMutation(m) {
-        return !!hl && hl.contains(m.target);
+        return !(code2 === m.target || code2.contains(m.target));
       }
     };
   }

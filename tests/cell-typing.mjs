@@ -85,10 +85,24 @@ const box2 = await evaluate(`(() => {
   const r = el.getBoundingClientRect();
   return { x: r.left + ${Number(process.env.DX || 6)}, y: r.top + r.height / 2 };
 })()`);
-for (const type of ['mousePressed', 'mouseReleased']) {
-  await send('Input.dispatchMouseEvent', { type, x: box2.x, y: box2.y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1, pointerType: 'mouse' });
+if (process.env.END) {
+  await evaluate(`(() => {
+    const v = window.MW.view();
+    const el = [...document.querySelectorAll('#editor ' + ${JSON.stringify(SEL)})].find((c) => c.textContent.trim() === ${JSON.stringify(cellText)});
+    const tn = el.querySelector('p') ? el.querySelector('p').lastChild : el.lastChild;
+    const pos = v.posAtDOM(tn, (tn.nodeValue || '').length);
+    const TS = window.MW.pm.TextSelection;
+    v.dispatch(v.state.tr.setSelection(TS.create(v.state.doc, pos)));
+    v.focus();
+    return pos;
+  })()`);
+  await sleep(200);
+} else {
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await send('Input.dispatchMouseEvent', { type, x: box2.x, y: box2.y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1, pointerType: 'mouse' });
+  }
+  await sleep(200);
 }
-await sleep(200);
 if (process.env.CHARMODE) {
   for (const ch of typed) {
     await send('Input.insertText', { text: ch });

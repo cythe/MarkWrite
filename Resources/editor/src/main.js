@@ -208,10 +208,10 @@ function buildPlugins() {
       textblockTypeInputRule(/^(#{1,6})\s$/, schema.nodes.heading, (m) => ({ level: m[1].length })),
       textblockTypeInputRule(/^```$/, schema.nodes.code_block),
       // 手打 markdown 标记就地转换：**粗** *斜* `行内代码` ~~删~~
-      markRule(/(?:\*\*|__)([^*_]+)(?:\*\*|__)$/, schema.marks.strong),
-      markRule(/(?:^|[^*_])(?:\*|_)([^*_]+)(?:\*|_)$/, schema.marks.em),
-      markRule(/(?:~~)([^~]+)(?:~~)$/, schema.marks.strike),
-      markRule(/(?:`)([^`]+)(?:`)$/, schema.marks.code),
+      markRule(/(\*\*|__)([^*_]+)(?:\*\*|__)$/, schema.marks.strong),
+      markRule(/(?:^|[^*_])(\*|_)([^*_]+)(?:\*|_)$/, schema.marks.em),
+      markRule(/(~~)([^~]+)(?:~~)$/, schema.marks.strike),
+      markRule(/(`)([^`]+)(?:`)$/, schema.marks.code),
       wrappingInputRule(/^\s*([-+*])\s$/, schema.nodes.bullet_list),
       wrappingInputRule(/^(\d+)\.\s$/, schema.nodes.ordered_list, (m) => ({ order: +m[1] })),
       wrappingInputRule(/^\s*>\s$/, schema.nodes.blockquote),
@@ -401,15 +401,22 @@ function enterInTable(state, dispatch, view) {
 /* 行内 mark 的输入规则：手打 **粗** / *斜* / ~~删~~ / `代码` 就地转换。
    prosemirror-inputrules 只给块级规则，mark 规则得自己写（官方示例里那个 markInputRule）。 */
 function markRule(regexp, markType, getAttrs) {
+  // match[1] = 开标记，match[2] = 内容；开标记前面可能还粘着一个普通字符
+  // （正则里的 (?:^|[^*_]) 用来防止匹配到词中间），那个字符必须留着，
+  // 只删标记本身 —— 早先按"删到内容起点"的写法会把前一个字一起吞掉，
+  // 在单元格里就会把整张表搞坏。
   return new InputRule(regexp, (state, match, start, end) => {
+    const marker = match[1];
+    const text = match[2];
+    if (!text) return null;
     const attrs = getAttrs instanceof Function ? getAttrs(match) : getAttrs;
     const tr = state.tr;
-    const textStart = start + match[0].indexOf(match[1]);
-    const textEnd = textStart + match[1].length;
-    if (textEnd < end) tr.delete(textEnd, end);
-    if (textStart > start) tr.delete(start, textStart);
-    const newEnd = start + match[1].length;
-    tr.addMark(start, newEnd, markType.create(attrs));
+    const contentStart = start + match[0].indexOf(text);
+    const contentEnd = contentStart + text.length;
+    const openStart = contentStart - marker.length;
+    if (contentEnd < end) tr.delete(contentEnd, end);
+    if (contentStart > openStart) tr.delete(openStart, contentStart);
+    tr.addMark(openStart, openStart + text.length, markType.create(attrs));
     tr.removeStoredMark(markType);
     return tr;
   });
@@ -546,13 +553,26 @@ function codeView(node, view, getPos) {
       else if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
       else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
     });
-    input.addEventListener('blur', () => setTimeout(() => finish(true), 120));
     openLangList(input);
+    // 点别处关闭（不再靠 blur：WebView 里点一下 badge 常常立刻失焦，表现为"闪一下"）
+    const onDocDown = (e) => {
+      if (input.contains(e.target) || (langList && langList.contains(e.target))) return;
+      finish(true);
+      document.removeEventListener('mousedown', onDocDown, true);
+    };
+    document.addEventListener('mousedown', onDocDown, true);
     input.focus();
     input.select();
   };
 
-  badge.addEventListener('mousedown', (e) => e.preventDefault());
+  // 用 mousedown 而不是 click 打开：点在 badge 上时 PM 会重画这个 node view
+  // （元素被换掉），mouseup 落在新元素上，click 事件根本不会触发 ——
+  // 这就是"点一下没反应 / 有时候只闪一下"的原因。
+  badge.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    startLangEdit();
+  });
   badge.addEventListener('click', startLangEdit);
 
   return {
@@ -567,11 +587,21 @@ function codeView(node, view, getPos) {
       if (!sameText) paint(nd);
       return true;
     },
+    // badge / 下拉 / 输入框这些外壳不归 PM 管：不让它接事件，也别因为它重画 node view
+    stopEvent(e) {
+      const t = e.target;
+      if (!t || !t.closest) return false;
+      return !!(t.closest('.code-lang') || t.closest('.code-lang-pop') || t.closest('.code-lang-input'));
+    },
     // 只忽略高亮层（.code-hl）里我们自己动的 DOM。
     // 千万别整体返回 true —— 那样连 contentDOM 里的输入都会被 PM 忽略，
     // 字只落在 DOM 上、更新不进模型（现象：光标在动但代码不显示，保存也丢）
     ignoreMutation(m) {
-      return !!hl && hl.contains(m.target);
+      // 编辑层（contentDOM）里的改动要交给 PM —— 早先整体返回 true，
+      // 结果打字只落在 DOM 上、更新不进模型（"光标在动但不显示"）。
+      // 其余都是我们自己的外壳：高亮层、badge、下拉、输入框，PM 不用管；
+      // 不忽略的话 PM 会把整个 node view 重画掉（输入框刚出来就被拆）。
+      return !(code === m.target || code.contains(m.target));
     },
   };
 }
