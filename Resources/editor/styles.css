@@ -191,14 +191,14 @@ html, body {
 }
 
 /* 表格（可编辑：prosemirror-tables） */
+/* 注意别给 table 加 overflow: hidden / table-layout: fixed —— 那是 prosemirror 拖拽
+   列宽示例的写法；在普通表格上会把命中区域裁到表格盒子内，点单元格时点到的是它下面
+   那个段落（现象：表格"改不了"） */
 #editor table {
   border-collapse: collapse;
   margin: .9em 0;
   font-size: .95em;
   line-height: 1.6;
-  table-layout: fixed;
-  width: auto;
-  overflow: hidden;
 }
 #editor th, #editor td {
   border: 1px solid var(--line);

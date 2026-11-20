@@ -258,11 +258,16 @@ let wsInvoke = false;
 
   for (const dx of (process.env.NOCLICK ? [] : dxs)) {
     const x = box.x + dx;
-    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y: box.y, button: 'none', buttons: 0, pointerType: 'mouse' });
-    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y: box.y, button: 'left', buttons: 1, clickCount: 1, pointerType: 'mouse' });
+    const yy = box.y + (Number(process.env.DY) || 0);
+    if (process.env.CLICK_DEBUG) {
+      const under = await evaluate(`(() => { const el = document.elementFromPoint(${Math.round(x)}, ${Math.round(yy)}); return el ? el.tagName + '.' + el.className + ':' + String(el.textContent).slice(0, 14) : 'null'; })()`);
+      console.log('  坐标下元素: ' + under + '  (x=' + Math.round(x) + ' y=' + Math.round(box.y) + ')');
+    }
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y: yy, button: 'none', buttons: 0, pointerType: 'mouse' });
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y: yy, button: 'left', buttons: 1, clickCount: 1, pointerType: 'mouse' });
     await sleep(120);
     const down = await evaluate(WHERE);
-    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y: box.y, button: 'left', buttons: 0, clickCount: 1, pointerType: 'mouse' });
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y: yy, button: 'left', buttons: 0, clickCount: 1, pointerType: 'mouse' });
     await sleep(260);
     const up = await evaluate(WHERE);
     console.log('dx=' + String(dx).padStart(3) + ' x=' + Math.round(x)

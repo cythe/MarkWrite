@@ -75,6 +75,157 @@ if (process.env.PRE_EVAL) {
 const out = await ev(`(() => {
   const needle = ${JSON.stringify(needle)};
   const sel = ${JSON.stringify(process.env.PROBE_SEL || '')};
+  if (sel === '__quotecall') {
+    const v = window.MW.view();
+    const walk = document.createTreeWalker(v.dom, 4, null, false);
+    let n;
+    while ((n = walk.nextNode())) {
+      if (n.nodeValue === '第一行') {
+        const pos = v.posAtDOM(n, 0);
+        const { TextSelection } = window.MW.pm;
+        v.dispatch(v.state.tr.setSelection(TextSelection.create(v.state.doc, pos)));
+        const ok = window.MW.debugQuoteBackspace();
+        return { ok, md: window.MW.toMarkdown() };
+      }
+    }
+    return 'nf';
+  }
+  if (sel === '__quotecheck') {
+    const v = window.MW.view();
+    const walk = document.createTreeWalker(v.dom, 4, null, false);
+    let n;
+    while ((n = walk.nextNode())) {
+      if (n.nodeValue === '第一行') {
+        const pos = v.posAtDOM(n, 0);
+        const { TextSelection } = window.MW.pm;
+        v.dispatch(v.state.tr.setSelection(TextSelection.create(v.state.doc, pos)));
+        const sel = v.state.selection;
+        const $f = sel.$from;
+        let depth = -1;
+        for (let d = $f.depth; d > 0; d--) if ($f.node(d).type.name === 'blockquote') { depth = d; break; }
+        const para = $f.parent;
+        const kids = [];
+        para.forEach((c) => kids.push(c.type.name));
+        return {
+          empty: sel.empty, parentOffset: $f.parentOffset, parentType: para.type.name,
+          depth, indexInQuote: depth > 0 ? $f.index(depth) : -1,
+          children: kids, pos,
+        };
+      }
+    }
+    return 'nf';
+  }
+  if (sel === '__bundle') {
+    return fetch('app.bundle.js').then((r) => r.text()).then((t) => ({
+      hasQuoteBackspace: t.includes('quoteBackspace'),
+      hasCellClick: t.includes('cellClick'),
+      len: t.length,
+    }));
+  }
+  if (sel === '__md') {
+    return window.MW.toMarkdown();
+  }
+  if (sel === '__inside') {
+    const v = window.MW.view();
+    const td = [...document.querySelectorAll('#editor td')].find((c) => c.textContent === 'KaTeX');
+    td.scrollIntoView({ block: 'center' });
+    const r = td.getBoundingClientRect();
+    const x = r.left + 10;
+    const y = r.top + r.height / 2;
+    const pac = v.posAtCoords({ left: x, top: y });
+    const info = (pos) => {
+      const $p = v.state.doc.resolve(pos);
+      const path = [];
+      for (let d = 1; d <= $p.depth; d++) path.push($p.node(d).type.name);
+      return { pos, path, parent: $p.parent.textContent.slice(0, 10) };
+    };
+    return { pac, atPos: info(pac.pos), atInside: pac.inside >= 0 ? info(pac.inside) : null };
+  }
+  if (sel === '__mapcell') {
+    const v = window.MW.view();
+    const td = [...document.querySelectorAll('#editor td')].find((c) => c.textContent === 'KaTeX');
+    const tn = td.querySelector('p') ? td.querySelector('p').firstChild : td.firstChild;
+    const pos = v.posAtDOM(tn, Math.min(2, (tn.nodeValue || '').length));
+    const $p = v.state.doc.resolve(pos);
+    const path = [];
+    for (let d = 1; d <= $p.depth; d++) path.push($p.node(d).type.name);
+    return { nodeValue: (tn.nodeValue || '').slice(0, 10), pos, path, parent: $p.parent.textContent.slice(0, 12) };
+  }
+  if (sel === '__clickseq') {
+    const v = window.MW.view();
+    const describe = () => {
+      const s2 = v.state.selection;
+      const $f = s2.$from;
+      const path = [];
+      for (let d = 1; d <= $f.depth; d++) path.push($f.node(d).type.name);
+      return { from: s2.from, path, text: $f.parent.textContent.slice(0, 12) };
+    };
+    const before = describe();
+    const targets = [];
+    const td = [...document.querySelectorAll('#editor td')].find((c) => c.textContent === 'KaTeX');
+    td.scrollIntoView({ block: 'center' });
+    const fire = (el, offsetY = 0) => {
+      const r = el.getBoundingClientRect();
+      const x = r.left + 10;
+      const y = r.top + r.height / 2 + offsetY;
+      for (const type of ['mousedown', 'mouseup', 'click']) {
+        el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }));
+      }
+      targets.push({ el: el.tagName, at: [Math.round(x), Math.round(y)], res: describe() });
+    };
+    fire(td);
+    const afterCell = describe();
+    const p2 = [...document.querySelectorAll('#editor p')].find((p) => p.textContent.indexOf('表格现在可以直接改') === 0);
+    fire(p2);
+    return { before, afterCell, targets };
+  }
+  if (sel === '__clickcell') {
+    const v = window.MW.view();
+    const td = [...document.querySelectorAll('#editor td')].find((c) => c.textContent === 'KaTeX');
+    const r = td.getBoundingClientRect();
+    const x = r.left + 12;
+    const y = r.top + r.height / 2;
+    td.scrollIntoView({ block: 'center' });
+    const r2 = td.getBoundingClientRect();
+    const x2 = r2.left + 12;
+    const y2 = r2.top + r2.height / 2;
+    const fire = (type) => {
+      const ev = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x2, clientY: y2, button: 0, buttons: type === 'mousedown' ? 1 : 0 });
+      td.dispatchEvent(ev);
+    };
+    fire('mousedown');
+    fire('mouseup');
+    fire('click');
+    const sel = v.state.selection;
+    const $f = sel.$from;
+    const path = [];
+    for (let d = 1; d <= $f.depth; d++) path.push($f.node(d).type.name);
+    const under = document.elementFromPoint(x2, y2);
+    let pac = null;
+    try { pac = v.posAtCoords({ left: x2, top: y2 }); } catch (e) { pac = e.message; }
+    return { cellRect: [Math.round(r2.left), Math.round(r2.top), Math.round(r2.width), Math.round(r2.height)],
+      point: [Math.round(x2), Math.round(y2)],
+      under: under ? under.tagName + '.' + under.className : 'null',
+      posAtCoords: pac,
+      path, text: $f.parent.textContent };
+  }
+  if (sel === '__caret') {
+    const td = [...document.querySelectorAll('#editor td')].find((c) => c.textContent === 'KaTeX');
+    const r = td.getBoundingClientRect();
+    const x = r.left + 12;
+    const y = r.top + r.height / 2;
+    const cr = document.caretRangeFromPoint(x, y);
+    const v = window.MW.view();
+    let pos = null, inCell = false;
+    try { pos = v.posAtCoords({ left: x, top: y }); } catch (e) { pos = String(e.message); }
+    if (pos && pos.pos != null) {
+      const $p = v.state.doc.resolve(pos.pos);
+      for (let d = $p.depth; d > 0; d--) if ($p.node(d).type.name === 'table_cell' || $p.node(d).type.name === 'table_header') inCell = true;
+    }
+    return { point: [Math.round(x), Math.round(y)],
+      caretFromPoint: cr ? cr.startContainer.nodeName + ':' + String(cr.startContainer.nodeValue || '').slice(0, 12) : 'null',
+      posAtCoords: pos, inCell };
+  }
   if (sel === '__heading') {
     const el = document.querySelector('#editor .caret[data-hx]');
     return el ? { tag: el.tagName, hx: el.getAttribute('data-hx'), text: el.textContent.slice(0, 12) } : 'no badge';

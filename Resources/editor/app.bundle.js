@@ -21152,6 +21152,57 @@
     });
     return out;
   }
+  function quoteBackspace(state, dispatch) {
+    const { $from, empty: empty2 } = state.selection;
+    if (!empty2 || $from.parentOffset !== 0) return false;
+    if ($from.parent.type.name !== "paragraph") return false;
+    let depth = -1;
+    for (let d = $from.depth; d > 0; d--) {
+      if ($from.node(d).type.name === "blockquote") {
+        depth = d;
+        break;
+      }
+    }
+    if (depth < 0 || $from.index(depth) !== 0) return false;
+    const para = $from.parent;
+    let brIndex = -1;
+    for (let i = 0; i < para.childCount; i++) {
+      if (para.child(i).type.name === "hard_break") {
+        brIndex = i;
+        break;
+      }
+    }
+    if (brIndex < 0) return false;
+    if (dispatch) {
+      let brFrom = 0, brTo = 0;
+      para.forEach((child, offset, idx) => {
+        if (idx === brIndex) {
+          brFrom = offset;
+          brTo = offset + child.nodeSize;
+        }
+      });
+      const header = para.content.cut(0, brFrom);
+      const bodyRest = para.content.cut(brTo);
+      const quote = $from.node(depth);
+      const pos = $from.before(depth);
+      const rest = [];
+      quote.forEach((child, _off, idx) => {
+        if (idx > 0) rest.push(child);
+      });
+      const keptQuote = quote.type.create(
+        quote.attrs,
+        [schema2.nodes.paragraph.create(null, bodyRest)].concat(rest)
+      );
+      const nodes2 = [];
+      if (header.size > 0) nodes2.push(schema2.nodes.paragraph.create(null, header));
+      nodes2.push(keptQuote);
+      const tr = state.tr.replaceWith(pos, pos + quote.nodeSize, Fragment.fromArray(nodes2));
+      const inside = pos + (header.size > 0 ? header.size + 2 : 1);
+      tr.setSelection(TextSelection.near(tr.doc.resolve(inside)));
+      dispatch(tr.scrollIntoView());
+    }
+    return true;
+  }
   function buildPlugins() {
     const listItem = schema2.nodes.list_item;
     const newSiblingIfAtEnd = (state, dispatch) => {
@@ -21226,6 +21277,7 @@
         return true;
       },
       // 表格里 Tab 走下一个单元格（prosemirror-tables），列表里才是缩进
+      Backspace: chainCommands(quoteBackspace, baseKeymap.Backspace),
       Tab: (state, dispatch) => {
         if (goToNextCell(1)(state, dispatch)) return true;
         return sinkListItem(listItem)(state, dispatch);
@@ -21297,7 +21349,43 @@
         }
       }
     });
-    return [rules, keymap(keys2), keymap(baseKeymap), history(), taskClick, headingBadge, tableEditing()];
+    const cellClick = new Plugin({
+      props: {
+        handleDOMEvents: {
+          mousedown(view2, event) {
+            if (event.button !== 0 || event.shiftKey) return false;
+            const t = event.target;
+            if (!t || !t.closest) return false;
+            const cell = t.closest("td, th");
+            if (!cell || !view2.dom.contains(cell)) return false;
+            const r = document.caretRangeFromPoint ? document.caretRangeFromPoint(event.clientX, event.clientY) : null;
+            let pos = null;
+            try {
+              if (r && cell.contains(r.startContainer)) pos = view2.posAtDOM(r.startContainer, r.startOffset);
+            } catch (e) {
+              pos = null;
+            }
+            if (pos == null) pos = view2.posAtCoords({ left: event.clientX, top: event.clientY })?.pos ?? null;
+            if (pos == null) return false;
+            const $pos = view2.state.doc.resolve(pos);
+            let inCell = false;
+            for (let d = $pos.depth; d > 0; d--) {
+              const n = $pos.node(d).type.name;
+              if (n === "table_cell" || n === "table_header") {
+                inCell = true;
+                break;
+              }
+            }
+            if (!inCell) return false;
+            view2.dispatch(view2.state.tr.setSelection(TextSelection.create(view2.state.doc, pos)));
+            view2.focus();
+            event.preventDefault();
+            return true;
+          }
+        }
+      }
+    });
+    return [rules, keymap(keys2), keymap(baseKeymap), history(), taskClick, headingBadge, cellClick, tableEditing()];
   }
   function codeView(node) {
     const pre = document.createElement("pre");
@@ -21535,6 +21623,7 @@
   });
   window.MW = {
     nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
+    debugQuoteBackspace: () => quoteBackspace(view.state, view.dispatch),
     prefs: (m) => applyPrefs(m),
     toggleSource: () => toggleSource(),
     toMarkdown: () => currentMarkdown(),
