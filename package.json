@@ -1,0 +1,22 @@
+{
+  "name": "markwrite-editor",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node tools/build-editor.mjs",
+    "test": "node tools/test-roundtrip.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "markdown-it": "^14.1.0",
+    "prosemirror-commands": "^1.6.0",
+    "prosemirror-history": "^1.4.1",
+    "prosemirror-inputrules": "^1.4.0",
+    "prosemirror-keymap": "^1.2.2",
+    "prosemirror-markdown": "^1.13.1",
+    "prosemirror-model": "^1.24.1",
+    "prosemirror-schema-list": "^1.5.1",
+    "prosemirror-state": "^1.4.3",
+    "prosemirror-view": "^1.37.0"
+  }
+}

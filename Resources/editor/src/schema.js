@@ -1,0 +1,49 @@
+/**
+ * 文档 schema：在 prosemirror-markdown 自带 schema 的基础上加 task 列表。
+ *
+ * 只加一个属性（list_item.checked），不要自己另建 Schema —— 解析器和 schema 必须是
+ * 同一个实例，否则命令会静默返回 false（这个坑在原型里踩过）。
+ */
+import { Schema } from 'prosemirror-model';
+import { schema as base } from 'prosemirror-markdown';
+
+// 表格先原样保存（渲染成只读表格），真正可编辑的表格后面再换 prosemirror-tables
+const withTable = base.spec.nodes.addBefore('blockquote', 'table_raw', {
+  group: 'block',
+  atom: true,
+  attrs: { raw: { default: '' } },
+  parseDOM: [{ tag: 'div[data-table-raw]', getAttrs: (dom) => ({ raw: dom.getAttribute('data-raw') || '' }) }],
+  toDOM: (node) => ['div', { class: 'table-raw', 'data-table-raw': '1', 'data-raw': node.attrs.raw }, node.attrs.raw],
+});
+
+// 列表标记字符要原样记住（"-" / "*" / "+"，有序列表的 "." 或 ")"），
+// 不然用户写的 * 列表过一遍编辑器就全变成 - 了
+const withBullet = withTable
+  .update('bullet_list', { ...withTable.get('bullet_list'), attrs: { bullet: { default: '-' } } })
+  .update('ordered_list', {
+    ...withTable.get('ordered_list'),
+    attrs: { order: { default: 1 }, delim: { default: '.' } },
+  });
+
+const nodes = withBullet.update('list_item', {
+  ...base.spec.nodes.get('list_item'),
+  // null = 普通列表项；true / false = 任务项（序列化成 "- [x] " / "- [ ] "）
+  attrs: { checked: { default: null } },
+  toDOM(node) {
+    if (node.attrs.checked == null) return ['li', 0];
+    return ['li', { class: 'task', 'data-checked': node.attrs.checked ? 'true' : 'false' },
+      ['input', { type: 'checkbox', checked: node.attrs.checked ? 'checked' : null, tabindex: '-1' }],
+      ['div', { class: 'task-body' }, 0]];
+  },
+});
+
+// GFM 删除线
+const marks = base.spec.marks.addToEnd('strike', {
+  parseDOM: [{ tag: 'del' }, { tag: 's' }],
+  toDOM: () => ['del', 0],
+});
+
+export const schema = new Schema({ nodes, marks });
+
+/* 视图里给任务项用的 class（渲染时不用 DOM 结构判断，直接用属性） */
+export const isTask = (node) => node.type.name === 'list_item' && node.attrs.checked != null;

@@ -1,0 +1,221 @@
+/**
+ * markdown 的进出。两个原则：
+ *
+ *   1. 解析用 markdown-it（CommonMark）。文档现在一级缩进 4 个空格，正文列满足规范，
+ *      所以严格解析器认得出嵌套 —— 这是迁移的前提。
+ *   2. 序列化自己写，不交给 remark/prosemirror-markdown 的默认串化：
+ *      - 一级缩进 4 个空格（IND），跟编辑器里的 Tab 一致
+ *      - 列表标记用 "- "，有序列表按 start 顺延（不会被改成 3）
+ *      - 任务项写 "- [x] " / "- [ ] "
+ *      - 代码块写 ```lang
+ *   这样 sample/*.md 过一遍应当逐字节不变。
+ */
+import MarkdownIt from 'markdown-it';
+import { MarkdownParser, defaultMarkdownParser } from 'prosemirror-markdown';
+import { EditorState } from 'prosemirror-state';
+import { schema, isTask } from './schema.js';
+
+export const IND = 4;
+
+// default preset 才带 GFM 的 table / strikethrough —— commonmark preset 连表格都认不出
+const mdBase = MarkdownIt({ html: true, linkify: false });
+// 关掉反斜杠转义：LaTeX 里的 \, \frac 不能被当成 CommonMark 的标点转义吃掉，
+// 否则 $$...$$ 里的公式每过一次编辑器就少几个反斜杠
+mdBase.disable('escape');
+
+/* markdown-it 把表格拆成 table_open / thead_open / tr_open / th_open … 一串 token，
+   prosemirror-markdown 会当成未知 token 直接报错。这里先把整段表格压成一个
+   table_raw token（内容用源码行切片，一字不改），后面再换真表格。 */
+function pruneTables(tokens, src) {
+  const out = [];
+  const lines = src.split(String.fromCharCode(10));
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.type !== 'table_open') { out.push(t); continue; }
+    let depth = 0;
+    let j = i;
+    for (; j < tokens.length; j++) {
+      if (tokens[j].type === 'table_open') depth++;
+      else if (tokens[j].type === 'table_close') { depth--; if (!depth) break; }
+    }
+    const range = t.map || [0, 0];
+    const raw = lines.slice(range[0], range[1]).join(String.fromCharCode(10));
+    // prosemirror-markdown 的 token 规则是按 "xxx_open" / "xxx_close" 成对生成的，
+    // 所以这里要补一对，内容挂在开标记上
+    out.push({ type: 'table_raw_open', tag: '', attrs: null, map: range, nesting: 1, level: 0,
+      children: null, content: raw, markup: '', info: '', meta: null, block: true, hidden: false });
+    out.push({ type: 'table_raw_close', tag: '', attrs: null, map: range, nesting: -1, level: 0,
+      children: null, content: '', markup: '', info: '', meta: null, block: true, hidden: false });
+    i = j;
+  }
+  return out;
+}
+const md = {
+  parse: (src, env) => pruneTables(mdBase.parse(src, env || {}), src),
+};
+
+// 在默认 token 规则上补三条：软换行保留成 hard_break（否则引用/正文里的换行会被吞成空格）、
+// 删除线、以及上面压出来的表格块
+export const parser = new MarkdownParser(schema, md, {
+  ...defaultMarkdownParser.tokens,
+  softbreak: { node: 'hard_break' },
+  s: { mark: 'strike' },
+  table_raw: { block: 'table_raw', getAttrs: (tok) => ({ raw: tok.content || '' }) },
+  bullet_list: {
+    block: 'bullet_list',
+    getAttrs: (tok) => ({ bullet: (tok.markup || '-').trim() || '-' }),
+  },
+  ordered_list: {
+    block: 'ordered_list',
+    // markdown-it 的 markup 只有分隔符（"." 或 ")"），起始编号在 attr start 上
+    getAttrs: (tok) => ({
+      order: +(tok.attrGet ? tok.attrGet('start') : 1) || 1,
+      delim: (tok.markup || '.').trim() === ')' ? ')' : '.',
+    }),
+  },
+});
+
+/* 把 "- [x] 文本" 变成 checked 属性：markdown-it 只把 [] 当普通文本，
+   所以解析后走一遍文档树，删掉前缀并给 list_item 打标记 */
+const TASK_RE = /^\[([ xX])\]\s?/;
+
+export function parseMarkdown(text) {
+  let doc = parser.parse(text || '');
+
+  const found = [];
+  doc.descendants((node, pos) => {
+    if (node.type.name !== 'list_item') return;
+    const first = node.firstChild;
+    if (!first || first.type.name !== 'paragraph') return;
+    const m = TASK_RE.exec(first.textContent);
+    if (m) found.push({ pos, strip: m[0].length, checked: /x/i.test(m[1]) });
+  });
+  if (!found.length) return doc;
+
+  // 从后往前改，前面的位置不会因为删除而移动
+  let tr = EditorState.create({ doc }).tr;
+  found.sort((a, b) => b.pos - a.pos);
+  for (const it of found) {
+    const start = it.pos + 2;      // list_item 开标记 1 + paragraph 开标记 1
+    tr = tr.delete(start, start + it.strip);
+    tr = tr.setNodeMarkup(it.pos, null, { checked: it.checked });
+  }
+  return tr.doc;
+}
+
+/* ---------------- 序列化 ---------------- */
+
+const wrap = (mark, text) => `${mark}${text}${mark}`;
+
+function inline(node) {
+  let out = '';
+  node.forEach((child) => {
+    if (child.isText) {
+      let t = child.text;
+      const marks = child.marks.map((m) => m.type.name);
+      // 顺序固定：code 最内层，再 strong/em，链接最外层
+      if (marks.includes('code')) t = '`' + t + '`';
+      if (marks.includes('strong')) t = wrap('**', t);
+      if (marks.includes('em')) t = wrap('*', t);
+      if (marks.includes('strike')) t = wrap('~~', t);
+      let link = null;
+      for (const m of child.marks) if (m.type.name === 'link') link = m;
+      if (link) t = `[${t}](${link.attrs.href}${link.attrs.title ? ' "' + link.attrs.title + '"' : ''})`;
+      out += t;
+    } else if (child.type.name === 'hard_break') {
+      out += '\n';
+    } else if (child.type.name === 'image') {
+      out += `![${child.attrs.alt || ''}](${child.attrs.src}${child.attrs.title ? ' "' + child.attrs.title + '"' : ''})`;
+    }
+  });
+  return out;
+}
+
+/* 段落里如果有软换行，输出时保留换行 + 缩进 */
+function paragraphText(node, indent) {
+  let out = '';
+  node.forEach((child) => {
+    if (child.type.name === 'hard_break') { out += '\n' + ' '.repeat(indent); return; }
+    out += inline({ forEach: (f) => f(child) });
+  });
+  return out;
+}
+
+function oneBlock(node, indent, ctx) {
+  const pad = ' '.repeat(indent);
+  switch (node.type.name) {
+    case 'paragraph':
+      return pad + inline(node);
+    case 'heading':
+      return pad + '#'.repeat(node.attrs.level) + ' ' + inline(node);
+    case 'blockquote': {
+      const inner = blocksOf(node, indent, ctx);
+      return inner.split('\n').map((l) => (l.trim() ? pad + '> ' + l.trimStart() : pad + '>')).join('\n');
+    }
+    case 'code_block':
+      return pad + '```' + (node.attrs.params || '') + '\n' + node.textContent + '\n' + pad + '```';
+    case 'horizontal_rule':
+      return pad + '---';
+    case 'table_raw':
+      return node.attrs.raw;
+    case 'bullet_list':
+      return listBody(node, indent, ctx, (node.attrs.bullet || '-') + ' ');
+    case 'ordered_list': {
+      const start = node.attrs.order || 1;
+      return listBody(node, indent, ctx, null, start, node.attrs.delim || '.');
+    }
+    default:
+      return pad + node.textContent;
+  }
+}
+
+function listBody(list, indent, ctx, bullet, startNum, delim) {
+  const pad = ' '.repeat(indent);
+  const out = [];
+  let n = startNum || 1;
+  const sep = delim || '.';
+  list.forEach((item, _offset, index) => {
+    const marker = bullet || `${n + index}${sep} `;
+    const task = isTask(item) ? (item.attrs.checked ? '[x] ' : '[ ] ') : '';
+    const first = item.firstChild;
+    const rest = [];
+    item.forEach((child, childOffset, i) => {
+      if (i === 0) return;
+      rest.push(child);
+    });
+
+    if (first && first.type.name === 'paragraph') {
+      out.push(pad + marker + task + inline(first));
+    } else {
+      out.push((pad + marker + task).trimEnd());
+      if (first) rest.unshift(first);
+    }
+    // 列表项里的其余块：正文空行后再缩进一级；子列表直接跟上一行（与手写习惯一致）
+    for (const child of rest) {
+      if (child.type.name === 'bullet_list' || child.type.name === 'ordered_list') {
+        out.push(listBody(child, indent + IND, ctx,
+          child.type.name === 'bullet_list' ? (child.attrs.bullet || '-') + ' ' : null,
+          child.attrs.order || 1, child.attrs.delim || '.'));
+      } else {
+        out.push('');
+        out.push(oneBlock(child, indent + IND, ctx));
+      }
+    }
+  });
+  return out.join('\n');
+}
+
+function blocksOf(node, indent, ctx) {
+  const parts = [];
+  node.forEach((child) => parts.push(oneBlock(child, indent, ctx)));
+  return parts.join('\n\n');
+}
+
+export function serializeMarkdown(doc, opts) {
+  const parts = [];
+  doc.forEach((child) => parts.push(oneBlock(child, 0, {})));
+  const body = parts.join('\n\n').replace(/\n{3,}/g, '\n\n').replace(/\s+$/, '');
+  // 原文件结尾有没有换行要保留（不少文本最后一行没有换行符）
+  const trailing = !opts || opts.trailingNewline !== false;
+  return body + (trailing ? '\n' : '');
+}

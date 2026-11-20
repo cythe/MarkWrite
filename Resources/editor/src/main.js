@@ -1,0 +1,333 @@
+/**
+ * MarkWrite 编辑器入口（ProseMirror 版）
+ *
+ * 分工：
+ *   - 文档模型 = ProseMirror doc，DOM 只是它的投影，光标/选区/撤销/输入法全交给库
+ *   - markdown 进出全在 ./md.js（解析 markdown-it，序列化自己写，保证 4 空格缩进与原文一致）
+ *   - 和宿主（C#）的协议保持不变：post({type:...}) / chrome.webview message
+ */
+import { EditorState, Plugin, TextSelection } from 'prosemirror-state';
+import { EditorView } from 'prosemirror-view';
+import { keymap } from 'prosemirror-keymap';
+import {
+  baseKeymap, toggleMark, setBlockType, chainCommands, exitCode,
+} from 'prosemirror-commands';
+import { splitListItem, liftListItem, sinkListItem } from 'prosemirror-schema-list';
+import { history, undo, redo } from 'prosemirror-history';
+import { inputRules, wrappingInputRule, textblockTypeInputRule } from 'prosemirror-inputrules';
+import { schema, isTask } from './schema.js';
+import { parseMarkdown, serializeMarkdown, IND } from './md.js';
+
+const editorEl = document.getElementById('editor');
+const S = {
+  docDir: '',
+  trailingNewline: true,
+  lastSent: '',
+  theme: 'light',
+};
+
+/* ---------------- 和宿主通信 ---------------- */
+
+const host = window.chrome && window.chrome.webview;
+function post(msg) {
+  if (host && host.postMessage) host.postMessage(msg);
+}
+
+/* ---------------- 视图 ---------------- */
+
+function statsOf(doc) {
+  const text = doc.textBetween(0, doc.content.size, '\n', '\n');
+  const chars = text.replace(/\s/g, '').length;
+  const lines = text.split('\n').length;
+  // 中文按字算，英文按词算
+  const words = (text.match(/[A-Za-z0-9_]+|[\u4e00-\u9fa5]/g) || []).length;
+  return { chars, words, lines };
+}
+
+function outlineOf(doc) {
+  const out = [];
+  doc.forEach((node, offset) => {
+    if (node.type.name === 'heading') {
+      out.push({ level: node.attrs.level, text: node.textContent, pos: offset });
+    }
+  });
+  return out;
+}
+
+function buildPlugins() {
+  const listItem = schema.nodes.list_item;
+
+  /* 项末尾回车：新建兄弟项，插在"这一项整棵子树之后"。
+     prosemirror-schema-list 的 splitListItem 会把这一项后面的块（子列表）挪进新项，
+     用户看到的就是"新建一项，下面的子列表被吞了"。光标不在末尾时交给 splitListItem。 */
+  const newSiblingIfAtEnd = (state, dispatch) => {
+    const { $from } = state.selection;
+    let depth = -1;
+    for (let d = $from.depth; d > 0; d--) {
+      if ($from.node(d).type === listItem) { depth = d; break; }
+    }
+    if (depth < 0) return false;
+    const item = $from.node(depth);
+    if ($from.parent.type.name !== 'paragraph') return false;
+    if ($from.parent.content.size === 0) return false;                    // 空项：交给 splitListItem 逐层外退
+    if ($from.parentOffset !== $from.parent.content.size) return false;   // 不在段落末尾：正常拆分
+    // 这一项后面还有别的块时，只有"全是子列表"才允许插到子树之后；
+    // 如果后面还有段落（多段项），回车应该在光标处拆开，不能跳到项尾
+    const idx = $from.index(depth);
+    let onlySublists = true;
+    for (let i = idx + 1; i < item.childCount; i++) {
+      const t = item.child(i).type.name;
+      if (t !== 'bullet_list' && t !== 'ordered_list' && t !== 'task_list') { onlySublists = false; break; }
+    }
+    if (!onlySublists) return false;
+    if (dispatch) {
+      const after = $from.after(depth);
+      const fresh = listItem.create(
+        { checked: item.attrs.checked == null ? null : false },
+        schema.nodes.paragraph.create(),
+      );
+      const tr = state.tr.insert(after, fresh);
+      tr.setSelection(TextSelection.near(tr.doc.resolve(after + 1)));
+      dispatch(tr.scrollIntoView());
+    }
+    return true;
+  };
+
+  /* 任务项里回车：接着来一个未勾选的任务项（Typora 同款） */
+  const enterTask = (state, dispatch) => {
+    const { $from } = state.selection;
+    for (let d = $from.depth; d > 0; d--) {
+      const node = $from.node(d);
+      if (node.type === listItem && node.attrs.checked != null) {
+        const atEnd = $from.parentOffset === $from.parent.content.size;
+        if (atEnd) {
+          const tr = state.tr;
+          splitListItem(listItem)(state, (t) => { tr.step(t.steps[0]); });
+          if (dispatch) {
+            // 新项默认未勾选
+            const $pos = tr.selection.$from;
+            let itemPos = null;
+            for (let dd = $pos.depth; dd > 0; dd--) {
+              if ($pos.node(dd).type === listItem) { itemPos = $pos.before(dd); break; }
+            }
+            if (itemPos != null) tr.setNodeMarkup(itemPos, null, { checked: false });
+            dispatch(tr.scrollIntoView());
+          }
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  const keys = {
+    Enter: chainCommands(newSiblingIfAtEnd, enterTask, splitListItem(listItem), baseKeymap.Enter),
+    'Shift-Enter': (state, dispatch) => {
+      if (dispatch) dispatch(state.tr.replaceSelectionWith(schema.nodes.hard_break.create()).scrollIntoView());
+      return true;
+    },
+    Tab: sinkListItem(listItem),
+    'Shift-Tab': liftListItem(listItem),
+    'Mod-b': toggleMark(schema.marks.strong),
+    'Mod-i': toggleMark(schema.marks.em),
+    'Mod-Shift-x': toggleMark(schema.marks.strike),
+    'Mod-e': toggleMark(schema.marks.code),
+    'Mod-z': undo,
+    'Mod-y': redo,
+    'Mod-Shift-z': redo,
+    'Mod-a': (state, dispatch) => {
+      if (dispatch) dispatch(state.tr.setSelection(TextSelection.create(state.doc, 0, state.doc.content.size)));
+      return true;
+    },
+  };
+
+  /* 输入规则：# 空格 → 标题、- 空格 → 列表（保持在 markdown 里手写的手感） */
+  const rules = inputRules({
+    rules: [
+      textblockTypeInputRule(/^(#{1,6})\s$/, schema.nodes.heading, (m) => ({ level: m[1].length })),
+      textblockTypeInputRule(/^```$/, schema.nodes.code_block),
+      wrappingInputRule(/^\s*([-+*])\s$/, schema.nodes.bullet_list),
+      wrappingInputRule(/^(\d+)\.\s$/, schema.nodes.ordered_list, (m) => ({ order: +m[1] })),
+      wrappingInputRule(/^\s*>\s$/, schema.nodes.blockquote),
+    ],
+  });
+
+  /* 点任务框：翻转 checked（不靠 DOM 结构判断，直接改属性） */
+  const taskClick = new Plugin({
+    props: {
+      handleClick(view, pos, event) {
+        const t = event.target;
+        if (!t || t.tagName !== 'INPUT' || t.type !== 'checkbox') return false;
+        const $pos = view.state.doc.resolve(pos);
+        for (let d = $pos.depth; d > 0; d--) {
+          const node = $pos.node(d);
+          if (node.type === listItem && node.attrs.checked != null) {
+            const itemPos = $pos.before(d);
+            view.dispatch(view.state.tr.setNodeMarkup(itemPos, null, { checked: !node.attrs.checked }));
+            return true;
+          }
+        }
+        return false;
+      },
+    },
+  });
+
+  return [rules, keymap(keys), keymap(baseKeymap), history(), taskClick];
+}
+
+/* ---------------- 代码块高亮（node view） ---------------- */
+
+function codeView(node) {
+  const pre = document.createElement('pre');
+  const code = document.createElement('code');
+  const lang = (node.attrs.params || '').trim().split(/\s+/)[0];
+  if (lang) code.className = 'language-' + lang;
+  code.textContent = node.textContent;
+  pre.appendChild(code);
+  const hl = window.hljs;
+  if (hl && lang && hl.getLanguage && hl.getLanguage(lang)) {
+    try { code.innerHTML = hl.highlight(node.textContent, { language: lang, ignoreIllegals: true }).value; } catch (e) { /* 高亮失败就纯文本 */ }
+  }
+  return { dom: pre };
+}
+
+const view = new EditorView(editorEl, {
+  state: EditorState.create({
+    doc: parseMarkdown(''),
+    plugins: buildPlugins(),
+  }),
+  nodeViews: {
+    code_block: (node) => codeView(node),
+  },
+  dispatchTransaction(tr) {
+    const next = view.state.apply(tr);
+    view.updateState(next);
+    if (tr.docChanged || tr.selectionSet) scheduleSync();
+  },
+  handleClickOn(_, __, node) {
+    if (node.type.name === 'table_raw') {
+      post({ type: 'toast', text: '表格目前是只读的（下一步接可编辑表格）' });
+    }
+    return false;
+  },
+});
+
+/* ---------------- 同步给宿主 ---------------- */
+
+let syncTimer = null;
+function scheduleSync() {
+  if (syncTimer) return;
+  syncTimer = setTimeout(() => {
+    syncTimer = null;
+    const md = currentMarkdown();
+    if (md !== S.lastSent) {
+      S.lastSent = md;
+      post({ type: 'change', md, dirty: true });
+    }
+    post({ type: 'stats', stats: statsOf(view.state.doc) });
+  }, 120);
+}
+
+function currentMarkdown() {
+  return serializeMarkdown(view.state.doc, { trailingNewline: S.trailingNewline });
+}
+
+function setDoc(md) {
+  S.trailingNewline = !md || md.endsWith('\n');
+  const doc = parseMarkdown(md || '');
+  const state = EditorState.create({ doc, plugins: buildPlugins() });
+  view.updateState(state);
+  S.lastSent = currentMarkdown();
+  post({ type: 'stats', stats: statsOf(doc) });
+  post({ type: 'outlineNow', outline: outlineOf(doc) });
+  requestAnimationFrame(() => view.focus());
+}
+
+/* ---------------- 宿主 → 页面 ---------------- */
+
+function onHost(msg) {
+  const m = typeof msg === 'string' ? JSON.parse(msg) : msg;
+  if (!m || !m.cmd) return;
+  switch (m.cmd) {
+    case 'load':
+      S.docDir = m.docDir || '';
+      setDoc(m.md || '');
+      break;
+    case 'getContent':
+      post({ type: 'content', md: currentMarkdown() });
+      break;
+    case 'exec':
+      if (m.op === 'undo') undo(view.state, view.dispatch);
+      else if (m.op === 'redo') redo(view.state, view.dispatch);
+      else if (m.op === 'selectAll') {
+        view.dispatch(view.state.tr.setSelection(
+          TextSelection.create(view.state.doc, 0, view.state.doc.content.size)));
+      }
+      break;
+    case 'format': {
+      const map = { '**': 'strong', '*': 'em', '~~': 'strike', '`': 'code' };
+      const mark = schema.marks[map[m.mark]];
+      if (mark) toggleMark(mark)(view.state, view.dispatch);
+      break;
+    }
+    case 'insert':
+      if (m.text) {
+        view.dispatch(view.state.tr.insertText(m.text));
+        view.focus();
+      }
+      break;
+    case 'insertImage': {
+      const src = m.path ? (m.path.startsWith('http') || m.path.startsWith('data:') ? m.path : m.path) : '';
+      if (src) {
+        const node = schema.nodes.image.create({ src, alt: '', title: null });
+        view.dispatch(view.state.tr.replaceSelectionWith(node));
+        view.focus();
+      }
+      break;
+    }
+    case 'setPrefs':
+    case 'setTheme': {
+      const theme = m.theme || 'light';
+      S.theme = theme;
+      document.documentElement.classList.toggle('dark', theme === 'dark');
+      break;
+    }
+    case 'toggleSource':
+      // 还没做源码态：先如实告诉宿主，让它别把按钮状态改乱
+      post({ type: 'toast', text: '迁移中：源码视图还没接' });
+      post({ type: 'mode', mode: 'wysiwyg' });
+      break;
+    case 'printMode':
+      document.body.classList.toggle('print', !!m.on);
+      break;
+    case 'gotoBlock':
+      break;
+    default:
+      break;
+  }
+}
+
+if (host && host.addEventListener) host.addEventListener('message', (e) => onHost(e.data));
+
+/* ---------------- 滚动比例（多标签恢复位置用） ---------------- */
+
+const scroller = document.scrollingElement || document.documentElement;
+let scrollTimer = null;
+window.addEventListener('scroll', () => {
+  if (scrollTimer) return;
+  scrollTimer = setTimeout(() => {
+    scrollTimer = null;
+    const max = Math.max(1, scroller.scrollHeight - window.innerHeight);
+    post({ type: 'scroll', ratio: scroller.scrollTop / max });
+  }, 150);
+});
+
+/* 调试/测试入口 */
+window.MW = {
+  toMarkdown: () => currentMarkdown(),
+  loadText: (md) => setDoc(md),
+  view: () => view,
+  schema,
+};
+
+post({ type: 'ready' });
