@@ -92,6 +92,21 @@ export function parseMarkdown(text) {
   });
   if (!found.length) return doc;
 
+  // 表格：parser 先产出 table_raw 占位（原文），这里换成真表格节点
+  const tables = [];
+  doc.descendants((node, pos) => {
+    if (node.type.name === 'table_raw') tables.push({ pos, raw: node.attrs.raw || '' });
+  });
+  if (tables.length) {
+    let trT = EditorState.create({ doc }).tr;
+    for (let i = tables.length - 1; i >= 0; i--) {
+      const t = tables[i];
+      const table = buildTableNode(t.raw);
+      if (table) trT = trT.replaceWith(t.pos, t.pos + 1, table);
+    }
+    doc = trT.doc;
+  }
+
   // 从后往前改，前面的位置不会因为删除而移动
   let tr = EditorState.create({ doc }).tr;
   found.sort((a, b) => b.pos - a.pos);
@@ -101,6 +116,66 @@ export function parseMarkdown(text) {
     tr = tr.setNodeMarkup(it.pos, null, { checked: it.checked });
   }
   return tr.doc;
+}
+
+/* ---------------- GFM 表格 ↔ PM table ---------------- */
+
+function splitRow(line) {
+  let s = String(line).trim();
+  if (s.startsWith('|')) s = s.slice(1);
+  if (s.endsWith('|')) s = s.slice(0, -1);
+  const cells = [];
+  let cur = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === '\\' && s[i + 1] === '|') { cur += '|'; i++; continue; }
+    if (ch === '|') { cells.push(cur.trim()); cur = ''; continue; }
+    cur += ch;
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
+const DELIM_RE = /^:?-{1,}:?$/;
+
+function alignOf(cell) {
+  const t = cell.trim();
+  if (!DELIM_RE.test(t)) return null;
+  if (t.startsWith(':') && t.endsWith(':')) return 'center';
+  if (t.endsWith(':')) return 'right';
+  if (t.startsWith(':')) return 'left';
+  return null;
+}
+
+/* 单元格里的行内 markdown 交给 markdown-it 解析成 inline fragment，
+   这样加粗/链接/行内代码在表格里也能用 */
+function inlineFragment(text) {
+  if (!text) return null;
+  const d = parser.parse(text);
+  const p = d.firstChild;
+  return p && p.isTextblock ? p.content : null;
+}
+
+export function buildTableNode(raw) {
+  const lines = String(raw || '').split('\n').filter((l) => l.trim());
+  if (lines.length < 2) return null;
+  const head = splitRow(lines[0]);
+  const delim = splitRow(lines[1]);
+  if (!delim.length || !delim.every((c) => DELIM_RE.test(c.trim()))) return null;
+  const aligns = delim.map(alignOf);
+  const rows = [head, ...lines.slice(2).map(splitRow)];
+  const cols = head.length;
+
+  const nodeRows = rows.map((cells, ri) => {
+    const type = ri === 0 ? schema.nodes.table_header : schema.nodes.table_cell;
+    const made = [];
+    for (let i = 0; i < cols; i++) {
+      const text = cells[i] == null ? '' : cells[i];
+      made.push(type.create({ alignment: aligns[i] || null }, inlineFragment(text) || null));
+    }
+    return schema.nodes.table_row.create(null, made);
+  });
+  return schema.nodes.table.create({ aligns }, nodeRows);
 }
 
 /* 把一段 GFM 表格原文渲染成 <table>（只读展示用）。
@@ -164,6 +239,21 @@ function oneBlock(node, indent, ctx) {
       return pad + '---';
     case 'table_raw':
       return node.attrs.raw;
+    case 'table': {
+      const out = [];
+      node.forEach((row, _off, ri) => {
+        const cells = [];
+        const delims = [];
+        row.forEach((cell, __, ci) => {
+          cells.push((cell.textContent || '').replace(/[|]/g, '\|'));
+          const a = cell.attrs.alignment || (node.attrs.aligns || [])[ci];
+          delims.push(a === 'center' ? ':---:' : a === 'right' ? '---:' : a === 'left' ? ':---' : '---');
+        });
+        out.push(pad + '| ' + cells.join(' | ') + ' |');
+        if (ri === 0) out.push(pad + '| ' + delims.join(' | ') + ' |');
+      });
+      return out.join('\n');
+    }
     case 'bullet_list':
       return listBody(node, indent, ctx, (node.attrs.bullet || '-') + ' ');
     case 'ordered_list': {

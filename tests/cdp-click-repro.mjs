@@ -116,7 +116,7 @@ const BOX = (want) => `(() => {
   const norm = (t) => String(t || '').replace(/\\u200b/g, '').trim();
   const want = ${JSON.stringify(want)};
   // 段落/标题的正文可能是直接挂在 .blk 下的文本节点，元素选择器匹配不到，退回按块匹配
-  const cands = [...document.querySelectorAll('#editor li, #editor .blk > *')];
+  const cands = [...document.querySelectorAll('#editor li, #editor p, #editor h1, #editor h2, #editor h3, #editor td, #editor th, #editor .blk > *')];
   let el = cands.find((e) => norm(e.textContent) === want);
   // 找不到精确匹配时按前缀找（多行项的第一行，比如 "b" / "b<br>zhengwen"），
   // 这时光标放在第一个文本节点的末尾，也就是第一行行尾
@@ -203,6 +203,35 @@ let wsInvoke = false;
   const lis = await evaluate(`[...document.querySelectorAll('#editor li')].map((l) => l.textContent.replace(/\\u200b/g, '').trim())`);
   console.log('li:', [].concat(lis).join(' | '));
 
+  // CARET_TEXT=<文字> 直接把 PM 光标放到"文本等于它"的那个节点末尾（不靠坐标点击）
+  if (process.env.CARET_TEXT) {
+    const done = await evaluate(`(() => {
+      const want = ${JSON.stringify(process.env.CARET_TEXT)};
+      const v = window.MW.view();
+      const root = v.dom;
+      const walk = document.createTreeWalker(root, 4, null, false);
+      let n;
+      while ((n = walk.nextNode())) {
+        if (n.nodeValue === want) {
+          const pos = v.posAtDOM(n, n.nodeValue.length);
+          const { TextSelection } = window.MW.pm;
+          v.dispatch(v.state.tr.setSelection(TextSelection.create(v.state.doc, pos)));
+          v.focus();
+          return true;
+        }
+      }
+      return false;
+    })()`);
+    console.log('  CARET_TEXT ' + process.env.CARET_TEXT + ' → ' + done);
+    await sleep(150);
+  }
+
+  // SCROLL=<px> 先把页面滚过去（目标在可视区外时，按坐标点击会落空）
+  if (process.env.SCROLL) {
+    await evaluate(`window.scrollTo(0, ${+process.env.SCROLL})`);
+    await sleep(400);
+  }
+
   // FIRST 支持点一串（逗号分隔），按顺序点，模拟"点了几处之后再来点目标"
   if (process.env.FIRST) {
     for (const name of process.env.FIRST.split(',').map((x) => x.trim()).filter(Boolean)) {
@@ -213,21 +242,21 @@ let wsInvoke = false;
     }
   }
 
-  const box = await evaluate(BOX(target));
+  const box = process.env.NOCLICK ? null : await evaluate(BOX(target));
   if (process.env.DEBUG_BOX) {
     console.log('BOX 原始返回:', JSON.stringify(box));
     console.log('块文本:', JSON.stringify(await evaluate(`[...document.querySelectorAll('#editor > .blk')].map((b) => b.textContent)`)));
   }
-  if (!box) {
+  if (!box && !process.env.NOCLICK) {
     const dump = await evaluate(`[...document.querySelectorAll('#editor > .blk')].map((b) => (b.dataset.type || '?') + ' :: ' + b.innerHTML.replace(/\u200b/g, '·').slice(0, 160))`);
     console.log('块结构:');
     for (const line of [].concat(dump || [])) console.log('  ' + line);
     throw new Error('找不到点击目标: ' + target);
   }
-  console.log('目标文字末尾 x=' + Math.round(box.x) + ' y=' + Math.round(box.y) + '  li 右边界=' + Math.round(box.right));
-  console.log('目标 li:', box.html);
+  if (box) console.log('目标文字末尾 x=' + Math.round(box.x) + ' y=' + Math.round(box.y) + '  li 右边界=' + Math.round(box.right));
+  if (box) console.log('目标 li:', box.html);
 
-  for (const dx of dxs) {
+  for (const dx of (process.env.NOCLICK ? [] : dxs)) {
     const x = box.x + dx;
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y: box.y, button: 'none', buttons: 0, pointerType: 'mouse' });
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y: box.y, button: 'left', buttons: 1, clickCount: 1, pointerType: 'mouse' });
@@ -334,7 +363,7 @@ let wsInvoke = false;
       const norm = (t) => String(t || '').replace(/\\u200b/g, '').trim();
       const out = {};
       for (const w of ${JSON.stringify(want)}) {
-        const el = [...document.querySelectorAll('#editor li, #editor > .blk')].find((e) => norm(e.textContent) === w);
+        const el = [...document.querySelectorAll('#editor li, #editor p, #editor td, #editor th, #editor > .blk')].find((e) => norm(e.textContent) === w);
         if (!el) { out[w] = null; continue; }
         const li = el.closest('li') || el;
         const r = li.getBoundingClientRect();

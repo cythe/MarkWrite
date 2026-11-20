@@ -61,10 +61,43 @@ for (let i = 0; i < 40; i++) {
   await sleep(250);
 }
 await sleep(600);
+if (process.env.PRE_EVAL) {
+  const r = await ev(process.env.PRE_EVAL);
+  console.log('PRE_EVAL →', JSON.stringify(r));
+  await sleep(200);
+}
+if (process.env.PRE_EVAL) {
+  const r = await ev(process.env.PRE_EVAL);
+  console.log('PRE_EVAL →', JSON.stringify(r));
+  await sleep(200);
+}
 
 const out = await ev(`(() => {
   const needle = ${JSON.stringify(needle)};
   const sel = ${JSON.stringify(process.env.PROBE_SEL || '')};
+  if (sel === '__heading') {
+    const el = document.querySelector('#editor .caret[data-hx]');
+    return el ? { tag: el.tagName, hx: el.getAttribute('data-hx'), text: el.textContent.slice(0, 12) } : 'no badge';
+  }
+  if (sel === '__keytab') {
+    const v = window.MW.view();
+    const before = v.state.selection.from;
+    const ev2 = new KeyboardEvent('keydown', { key: 'Tab', code: 'Tab', keyCode: 9, which: 9, bubbles: true, cancelable: true });
+    const notCancelled = v.dom.dispatchEvent(ev2);
+    return { before, after: v.state.selection.from, defaultPrevented: !notCancelled };
+  }
+  if (sel === '__nextcell') {
+    const v = window.MW.view();
+    const before = v.state.selection.from;
+    const ok = window.MW.nextCell(1);
+    return { ok, before, after: v.state.selection.from, inTable: !!document.querySelector('#editor table') };
+  }
+  if (sel === '__cells') {
+    return [...document.querySelectorAll('#editor td, #editor th')].map((c) => {
+      const r = c.getBoundingClientRect();
+      return c.tagName + ' ' + JSON.stringify(c.textContent) + ' @' + Math.round(r.left) + ',' + Math.round(r.top + window.scrollY) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height);
+    });
+  }
   if (sel) {
     const el = document.querySelector(sel);
     if (!el) return 'selector not found: ' + sel;

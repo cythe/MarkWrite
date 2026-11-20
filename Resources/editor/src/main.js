@@ -6,8 +6,10 @@
  *   - markdown 进出全在 ./md.js（解析 markdown-it，序列化自己写，保证 4 空格缩进与原文一致）
  *   - 和宿主（C#）的协议保持不变：post({type:...}) / chrome.webview message
  */
-import { EditorState, Plugin, TextSelection, AllSelection } from 'prosemirror-state';
+import { EditorState, Plugin, TextSelection, AllSelection, NodeSelection } from 'prosemirror-state';
 import { Slice } from 'prosemirror-model';
+import { Decoration, DecorationSet } from 'prosemirror-view';
+import { tableEditing, goToNextCell, addRowAfter, addColumnAfter, deleteTable } from 'prosemirror-tables';
 import { EditorView } from 'prosemirror-view';
 import { keymap } from 'prosemirror-keymap';
 import {
@@ -127,8 +129,15 @@ function buildPlugins() {
       if (dispatch) dispatch(state.tr.replaceSelectionWith(schema.nodes.hard_break.create()).scrollIntoView());
       return true;
     },
-    Tab: sinkListItem(listItem),
-    'Shift-Tab': liftListItem(listItem),
+    // 表格里 Tab 走下一个单元格（prosemirror-tables），列表里才是缩进
+    Tab: (state, dispatch) => {
+      if (goToNextCell(1)(state, dispatch)) return true;
+      return sinkListItem(listItem)(state, dispatch);
+    },
+    'Shift-Tab': (state, dispatch) => {
+      if (goToNextCell(-1)(state, dispatch)) return true;
+      return liftListItem(listItem)(state, dispatch);
+    },
     'Mod-b': toggleMark(schema.marks.strong),
     'Mod-i': toggleMark(schema.marks.em),
     'Mod-Shift-x': toggleMark(schema.marks.strike),
@@ -176,7 +185,30 @@ function buildPlugins() {
     },
   });
 
-  return [rules, keymap(keys), keymap(baseKeymap), history(), taskClick];
+  /* 标题左侧层级提示（H1..H6）：只在光标所在的那个标题上显示。
+     旧版是靠给块加 .caret[data-hx] 做的，这里用 decoration 加同样的类名和属性 */
+  const headingBadge = new Plugin({
+    props: {
+      decorations(state) {
+        const { $from } = state.selection;
+        for (let d = $from.depth; d > 0; d--) {
+          const node = $from.node(d);
+          if (node.type.name === 'heading') {
+            const pos = $from.before(d);
+            return DecorationSet.create(state.doc, [
+              Decoration.node(pos, pos + node.nodeSize, {
+                class: 'caret',
+                'data-hx': 'H' + node.attrs.level,
+              }),
+            ]);
+          }
+        }
+        return DecorationSet.empty;
+      },
+    },
+  });
+
+  return [rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge, tableEditing()];
 }
 
 /* ---------------- 代码块高亮（node view） ---------------- */
@@ -211,6 +243,7 @@ const view = new EditorView(editorEl, {
   }),
   nodeViews: {
     code_block: (node) => codeView(node),
+    // table_raw 只在"表格原文解析不出来"时兜底显示
     table_raw: (node) => tableView(node),
   },
   // 纯文本粘贴按 markdown 解析成块。这里不用 clipboardTextParser + replaceSelection：
@@ -444,6 +477,7 @@ window.addEventListener('scroll', () => {
 
 /* 调试/测试入口 */
 window.MW = {
+  nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
   prefs: (m) => applyPrefs(m),
   toggleSource: () => toggleSource(),
   toMarkdown: () => currentMarkdown(),

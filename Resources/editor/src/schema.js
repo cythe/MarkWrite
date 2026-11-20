@@ -6,8 +6,21 @@
  */
 import { Schema } from 'prosemirror-model';
 import { schema as base } from 'prosemirror-markdown';
+import { tableNodes } from 'prosemirror-tables';
 
-// 表格先原样保存（渲染成只读表格），真正可编辑的表格后面再换 prosemirror-tables
+// 真表格：GFM 只有行列表格，所以禁用合并单元格相关的复杂属性，
+// 但保留 alignment（:---: 那些），序列化时要写回去
+const tn = tableNodes({
+  tableGroup: 'block',
+  cellContent: 'paragraph',
+  cellAttributes: {
+    alignment: {
+      default: null,
+      getFromDOM: (dom) => dom.getAttribute('data-align') || null,
+      setDOMAttr: (value, attrs) => { if (value) attrs['data-align'] = value; },
+    },
+  },
+});
 const withTable = base.spec.nodes.addBefore('blockquote', 'table_raw', {
   group: 'block',
   atom: true,
@@ -18,7 +31,11 @@ const withTable = base.spec.nodes.addBefore('blockquote', 'table_raw', {
 
 // 列表标记字符要原样记住（"-" / "*" / "+"，有序列表的 "." 或 ")"），
 // 不然用户写的 * 列表过一遍编辑器就全变成 - 了
-const withBullet = withTable
+// table 自己带 alignment 列表，序列化时用来写 |:---:| 那一行
+tn.table = { ...tn.table, attrs: { aligns: { default: [] } } };
+const withTableNodes = withTable.append(tn);
+
+const withBullet = withTableNodes
   .update('bullet_list', { ...withTable.get('bullet_list'), attrs: { bullet: { default: '-' } } })
   .update('ordered_list', {
     ...withTable.get('ordered_list'),

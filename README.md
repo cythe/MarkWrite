@@ -59,7 +59,9 @@ tests/
 - 任务项：勾选框点击翻转、回车接着来一个未勾选项
 - 粘贴 markdown：按块插入（不是一坨文本）
 - 代码块高亮（hljs）
-- 表格：原文存在节点里，渲染成真表格（只读；点一下提示"下一步接可编辑表格"）
+- 表格：真表格节点（prosemirror-tables），单元格可直接编辑，Tab / Shift+Tab 在单元格间跳，
+  对齐方式按 `|:---:|` 那行保存；解析不出表格原文时才退回只读原文块
+- 标题层级提示：光标在标题里时，左侧显示 H1..H6（decoration 加 `.caret[data-hx]`）
 - 源码视图：`toggleSource` / `Ctrl+/` 在所见即所得和等宽源码之间切换，切换时按滚动比例保住位置
 - 主题：四套配色（简约/夜间/纸张/日光）按 `ThemePalette.cs` 的颜色落成 CSS 变量，
   字号、页宽、正文字体、代码字体都跟宿主设置走
@@ -69,8 +71,7 @@ tests/
 ## 还没迁（按优先级）
 
 1. 公式（KaTeX 行内 `$..$`、块级 `$$..$$`）与 Mermaid：现在按普通文本/代码块显示
-2. 表格改成可编辑（现在是只读渲染 + 原文保真）
-3. 查找替换（`find` / `findReplace`）
-4. 导出 HTML（`exportHtml`）、大纲点击跳转（`gotoBlock`）
-5. 粘贴图片（`imagePaste` → 宿主落盘 → `insertImage` 已通，剪贴板图片事件未接）
-6. 打印 / 导出 PDF 的样式细节
+2. 查找替换（`find` / `findReplace`）
+3. 导出 HTML（`exportHtml`）、大纲点击跳转（`gotoBlock`）
+4. 粘贴图片（`imagePaste` → 宿主落盘 → `insertImage` 已通，剪贴板图片事件未接）
+5. 打印 / 导出 PDF 的样式细节
