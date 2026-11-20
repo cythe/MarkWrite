@@ -319,3 +319,39 @@ html[data-mode="source"] #source { display: block; }
   opacity: .75;
 }
 #editor .code-lang:hover { opacity: 1; }
+
+/* 代码语言就地输入框（替掉 window.prompt 的系统白框） */
+#editor .code-lang-input {
+  position: absolute;
+  right: .5em;
+  bottom: .4em;
+  z-index: 3;
+  width: 8.5em;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--accent);
+  background: var(--panel);
+  color: var(--fg);
+  outline: none;
+}
+
+/* ---------- 滚动条：跟着主题走，不要系统白底 ---------- */
+html { color-scheme: light; }
+html[data-theme="night"] { color-scheme: dark; }
+
+::-webkit-scrollbar { width: 11px; height: 11px; }
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border-radius: 6px;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--fg-muted);
+  background-clip: padding-box;
+}

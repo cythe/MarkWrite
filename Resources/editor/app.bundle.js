@@ -21374,42 +21374,6 @@
         }
       }
     });
-    const cellClick = new Plugin({
-      props: {
-        handleDOMEvents: {
-          mousedown(view2, event) {
-            if (event.button !== 0 || event.shiftKey) return false;
-            const t = event.target;
-            if (!t || !t.closest) return false;
-            const cell = t.closest("td, th");
-            if (!cell || !view2.dom.contains(cell)) return false;
-            const r = document.caretRangeFromPoint ? document.caretRangeFromPoint(event.clientX, event.clientY) : null;
-            let pos = null;
-            try {
-              if (r && cell.contains(r.startContainer)) pos = view2.posAtDOM(r.startContainer, r.startOffset);
-            } catch (e) {
-              pos = null;
-            }
-            if (pos == null) pos = view2.posAtCoords({ left: event.clientX, top: event.clientY })?.pos ?? null;
-            if (pos == null) return false;
-            const $pos = view2.state.doc.resolve(pos);
-            let inCell = false;
-            for (let d = $pos.depth; d > 0; d--) {
-              const n = $pos.node(d).type.name;
-              if (n === "table_cell" || n === "table_header") {
-                inCell = true;
-                break;
-              }
-            }
-            if (!inCell) return false;
-            view2.dispatch(view2.state.tr.setSelection(TextSelection.create(view2.state.doc, pos)));
-            view2.focus();
-            event.preventDefault();
-            return true;
-          }
-        }
-      }
-    });
     const tableArrowsPlugin = new Plugin({
       props: {
         handleKeyDown(view2, event) {
@@ -21424,7 +21388,6 @@
       history(),
       taskClick,
       headingBadge,
-      cellClick,
       tableArrowsPlugin,
       tableEditing()
     ];
@@ -21569,17 +21532,97 @@
     syncChrome(node);
     paint(node);
     wrap3.append(hl, pre, badge);
-    badge.addEventListener("mousedown", (e) => e.preventDefault());
-    badge.addEventListener("click", () => {
+    const LANGS = [
+      "js",
+      "javascript",
+      "jsx",
+      "ts",
+      "typescript",
+      "tsx",
+      "json",
+      "html",
+      "css",
+      "scss",
+      "python",
+      "bash",
+      "shell",
+      "powershell",
+      "c",
+      "cpp",
+      "csharp",
+      "java",
+      "go",
+      "rust",
+      "php",
+      "ruby",
+      "sql",
+      "yaml",
+      "toml",
+      "xml",
+      "markdown",
+      "diff",
+      "ini",
+      "makefile",
+      "dockerfile"
+    ];
+    const ensureLangList = () => {
+      let dl = document.getElementById("mw-langs");
+      if (dl) return dl;
+      dl = document.createElement("datalist");
+      dl.id = "mw-langs";
+      for (const l of LANGS) {
+        const o = document.createElement("option");
+        o.value = l;
+        dl.appendChild(o);
+      }
+      document.body.appendChild(dl);
+      return dl;
+    };
+    const applyLang = (raw) => {
       if (typeof getPos !== "function") return;
-      const cur = langOf(current);
-      const next = window.prompt("\u4EE3\u7801\u5757\u8BED\u8A00\uFF08\u7559\u7A7A\u8868\u793A\u7EAF\u6587\u672C\uFF09", cur);
-      if (next == null) return;
       const pos = getPos();
       const n = view2.state.doc.nodeAt(pos);
       if (!n) return;
-      view2.dispatch(view2.state.tr.setNodeMarkup(pos, null, { ...n.attrs, params: next.trim() }));
-    });
+      const next = String(raw || "").trim();
+      if (next === langOf(current)) return;
+      view2.dispatch(view2.state.tr.setNodeMarkup(pos, null, { ...n.attrs, params: next }));
+    };
+    const startLangEdit = () => {
+      if (wrap3.querySelector(".code-lang-input")) return;
+      ensureLangList();
+      const input = document.createElement("input");
+      input.className = "code-lang-input";
+      input.type = "text";
+      input.value = langOf(current);
+      input.placeholder = "js / python / text";
+      input.spellcheck = false;
+      input.setAttribute("list", "mw-langs");
+      badge.style.display = "none";
+      wrap3.appendChild(input);
+      let done = false;
+      const finish = (commit) => {
+        if (done) return;
+        done = true;
+        if (commit) applyLang(input.value);
+        input.remove();
+        badge.style.display = "";
+      };
+      input.addEventListener("keydown", (e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") {
+          e.preventDefault();
+          finish(true);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          finish(false);
+        }
+      });
+      input.addEventListener("blur", () => finish(true));
+      input.focus();
+      input.select();
+    };
+    badge.addEventListener("mousedown", (e) => e.preventDefault());
+    badge.addEventListener("click", startLangEdit);
     return {
       dom: wrap3,
       contentDOM: code2,
@@ -21821,6 +21864,28 @@
       post({ type: "scroll", ratio: scroller.scrollTop / max });
     }, 150);
   });
+  {
+    const rawPosAtCoords = view.posAtCoords.bind(view);
+    view.posAtCoords = (coords) => {
+      const r = rawPosAtCoords(coords);
+      if (!r || typeof r.inside !== "number" || r.inside < 0) return r;
+      try {
+        const $pos = view.state.doc.resolve(r.pos);
+        const $in = view.state.doc.resolve(r.inside);
+        let inTable = false;
+        for (let d = $pos.depth; d > 0; d--) {
+          if ($pos.node(d).type.name === "table") {
+            inTable = true;
+            break;
+          }
+        }
+        const insideStruct = $in.parent.type.name === "table_row" || $in.parent.type.name === "table";
+        if (inTable && $pos.parent.isTextblock && insideStruct) return { pos: r.pos, inside: -1 };
+      } catch (e) {
+      }
+      return r;
+    };
+  }
   window.MW = {
     nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
     debugQuoteBackspace: () => quoteBackspace(view.state, view.dispatch),

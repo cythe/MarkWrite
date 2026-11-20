@@ -256,44 +256,6 @@ function buildPlugins() {
     },
   });
 
-  /* 表格单元格点击：PM 的 posAtCoords 在单元格内边距上会返回
-     {pos: 单元格内, inside: 行}，而 mousedown 用的是 inside，光标就跑到表格外面去了
-     （现象：表格"点不进去/改不了"）。这里按"点击处的文本节点"重新算一次位置。 */
-  const cellClick = new Plugin({
-    props: {
-      handleDOMEvents: {
-        mousedown(view, event) {
-          if (event.button !== 0 || event.shiftKey) return false;
-          const t = event.target;
-          if (!t || !t.closest) return false;
-          const cell = t.closest('td, th');
-          if (!cell || !view.dom.contains(cell)) return false;
-          const r = document.caretRangeFromPoint
-            ? document.caretRangeFromPoint(event.clientX, event.clientY)
-            : null;
-          let pos = null;
-          try {
-            if (r && cell.contains(r.startContainer)) pos = view.posAtDOM(r.startContainer, r.startOffset);
-          } catch (e) { pos = null; }
-          if (pos == null) pos = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos ?? null;
-          if (pos == null) return false;
-          const $pos = view.state.doc.resolve(pos);
-          // 只有真的落在单元格里才接管，别抢别的地方的点击
-          let inCell = false;
-          for (let d = $pos.depth; d > 0; d--) {
-            const n = $pos.node(d).type.name;
-            if (n === 'table_cell' || n === 'table_header') { inCell = true; break; }
-          }
-          if (!inCell) return false;
-          view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos)));
-          view.focus();
-          event.preventDefault();
-          return true;
-        },
-      },
-    },
-  });
-
   const tableArrowsPlugin = new Plugin({
     props: {
       handleKeyDown(view, event) {
@@ -302,7 +264,7 @@ function buildPlugins() {
     },
   });
 
-  return [rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge, cellClick,
+  return [rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge,
     tableArrowsPlugin, tableEditing()];
 }
 
@@ -478,18 +440,68 @@ function codeView(node, view, getPos) {
   paint(node);
   wrap.append(hl, pre, badge);
 
-  // 点右下角的语言标记改语言（markdown 里就是 ```lang 那一截）
-  badge.addEventListener('mousedown', (e) => e.preventDefault());
-  badge.addEventListener('click', () => {
+  // 点右下角的语言标记就地改语言（不用 window.prompt：WebView2 弹的是系统白框，
+  // 和主题完全不搭）。输入框直接长在代码块右下角，回车确认、Esc 取消。
+  const LANGS = ['js', 'javascript', 'jsx', 'ts', 'typescript', 'tsx', 'json', 'html', 'css', 'scss',
+    'python', 'bash', 'shell', 'powershell', 'c', 'cpp', 'csharp', 'java', 'go', 'rust', 'php', 'ruby',
+    'sql', 'yaml', 'toml', 'xml', 'markdown', 'diff', 'ini', 'makefile', 'dockerfile'];
+  const ensureLangList = () => {
+    let dl = document.getElementById('mw-langs');
+    if (dl) return dl;
+    dl = document.createElement('datalist');
+    dl.id = 'mw-langs';
+    for (const l of LANGS) {
+      const o = document.createElement('option');
+      o.value = l;
+      dl.appendChild(o);
+    }
+    document.body.appendChild(dl);
+    return dl;
+  };
+
+  const applyLang = (raw) => {
     if (typeof getPos !== 'function') return;
-    const cur = langOf(current);
-    const next = window.prompt('代码块语言（留空表示纯文本）', cur);
-    if (next == null) return;
     const pos = getPos();
     const n = view.state.doc.nodeAt(pos);
     if (!n) return;
-    view.dispatch(view.state.tr.setNodeMarkup(pos, null, { ...n.attrs, params: next.trim() }));
-  });
+    const next = String(raw || '').trim();
+    if (next === langOf(current)) return;
+    view.dispatch(view.state.tr.setNodeMarkup(pos, null, { ...n.attrs, params: next }));
+  };
+
+  const startLangEdit = () => {
+    if (wrap.querySelector('.code-lang-input')) return;
+    ensureLangList();
+    const input = document.createElement('input');
+    input.className = 'code-lang-input';
+    input.type = 'text';
+    input.value = langOf(current);
+    input.placeholder = 'js / python / text';
+    input.spellcheck = false;
+    input.setAttribute('list', 'mw-langs');
+    badge.style.display = 'none';
+    wrap.appendChild(input);
+    let done = false;
+    const finish = (commit) => {
+      if (done) return;
+      done = true;
+      if (commit) applyLang(input.value);
+      input.remove();
+      badge.style.display = '';
+    };
+    input.addEventListener('keydown', (e) => {
+      // 别让编辑区的 keymap 接到（回车、退格、Ctrl+B...）
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    });
+    input.addEventListener('blur', () => finish(true));
+    input.focus();
+    input.select();
+  };
+
+  badge.addEventListener('mousedown', (e) => e.preventDefault());
+  badge.addEventListener('click', startLangEdit);
 
   return {
     dom: wrap,
@@ -763,6 +775,28 @@ window.addEventListener('scroll', () => {
 });
 
 /* 调试/测试入口 */
+  // 表格：PM 在单元格内边距上会把 inside 算成"表格行"，而 mousedown 优先用 inside，
+  // 光标就落到表格外面（点不进去、拖拽选不中、格式也就打不上）。pos 本身是对的，
+  // 所以这种情况直接把 inside 置 -1，让 PM 用 pos —— 这样原生的拖拽选词也能正常工作。
+  {
+    const rawPosAtCoords = view.posAtCoords.bind(view);
+    view.posAtCoords = (coords) => {
+      const r = rawPosAtCoords(coords);
+      if (!r || typeof r.inside !== 'number' || r.inside < 0) return r;
+      try {
+        const $pos = view.state.doc.resolve(r.pos);
+        const $in = view.state.doc.resolve(r.inside);
+        let inTable = false;
+        for (let d = $pos.depth; d > 0; d--) {
+          if ($pos.node(d).type.name === 'table') { inTable = true; break; }
+        }
+        const insideStruct = $in.parent.type.name === 'table_row' || $in.parent.type.name === 'table';
+        if (inTable && $pos.parent.isTextblock && insideStruct) return { pos: r.pos, inside: -1 };
+      } catch (e) { /* 位置越界原样返回 */ }
+      return r;
+    };
+  }
+
 window.MW = {
   nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
   debugQuoteBackspace: () => quoteBackspace(view.state, view.dispatch),
