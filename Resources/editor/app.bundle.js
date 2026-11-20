@@ -12513,6 +12513,21 @@
     }
     return tr.setMeta(fixTablesKey, { fixTables: true });
   }
+  function findTable($pos) {
+    return findParentNode((node) => node.type.spec.tableRole === "table", $pos);
+  }
+  function findParentNode(predicate, $pos) {
+    for (let depth = $pos.depth; depth >= 0; depth -= 1) {
+      const node = $pos.node(depth);
+      if (predicate(node)) return {
+        node,
+        pos: depth === 0 ? 0 : $pos.before(depth),
+        start: $pos.start(depth),
+        depth
+      };
+    }
+    return null;
+  }
   function selectedRect(state) {
     const sel = state.selection;
     const $pos = selectionCell(state);
@@ -20916,15 +20931,6 @@
   var TASK_RE = /^\[([ xX])\]\s?/;
   function parseMarkdown(text2) {
     let doc3 = parser.parse(text2 || "");
-    const found2 = [];
-    doc3.descendants((node, pos) => {
-      if (node.type.name !== "list_item") return;
-      const first = node.firstChild;
-      if (!first || first.type.name !== "paragraph") return;
-      const m = TASK_RE.exec(first.textContent);
-      if (m) found2.push({ pos, strip: m[0].length, checked: /x/i.test(m[1]) });
-    });
-    if (!found2.length) return doc3;
     const tables = [];
     doc3.descendants((node, pos) => {
       if (node.type.name === "table_raw") tables.push({ pos, raw: node.attrs.raw || "" });
@@ -20938,6 +20944,15 @@
       }
       doc3 = trT.doc;
     }
+    const found2 = [];
+    doc3.descendants((node, pos) => {
+      if (node.type.name !== "list_item") return;
+      const first = node.firstChild;
+      if (!first || first.type.name !== "paragraph") return;
+      const m = TASK_RE.exec(first.textContent);
+      if (m) found2.push({ pos, strip: m[0].length, checked: /x/i.test(m[1]) });
+    });
+    if (!found2.length) return doc3;
     let tr = EditorState.create({ doc: doc3 }).tr;
     found2.sort((a, b) => b.pos - a.pos);
     for (const it of found2) {
@@ -20999,7 +21014,9 @@
       const made = [];
       for (let i = 0; i < cols; i++) {
         const text2 = cells[i] == null ? "" : cells[i];
-        made.push(type.create({ alignment: aligns[i] || null }, inlineFragment(text2) || null));
+        const inline3 = inlineFragment(text2);
+        const para = schema2.nodes.paragraph.create(null, inline3 || null);
+        made.push(type.create({ alignment: aligns[i] || null }, para));
       }
       return schema2.nodes.table_row.create(null, made);
     });
@@ -21031,6 +21048,14 @@
     });
     return out;
   }
+  function cellMd(cell) {
+    const parts = [];
+    cell.forEach((blk) => {
+      if (blk.isTextblock) parts.push(inline2(blk).replace(/\n/g, "<br>"));
+      else parts.push(blk.textContent || "");
+    });
+    return parts.join("<br>").replace(/\|/g, "\\|");
+  }
   function oneBlock(node, indent, ctx) {
     const pad = " ".repeat(indent);
     switch (node.type.name) {
@@ -21054,7 +21079,7 @@
           const cells = [];
           const delims2 = [];
           row.forEach((cell, __, ci) => {
-            cells.push((cell.textContent || "").replace(/[|]/g, "|"));
+            cells.push(cellMd(cell));
             const a = cell.attrs.alignment || (node.attrs.aligns || [])[ci];
             delims2.push(a === "center" ? ":---:" : a === "right" ? "---:" : a === "left" ? ":---" : "---");
           });
@@ -21198,7 +21223,7 @@
       nodes2.push(keptQuote);
       const tr = state.tr.replaceWith(pos, pos + quote.nodeSize, Fragment.fromArray(nodes2));
       const inside = pos + (header.size > 0 ? header.size + 2 : 1);
-      tr.setSelection(TextSelection.near(tr.doc.resolve(inside)));
+      tr.setSelection(selectionNear(tr.doc, inside));
       dispatch(tr.scrollIntoView());
     }
     return true;
@@ -21271,7 +21296,7 @@
       return false;
     };
     const keys2 = {
-      Enter: chainCommands(newSiblingIfAtEnd, enterTask, splitListItem(listItem), baseKeymap.Enter),
+      Enter: chainCommands(enterInTable, newSiblingIfAtEnd, enterTask, splitListItem(listItem), baseKeymap.Enter),
       "Shift-Enter": (state, dispatch) => {
         if (dispatch) dispatch(state.tr.replaceSelectionWith(schema2.nodes.hard_break.create()).scrollIntoView());
         return true;
@@ -21385,7 +21410,125 @@
         }
       }
     });
-    return [rules, keymap(keys2), keymap(baseKeymap), history(), taskClick, headingBadge, cellClick, tableEditing()];
+    const tableArrowsPlugin = new Plugin({
+      props: {
+        handleKeyDown(view2, event) {
+          return tableArrows(view2, event);
+        }
+      }
+    });
+    return [
+      rules,
+      keymap(keys2),
+      keymap(baseKeymap),
+      history(),
+      taskClick,
+      headingBadge,
+      cellClick,
+      tableArrowsPlugin,
+      tableEditing()
+    ];
+  }
+  function selectionNear(doc3, pos, bias = 1) {
+    const at = Math.max(0, Math.min(pos, doc3.content.size));
+    const $p = doc3.resolve(at);
+    return Selection.findFrom($p, bias, true) || Selection.findFrom($p, -bias, true) || Selection.atStart(doc3);
+  }
+  function blockEdges(view2) {
+    const { $head } = view2.state.selection;
+    if (!$head.parent.isTextblock) return null;
+    const pStart = $head.start($head.depth);
+    const pEnd = $head.end($head.depth);
+    const left = $head.pos <= pStart;
+    const right = $head.pos >= pEnd;
+    let up = left;
+    let down = right;
+    try {
+      const dom = view2.nodeDOM(pStart - 1);
+      if (dom && dom.getBoundingClientRect) {
+        const rect = dom.getBoundingClientRect();
+        const style = getComputedStyle(dom);
+        let lh = parseFloat(style.lineHeight);
+        if (!lh || Number.isNaN(lh)) lh = parseFloat(style.fontSize) * 1.6 || 20;
+        const caret = view2.coordsAtPos($head.pos);
+        const lines = Math.max(1, Math.round(rect.height / lh));
+        const idx = Math.round((caret.top - rect.top) / lh);
+        up = idx <= 0;
+        down = idx >= lines - 1;
+      }
+    } catch (e) {
+    }
+    return { up, down, left, right };
+  }
+  function moveInTable(view2, dir) {
+    const state = view2.state;
+    const found2 = findTable(state.selection.$head);
+    if (!found2) return false;
+    const $head = state.selection.$head;
+    let cellStart = -1;
+    for (let d = $head.depth; d > 0; d--) {
+      const n = $head.node(d).type.name;
+      if (n === "table_cell" || n === "table_header") {
+        cellStart = $head.before(d);
+        break;
+      }
+    }
+    if (cellStart < 0) return false;
+    if (dir === "left" || dir === "right") {
+      if (goToNextCell(dir === "left" ? -1 : 1)(state, view2.dispatch)) {
+        view2.focus();
+        return true;
+      }
+      return exitTable(view2, dir);
+    }
+    const map3 = TableMap.get(found2.node);
+    const rect = map3.findCell(cellStart - found2.start);
+    const targetRow = rect.top + (dir === "up" ? -1 : 1);
+    if (targetRow < 0 || targetRow >= map3.height) return exitTable(view2, dir);
+    const targetAbs = found2.start + map3.map[targetRow * map3.width + rect.left];
+    const targetNode = state.doc.nodeAt(targetAbs);
+    const x = view2.coordsAtPos(state.selection.from).left;
+    view2.dispatch(state.tr.setSelection(TextSelection.near(state.doc.resolve(targetAbs + 2))));
+    const probe = view2.posAtCoords({ left: x, top: view2.coordsAtPos(view2.state.selection.from).top });
+    if (probe && targetNode && probe.pos > targetAbs && probe.pos < targetAbs + targetNode.nodeSize) {
+      view2.dispatch(view2.state.tr.setSelection(TextSelection.create(view2.state.doc, probe.pos)));
+    }
+    view2.focus();
+    return true;
+  }
+  function exitTable(view2, dir) {
+    const state = view2.state;
+    const found2 = findTable(state.selection.$head);
+    if (!found2) return false;
+    const tableStart = found2.start - 1;
+    const after = tableStart + found2.node.nodeSize;
+    const before = tableStart;
+    if (dir === "down" || dir === "right") {
+      const hasNext = after < state.doc.content.size;
+      let tr = state.tr;
+      if (!hasNext) tr = tr.insert(after, schema2.nodes.paragraph.create());
+      tr = tr.setSelection(selectionNear(tr.doc, after + 1, 1));
+      view2.dispatch(tr.scrollIntoView());
+    } else {
+      if (before <= 0) return false;
+      view2.dispatch(state.tr.setSelection(selectionNear(state.doc, before, -1)).scrollIntoView());
+    }
+    view2.focus();
+    return true;
+  }
+  function tableArrows(view2, event) {
+    const key = event.key;
+    if (key !== "ArrowUp" && key !== "ArrowDown" && key !== "ArrowLeft" && key !== "ArrowRight") return false;
+    if (!isInTable(view2.state)) return false;
+    const dir = key === "ArrowUp" ? "up" : key === "ArrowDown" ? "down" : key === "ArrowLeft" ? "left" : "right";
+    const edges = blockEdges(view2);
+    if (!edges || !edges[dir]) return false;
+    return moveInTable(view2, dir);
+  }
+  function enterInTable(state, dispatch, view2) {
+    if (!isInTable(state) || !view2) return false;
+    if (dispatch) moveInTable(view2, "down");
+    return true;
   }
   function codeView(node) {
     const pre = document.createElement("pre");
@@ -21624,6 +21767,19 @@
   window.MW = {
     nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
     debugQuoteBackspace: () => quoteBackspace(view.state, view.dispatch),
+    debugArrows: (k) => tableArrows(view, { key: k }),
+    debugExit: (d) => exitTable(view, d),
+    debugEdges2: () => blockEdges(view),
+    debugEdge: () => ({
+      focus: view.hasFocus(),
+      active: document.activeElement && document.activeElement.className,
+      inTable: isInTable(view.state),
+      up: view.endOfTextblock("up"),
+      down: view.endOfTextblock("down"),
+      left: view.endOfTextblock("left"),
+      right: view.endOfTextblock("right"),
+      from: view.state.selection.from
+    }),
     prefs: (m) => applyPrefs(m),
     toggleSource: () => toggleSource(),
     toMarkdown: () => currentMarkdown(),

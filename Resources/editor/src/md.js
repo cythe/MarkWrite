@@ -82,17 +82,9 @@ const TASK_RE = /^\[([ xX])\]\s?/;
 export function parseMarkdown(text) {
   let doc = parser.parse(text || '');
 
-  const found = [];
-  doc.descendants((node, pos) => {
-    if (node.type.name !== 'list_item') return;
-    const first = node.firstChild;
-    if (!first || first.type.name !== 'paragraph') return;
-    const m = TASK_RE.exec(first.textContent);
-    if (m) found.push({ pos, strip: m[0].length, checked: /x/i.test(m[1]) });
-  });
-  if (!found.length) return doc;
-
-  // 表格：parser 先产出 table_raw 占位（原文），这里换成真表格节点
+  /* 表格：parser 先产出 table_raw 占位（原文），这里换成真表格节点。
+     注意这段必须在"任务项"提前返回之前跑 —— 否则没有任务项的文档里表格永远是
+     只读的 table_raw（旧版症状：表格看着对，但点进去改不了）。 */
   const tables = [];
   doc.descendants((node, pos) => {
     if (node.type.name === 'table_raw') tables.push({ pos, raw: node.attrs.raw || '' });
@@ -107,6 +99,18 @@ export function parseMarkdown(text) {
     doc = trT.doc;
   }
 
+  /* 把 "- [x] 文本" 变成 checked 属性：markdown-it 只把 [] 当普通文本，
+     所以解析后走一遍文档树，删掉前缀并给 list_item 打标记 */
+  const found = [];
+  doc.descendants((node, pos) => {
+    if (node.type.name !== 'list_item') return;
+    const first = node.firstChild;
+    if (!first || first.type.name !== 'paragraph') return;
+    const m = TASK_RE.exec(first.textContent);
+    if (m) found.push({ pos, strip: m[0].length, checked: /x/i.test(m[1]) });
+  });
+  if (!found.length) return doc;
+
   // 从后往前改，前面的位置不会因为删除而移动
   let tr = EditorState.create({ doc }).tr;
   found.sort((a, b) => b.pos - a.pos);
@@ -117,6 +121,7 @@ export function parseMarkdown(text) {
   }
   return tr.doc;
 }
+
 
 /* ---------------- GFM 表格 ↔ PM table ---------------- */
 
@@ -171,7 +176,13 @@ export function buildTableNode(raw) {
     const made = [];
     for (let i = 0; i < cols; i++) {
       const text = cells[i] == null ? '' : cells[i];
-      made.push(type.create({ alignment: aligns[i] || null }, inlineFragment(text) || null));
+      // 单元格内容必须是块（schema 里 cellContent: 'paragraph'）。
+      // 以前这里直接塞行内 fragment，节点内容和 schema 不符：DOM 里没有 <p>，
+      // 选中位置的 parent 就是 table_cell（不是 textblock），endOfTextblock 之类
+      // 全算错 —— 表格里方向键乱跳就是这个原因。
+      const inline = inlineFragment(text);
+      const para = schema.nodes.paragraph.create(null, inline || null);
+      made.push(type.create({ alignment: aligns[i] || null }, para));
     }
     return schema.nodes.table_row.create(null, made);
   });
@@ -222,6 +233,17 @@ function paragraphText(node, indent) {
   return out;
 }
 
+/* 单元格内容：走 inline() 保住粗体/链接/行内代码，换行写成 <br>
+   （GFM 表格里一个单元格只能占一行，多段/硬换行都压成 <br>） */
+function cellMd(cell) {
+  const parts = [];
+  cell.forEach((blk) => {
+    if (blk.isTextblock) parts.push(inline(blk).replace(/\n/g, '<br>'));
+    else parts.push(blk.textContent || '');
+  });
+  return parts.join('<br>').replace(/\|/g, '\\|');
+}
+
 function oneBlock(node, indent, ctx) {
   const pad = ' '.repeat(indent);
   switch (node.type.name) {
@@ -245,7 +267,7 @@ function oneBlock(node, indent, ctx) {
         const cells = [];
         const delims = [];
         row.forEach((cell, __, ci) => {
-          cells.push((cell.textContent || '').replace(/[|]/g, '\|'));
+          cells.push(cellMd(cell));
           const a = cell.attrs.alignment || (node.attrs.aligns || [])[ci];
           delims.push(a === 'center' ? ':---:' : a === 'right' ? '---:' : a === 'left' ? ':---' : '---');
         });

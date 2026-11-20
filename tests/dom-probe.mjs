@@ -75,6 +75,40 @@ if (process.env.PRE_EVAL) {
 const out = await ev(`(() => {
   const needle = ${JSON.stringify(needle)};
   const sel = ${JSON.stringify(process.env.PROBE_SEL || '')};
+  if (sel === '__docjson') {
+    const v = window.MW.view();
+    const out = [];
+    v.state.doc.forEach((n, off) => out.push({ t: n.type.name, off, txt: n.textContent.slice(0, 14), attrs: Object.keys(n.attrs) }));
+    return out;
+  }
+  if (sel === '__edge2') {
+    const v = window.MW.view();
+    const { $head } = v.state.selection;
+    const pStart = $head.start($head.depth);
+    const dom = v.nodeDOM(pStart - 1);
+    return {
+      edges: window.MW.debugEdges2(),
+      domTag: dom && dom.tagName, domClass: dom && dom.className,
+      rect: dom && dom.getBoundingClientRect ? (() => { const r = dom.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height)]; })() : null,
+      caret: (() => { const c = v.coordsAtPos($head.pos); return [Math.round(c.top), Math.round(c.bottom)]; })(),
+      lh: dom ? getComputedStyle(dom).lineHeight : null,
+      pos: $head.pos, pStart, pEnd: $head.end($head.depth),
+    };
+  }
+  if (sel === '__edge') {
+    return window.MW.debugEdge();
+  }
+  if (sel === '__press') {
+    const v = window.MW.view();
+    const key = window.__k;
+    const ev = new KeyboardEvent('keydown', { key, code: key, bubbles: true, cancelable: true });
+    v.dom.dispatchEvent(ev);
+    const s2 = v.state.selection;
+    const $f = s2.$from;
+    const path = [];
+    for (let d = 1; d <= $f.depth; d++) path.push($f.node(d).type.name);
+    return { key, from: s2.from, path, text: $f.parent.textContent, internal: ev.defaultPrevented };
+  }
   if (sel === '__quotecall') {
     const v = window.MW.view();
     const walk = document.createTreeWalker(v.dom, 4, null, false);

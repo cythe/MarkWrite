@@ -6,10 +6,10 @@
  *   - markdown 进出全在 ./md.js（解析 markdown-it，序列化自己写，保证 4 空格缩进与原文一致）
  *   - 和宿主（C#）的协议保持不变：post({type:...}) / chrome.webview message
  */
-import { EditorState, Plugin, TextSelection, AllSelection, NodeSelection } from 'prosemirror-state';
+import { EditorState, Plugin, TextSelection, AllSelection, NodeSelection, Selection as PMSelection } from 'prosemirror-state';
 import { Slice, Fragment } from 'prosemirror-model';
 import { Decoration, DecorationSet } from 'prosemirror-view';
-import { tableEditing, goToNextCell, addRowAfter, addColumnAfter, deleteTable } from 'prosemirror-tables';
+import { tableEditing, goToNextCell, isInTable, findTable, TableMap, addRowAfter, addColumnAfter, deleteTable } from 'prosemirror-tables';
 import { EditorView } from 'prosemirror-view';
 import { keymap } from 'prosemirror-keymap';
 import {
@@ -97,7 +97,7 @@ function quoteBackspace(state, dispatch) {
     nodes.push(keptQuote);
     const tr = state.tr.replaceWith(pos, pos + quote.nodeSize, Fragment.fromArray(nodes));
     const inside = pos + (header.size > 0 ? header.size + 2 : 1);
-    tr.setSelection(TextSelection.near(tr.doc.resolve(inside)));
+    tr.setSelection(selectionNear(tr.doc, inside));
     dispatch(tr.scrollIntoView());
   }
   return true;
@@ -171,7 +171,7 @@ function buildPlugins() {
 
 
   const keys = {
-    Enter: chainCommands(newSiblingIfAtEnd, enterTask, splitListItem(listItem), baseKeymap.Enter),
+    Enter: chainCommands(enterInTable, newSiblingIfAtEnd, enterTask, splitListItem(listItem), baseKeymap.Enter),
     'Shift-Enter': (state, dispatch) => {
       if (dispatch) dispatch(state.tr.replaceSelectionWith(schema.nodes.hard_break.create()).scrollIntoView());
       return true;
@@ -294,8 +294,142 @@ function buildPlugins() {
     },
   });
 
-  return [rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge, cellClick, tableEditing()];
+  const tableArrowsPlugin = new Plugin({
+    props: {
+      handleKeyDown(view, event) {
+        return tableArrows(view, event);
+      },
+    },
+  });
+
+  return [rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge, cellClick,
+    tableArrowsPlugin, tableEditing()];
 }
+
+/* ---------------- 表格里的方向键 ----------------
+   浏览器的默认行为在单元格里很不讲理：↑ 直接跳到表格上面那一段、↓ 把光标丢到元素级、
+   ←/→ 在单元格边界上会把选区弄丢。这里自己接管：
+     ←/→ 在单元格边界上跨格，跨到表格外就落到表格前后
+     ↑/↓ 在同一列里上下走，按原来的横向位置对齐，跨到表格外就落到前后段落
+   不在边界上时返回 false，交给浏览器在单元格内逐字/逐行走。 */
+/* 落在"表格前后""引用里面"这类可能不是行内位置的地方时，找最近的文字位置。
+   prosemirror-state 这版没有 Selection.near，用 findFrom 自己找。 */
+function selectionNear(doc, pos, bias = 1) {
+  const at = Math.max(0, Math.min(pos, doc.content.size));
+  const $p = doc.resolve(at);
+  // 注意别写成全局的 Selection —— WebView 里那是 DOM 的 Selection 接口，
+  // 没有 findFrom/near（会报 "Selection.findFrom is not a function"）
+  return PMSelection.findFrom($p, bias, true) || PMSelection.findFrom($p, -bias, true) || PMSelection.atStart(doc);
+}
+
+/* 判断光标是不是在这个文字块的可视边界上。
+   PM 自带的 endOfTextblock 在表格单元格里经常给错（同一个单行单元格 up=true、
+   down=false、在文字末尾 right=false），所以自己算：左右比位置，上下比行号。 */
+function blockEdges(view) {
+  const { $head } = view.state.selection;
+  if (!$head.parent.isTextblock) return null;
+  const pStart = $head.start($head.depth);
+  const pEnd = $head.end($head.depth);
+  const left = $head.pos <= pStart;
+  const right = $head.pos >= pEnd;
+  let up = left;
+  let down = right;
+  try {
+    const dom = view.nodeDOM(pStart - 1);
+    if (dom && dom.getBoundingClientRect) {
+      const rect = dom.getBoundingClientRect();
+      const style = getComputedStyle(dom);
+      let lh = parseFloat(style.lineHeight);
+      if (!lh || Number.isNaN(lh)) lh = parseFloat(style.fontSize) * 1.6 || 20;
+      const caret = view.coordsAtPos($head.pos);
+      const lines = Math.max(1, Math.round(rect.height / lh));
+      const idx = Math.round((caret.top - rect.top) / lh);
+      up = idx <= 0;
+      down = idx >= lines - 1;
+    }
+  } catch (e) { /* 量不出来就按左右边界算 */ }
+  return { up, down, left, right };
+}
+
+/* 表格内移动：dir = 'left' | 'right' | 'up' | 'down'
+   左右走相邻单元格，上下走同一列；到表格边界就落到表格前后的正文。 */
+function moveInTable(view, dir) {
+  const state = view.state;
+  const found = findTable(state.selection.$head);
+  if (!found) return false;
+  const $head = state.selection.$head;
+  let cellStart = -1;
+  for (let d = $head.depth; d > 0; d--) {
+    const n = $head.node(d).type.name;
+    if (n === 'table_cell' || n === 'table_header') { cellStart = $head.before(d); break; }
+  }
+  if (cellStart < 0) return false;
+
+  if (dir === 'left' || dir === 'right') {
+    if (goToNextCell(dir === 'left' ? -1 : 1)(state, view.dispatch)) { view.focus(); return true; }
+    return exitTable(view, dir);
+  }
+
+  const map = TableMap.get(found.node);
+  const rect = map.findCell(cellStart - found.start);
+  const targetRow = rect.top + (dir === 'up' ? -1 : 1);
+  if (targetRow < 0 || targetRow >= map.height) return exitTable(view, dir);
+
+  const targetAbs = found.start + map.map[targetRow * map.width + rect.left];
+  const targetNode = state.doc.nodeAt(targetAbs);
+  const x = view.coordsAtPos(state.selection.from).left;
+  view.dispatch(state.tr.setSelection(TextSelection.near(state.doc.resolve(targetAbs + 2))));
+  // 按原来的横向位置在目标单元格里对齐（对不进去就停在单元格开头）
+  const probe = view.posAtCoords({ left: x, top: view.coordsAtPos(view.state.selection.from).top });
+  if (probe && targetNode && probe.pos > targetAbs && probe.pos < targetAbs + targetNode.nodeSize) {
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, probe.pos)));
+  }
+  view.focus();
+  return true;
+}
+
+/* 离开表格：落到表格前/后的正文；后面没有块就补一个空段落 */
+function exitTable(view, dir) {
+  const state = view.state;
+  const found = findTable(state.selection.$head);
+  if (!found) return false;
+  // findTable().start 指向表格内容起点（= 表格节点位置 + 1），这里要的是节点位置
+  const tableStart = found.start - 1;
+  const after = tableStart + found.node.nodeSize;
+  const before = tableStart;
+  if (dir === 'down' || dir === 'right') {
+    const hasNext = after < state.doc.content.size;
+    let tr = state.tr;
+    if (!hasNext) tr = tr.insert(after, schema.nodes.paragraph.create());
+    tr = tr.setSelection(selectionNear(tr.doc, after + 1, 1));
+    view.dispatch(tr.scrollIntoView());
+  } else {
+    if (before <= 0) return false;
+    view.dispatch(state.tr.setSelection(selectionNear(state.doc, before, -1)).scrollIntoView());
+  }
+  view.focus();
+  return true;
+}
+
+function tableArrows(view, event) {
+  const key = event.key;
+  if (key !== 'ArrowUp' && key !== 'ArrowDown' && key !== 'ArrowLeft' && key !== 'ArrowRight') return false;
+  if (!isInTable(view.state)) return false;
+  const dir = key === 'ArrowUp' ? 'up' : key === 'ArrowDown' ? 'down' : key === 'ArrowLeft' ? 'left' : 'right';
+  // 只有到了这一块文字的可视边界才跨格，否则保持原生移动
+  const edges = blockEdges(view);
+  if (!edges || !edges[dir]) return false;
+  return moveInTable(view, dir);
+}
+
+/* 表格里按回车：往下走一格（和 Excel/Notion 一样），最后一行就落到表格下面。
+   不然 PM 默认会在单元格里再切一个段落出来，markdown 表格装不下，序列化会丢东西。 */
+function enterInTable(state, dispatch, view) {
+  if (!isInTable(state) || !view) return false;
+  if (dispatch) moveInTable(view, 'down');
+  return true;
+}
+
 
 /* ---------------- 代码块高亮（node view） ---------------- */
 
@@ -565,6 +699,19 @@ window.addEventListener('scroll', () => {
 window.MW = {
   nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
   debugQuoteBackspace: () => quoteBackspace(view.state, view.dispatch),
+  debugArrows: (k) => tableArrows(view, { key: k }),
+  debugExit: (d) => exitTable(view, d),
+  debugEdges2: () => blockEdges(view),
+  debugEdge: () => ({
+    focus: view.hasFocus(),
+    active: document.activeElement && document.activeElement.className,
+    inTable: isInTable(view.state),
+    up: view.endOfTextblock('up'),
+    down: view.endOfTextblock('down'),
+    left: view.endOfTextblock('left'),
+    right: view.endOfTextblock('right'),
+    from: view.state.selection.from,
+  }),
   prefs: (m) => applyPrefs(m),
   toggleSource: () => toggleSource(),
   toMarkdown: () => currentMarkdown(),
