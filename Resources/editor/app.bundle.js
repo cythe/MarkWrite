@@ -21266,6 +21266,45 @@
     });
     return out;
   }
+  function unmarkAtBoundary(state, dispatch) {
+    const sel = state.selection;
+    if (!sel.empty) return false;
+    const $pos = sel.$from;
+    const parent = $pos.parent;
+    if (!parent.isTextblock || parent.type.name === "code_block") return false;
+    const off = $pos.parentOffset;
+    if (off <= 0) return false;
+    const before = $pos.nodeBefore;
+    const after = $pos.nodeAfter;
+    if (!before || !before.isText) return false;
+    const rightMarks = after && after.isText ? after.marks : [];
+    const leftTypes = new Set(before.marks.map((m) => m.type));
+    const hit = rightMarks.find((m) => !leftTypes.has(m.type));
+    if (!hit) return false;
+    const markType = hit.type;
+    const blockStart = $pos.start($pos.depth);
+    const blockEnd = $pos.end($pos.depth);
+    const hasMark = (n) => !!(n && n.isText && n.marks.some((m) => m.type === markType));
+    let start = $pos.pos;
+    let end = $pos.pos;
+    while (start > blockStart) {
+      const prev = state.doc.resolve(start).nodeBefore;
+      if (!hasMark(prev)) break;
+      start -= prev.nodeSize;
+    }
+    while (end < blockEnd) {
+      const next = state.doc.resolve(end).nodeAfter;
+      if (!hasMark(next)) break;
+      end += next.nodeSize;
+    }
+    if (end <= start) return false;
+    if (dispatch) {
+      const tr = state.tr.removeMark(start, end, markType);
+      tr.setSelection(TextSelection.create(tr.doc, Math.min($pos.pos, tr.doc.content.size)));
+      dispatch(tr.scrollIntoView());
+    }
+    return true;
+  }
   function quoteBackspace(state, dispatch) {
     const { $from, empty: empty2 } = state.selection;
     if (!empty2 || $from.parentOffset !== 0) return false;
@@ -21391,7 +21430,7 @@
         return true;
       },
       // 表格里 Tab 走下一个单元格（prosemirror-tables），列表里才是缩进
-      Backspace: chainCommands(quoteBackspace, baseKeymap.Backspace),
+      Backspace: chainCommands(unmarkAtBoundary, quoteBackspace, baseKeymap.Backspace),
       Tab: (state, dispatch) => {
         if (goToNextCell(1)(state, dispatch)) return true;
         return sinkListItem(listItem)(state, dispatch);
@@ -22242,7 +22281,7 @@
     const doc3 = parseMarkdown(md2 || "");
     const state = EditorState.create({ doc: doc3, plugins: buildPlugins() });
     view.updateState(state);
-    S.lastSent = currentMarkdown();
+    S.lastSent = view.state.doc.childCount ? currentMarkdown() : "";
     post({ type: "stats", stats: statsOf(doc3) });
     post({ type: "outlineNow", outline: outlineOf(doc3) });
     requestAnimationFrame(() => view.focus());
@@ -22496,6 +22535,7 @@
     return null;
   }
   function normalizeMarksInBlock(pos) {
+    if (!Number.isFinite(pos) || pos < 0 || pos >= view.state.doc.content.size) return false;
     const node = view.state.doc.nodeAt(pos);
     if (!node || !node.isTextblock || node.type.name === "code_block") return false;
     const text2 = node.textContent;
@@ -22537,10 +22577,15 @@
       const at = base3 + f.markStart;
       tr = tr.addMark(at, at + (f.end - f.start), f.markType.create());
     }
-    const cur = view.state.selection;
-    const mapped = tr.mapping.map(cur.from);
-    tr = tr.setSelection(selectionNear(tr.doc, mapped, 1));
-    view.dispatch(tr);
+    try {
+      const cur = view.state.selection;
+      const mapped = tr.mapping.map(cur.from);
+      tr = tr.setSelection(selectionNear(tr.doc, mapped, 1));
+      view.dispatch(tr);
+    } catch (err) {
+      console.warn("\u8865\u6807\u8BB0\u5931\u8D25\uFF08\u5FFD\u7565\u8FD9\u4E00\u5757\uFF09", err);
+      return false;
+    }
     return true;
   }
   var lastTextblockPos = null;

@@ -62,6 +62,54 @@ function outlineOf(doc) {
    默认行为是 lift 整个 blockquote —— 第一行删掉后第二行也跟着没引用了。
    做法：在行首按退格时，把引用第一段按第一个硬换行切开，前半段变成引用外面的
    普通段落，后半段留在引用里。 */
+/* 在带格式的文字边界上按退格：把这一段的格式去掉，而不是吃掉前一个字。
+   因为光标进来时标记是"显示出来的"（**粗体**），用户看到的退格位置就在标记之后，
+   按退格期望删掉标记 —— 模型里标记是 mark，所以等价于"去掉这个 mark"。 */
+function unmarkAtBoundary(state, dispatch) {
+  const sel = state.selection;
+  if (!sel.empty) return false;
+  const $pos = sel.$from;
+  const parent = $pos.parent;
+  if (!parent.isTextblock || parent.type.name === 'code_block') return false;
+  const off = $pos.parentOffset;
+  if (off <= 0) return false;
+
+  const before = $pos.nodeBefore;
+  const after = $pos.nodeAfter;
+  if (!before || !before.isText) return false;
+  // 光标右边必须紧邻带格式的文字，左边不带同一个格式 —— 否则就是普通退格
+  const rightMarks = after && after.isText ? after.marks : [];
+  const leftTypes = new Set(before.marks.map((m) => m.type));
+  const hit = rightMarks.find((m) => !leftTypes.has(m.type));
+  if (!hit) return false;
+
+  const markType = hit.type;
+  const blockStart = $pos.start($pos.depth);
+  const blockEnd = $pos.end($pos.depth);
+  const hasMark = (n) => !!(n && n.isText && n.marks.some((m) => m.type === markType));
+
+  let start = $pos.pos;
+  let end = $pos.pos;
+  while (start > blockStart) {
+    const prev = state.doc.resolve(start).nodeBefore;
+    if (!hasMark(prev)) break;
+    start -= prev.nodeSize;
+  }
+  while (end < blockEnd) {
+    const next = state.doc.resolve(end).nodeAfter;
+    if (!hasMark(next)) break;
+    end += next.nodeSize;
+  }
+  if (end <= start) return false;
+
+  if (dispatch) {
+    const tr = state.tr.removeMark(start, end, markType);
+    tr.setSelection(TextSelection.create(tr.doc, Math.min($pos.pos, tr.doc.content.size)));
+    dispatch(tr.scrollIntoView());
+  }
+  return true;
+}
+
 function quoteBackspace(state, dispatch) {
   const { $from, empty } = state.selection;
   if (!empty || $from.parentOffset !== 0) return false;
@@ -178,7 +226,7 @@ function buildPlugins() {
       return true;
     },
     // 表格里 Tab 走下一个单元格（prosemirror-tables），列表里才是缩进
-    Backspace: chainCommands(quoteBackspace, baseKeymap.Backspace),
+    Backspace: chainCommands(unmarkAtBoundary, quoteBackspace, baseKeymap.Backspace),
     Tab: (state, dispatch) => {
       if (goToNextCell(1)(state, dispatch)) return true;
       return sinkListItem(listItem)(state, dispatch);
@@ -1055,7 +1103,7 @@ function setDoc(md) {
   const doc = parseMarkdown(md || '');
   const state = EditorState.create({ doc, plugins: buildPlugins() });
   view.updateState(state);
-  S.lastSent = currentMarkdown();
+  S.lastSent = view.state.doc.childCount ? currentMarkdown() : '';
   post({ type: 'stats', stats: statsOf(doc) });
   post({ type: 'outlineNow', outline: outlineOf(doc) });
   requestAnimationFrame(() => view.focus());
@@ -1350,6 +1398,7 @@ function textblockAt(selection) {
 }
 
 function normalizeMarksInBlock(pos) {
+  if (!Number.isFinite(pos) || pos < 0 || pos >= view.state.doc.content.size) return false;
   const node = view.state.doc.nodeAt(pos);
   if (!node || !node.isTextblock || node.type.name === 'code_block') return false;
   const text = node.textContent;
@@ -1396,10 +1445,15 @@ function normalizeMarksInBlock(pos) {
     const at = base + f.markStart;
     tr = tr.addMark(at, at + (f.end - f.start), f.markType.create());
   }
-  const cur = view.state.selection;
-  const mapped = tr.mapping.map(cur.from);
-  tr = tr.setSelection(selectionNear(tr.doc, mapped, 1));
-  view.dispatch(tr);
+  try {
+    const cur = view.state.selection;
+    const mapped = tr.mapping.map(cur.from);
+    tr = tr.setSelection(selectionNear(tr.doc, mapped, 1));
+    view.dispatch(tr);
+  } catch (err) {
+    console.warn('补标记失败（忽略这一块）', err);
+    return false;
+  }
   return true;
 }
 

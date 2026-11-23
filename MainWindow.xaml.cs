@@ -22,6 +22,8 @@ public partial class MainWindow : Window
     private readonly string? _startupFile;
     private DocTab? _current;
     private bool _ready;
+    // 每次切换标签自增，用来判断"这次切换是不是已经被更新的操作取代了"
+    private int _switchSeq;
     private readonly List<string> _pending = new();
     private string? _folderRoot;
     private List<OutlineItem> _outline = new();
@@ -60,7 +62,10 @@ public partial class MainWindow : Window
         UpdateModeButton();
         BuildOutlinePanel();
         _ = InitWebAsync();
-        if (_startupFile != null) _ = OpenPathAsync(_startupFile);
+        // 启动时要打开的文档放到后台做；如果这期间用户已经自己打开了别的文件，
+        // 就不要再把界面抢回启动文件（之前"选了另一个文件，打开的却是 try-now.md"
+        // 就是这个竞态：启动的 OpenPathAsync 比用户的操作后完成）
+        if (_startupFile != null) _ = OpenStartupFileAsync(_startupFile);
     }
 
     private void RestoreWindow()
@@ -427,17 +432,40 @@ public partial class MainWindow : Window
 
     private void NewTab_Click(object sender, RoutedEventArgs e) => CreateNewTab();
 
+    private readonly SemaphoreSlim _switchLock = new(1, 1);
+
     private async Task SwitchToAsync(DocTab? tab)
     {
         if (tab == null) return;
-        if (_current != null && _current != tab)
-            _current.Content = await GetContentAsync();
+        var seq = ++_switchSeq;
+        await _switchLock.WaitAsync();
+        try
+        {
+            // 排队期间又有人切了别的标签：这次就不做了，免得把界面拉回旧文件
+            if (seq != _switchSeq) return;
 
-        _current = tab;
-        RebuildTabStrip();
-        UpdateChrome();
-        ShowWelcome(false);
-        LoadTabIntoEditor(tab);
+            if (_current != null && _current != tab)
+                _current.Content = await GetContentAsync();
+
+            // 取旧内容可能等了最多 800ms，期间可能又点了别的文件
+            if (seq != _switchSeq) return;
+
+            _current = tab;
+            RebuildTabStrip();
+            UpdateChrome();
+            ShowWelcome(false);
+            LoadTabIntoEditor(tab);
+        }
+        finally
+        {
+            _switchLock.Release();
+        }
+    }
+
+    private async Task OpenStartupFileAsync(string path)
+    {
+        var seq = _switchSeq;
+        await OpenPathAsync(path, seq);
     }
 
     private void LoadTabIntoEditor(DocTab tab)
@@ -510,8 +538,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task OpenPathAsync(string path)
+    private async Task OpenPathAsync(string path, int? startupSeq = null)
     {
+        // startupSeq：启动时那次打开，读文件期间如果用户已经自己切过标签，就不抢界面
+        if (startupSeq.HasValue && _switchSeq != startupSeq.Value) return;
         try { path = Path.GetFullPath(path); } catch { /* 路径非法则保持原样 */ }
         var existing = _tabs.FirstOrDefault(t => t.FilePath != null &&
             string.Equals(t.FilePath, path, StringComparison.OrdinalIgnoreCase));
@@ -520,6 +550,7 @@ public partial class MainWindow : Window
         try
         {
             var content = await File.ReadAllTextAsync(path, Encoding.UTF8);
+            if (startupSeq.HasValue && _switchSeq != startupSeq.Value) return;
             var tab = new DocTab { FilePath = path, Content = content };
             _tabs.Add(tab);
             await SwitchToAsync(tab);
