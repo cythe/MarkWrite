@@ -21536,11 +21536,14 @@
       Backspace: chainCommands(unmarkAtBoundary, quoteBackspace, baseKeymap.Backspace),
       Tab: (state, dispatch) => {
         if (goToNextCell(1)(state, dispatch)) return true;
-        return sinkListItem(listItem)(state, dispatch);
+        if (sinkListItem(listItem)(state, dispatch)) return true;
+        if (dispatch) dispatch(state.tr.insertText("    "));
+        return true;
       },
       "Shift-Tab": (state, dispatch) => {
         if (goToNextCell(-1)(state, dispatch)) return true;
-        return liftListItem(listItem)(state, dispatch);
+        if (liftListItem(listItem)(state, dispatch)) return true;
+        return true;
       },
       "Mod-b": toggleMark(schema2.marks.strong),
       "Mod-i": toggleMark(schema2.marks.em),

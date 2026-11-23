@@ -232,12 +232,18 @@ function buildPlugins() {
     // 表格里 Tab 走下一个单元格（prosemirror-tables），列表里才是缩进
     Backspace: chainCommands(unmarkAtBoundary, quoteBackspace, baseKeymap.Backspace),
     Tab: (state, dispatch) => {
+      // 表格里换格、列表里缩进；都不是就往里插 4 个空格
+      // （一定要 return true：返回 false 浏览器就会把焦点移到下一个控件，
+      //  编辑区直接失焦，这是"按 Tab 就点不了字"的原因）
       if (goToNextCell(1)(state, dispatch)) return true;
-      return sinkListItem(listItem)(state, dispatch);
+      if (sinkListItem(listItem)(state, dispatch)) return true;
+      if (dispatch) dispatch(state.tr.insertText('    '));
+      return true;
     },
     'Shift-Tab': (state, dispatch) => {
       if (goToNextCell(-1)(state, dispatch)) return true;
-      return liftListItem(listItem)(state, dispatch);
+      if (liftListItem(listItem)(state, dispatch)) return true;
+      return true;   // 吃掉，别让焦点跑掉
     },
     'Mod-b': toggleMark(schema.marks.strong),
     'Mod-i': toggleMark(schema.marks.em),
