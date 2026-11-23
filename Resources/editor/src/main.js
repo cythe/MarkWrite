@@ -77,18 +77,26 @@ function unmarkAtBoundary(state, dispatch) {
   const parent = $pos.parent;
   if (!parent.isTextblock || parent.type.name === 'code_block') return false;
   const off = $pos.parentOffset;
-  if (off <= 0) return false;
-
-  const before = $pos.nodeBefore;
   const after = $pos.nodeAfter;
-  if (!before || !before.isText) return false;
-  // 光标右边必须紧邻带格式的文字，左边不带同一个格式 —— 否则就是普通退格
-  const rightMarks = after && after.isText ? after.marks : [];
-  const leftTypes = new Set(before.marks.map((m) => m.type));
-  const hit = rightMarks.find((m) => !leftTypes.has(m.type));
-  if (!hit) return false;
 
-  const markType = hit.type;
+  let markType = null;
+  if (off === 0) {
+    // 行首：**HTML** 这种，光标在 H 前面按退格应该是去掉粗体，
+    // 而不是让 baseKeymap 把整段并到上一行去。左边没有文字可比，
+    // 直接拿右边紧邻文字的第一层 mark。
+    const rightMarks = after && after.isText ? after.marks : [];
+    if (!rightMarks.length) return false;
+    markType = rightMarks[0].type;
+  } else {
+    const before = $pos.nodeBefore;
+    if (!before || !before.isText) return false;
+    // 光标右边必须紧邻带格式的文字，左边不带同一个格式 —— 否则就是普通退格
+    const rightMarks = after && after.isText ? after.marks : [];
+    const leftTypes = new Set(before.marks.map((m) => m.type));
+    const hit = rightMarks.find((m) => !leftTypes.has(m.type));
+    if (!hit) return false;
+    markType = hit.type;
+  }
   const blockStart = $pos.start($pos.depth);
   const blockEnd = $pos.end($pos.depth);
   const hasMark = (n) => !!(n && n.isText && n.marks.some((m) => m.type === markType));

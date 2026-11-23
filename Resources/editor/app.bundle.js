@@ -22902,15 +22902,21 @@
     const parent = $pos.parent;
     if (!parent.isTextblock || parent.type.name === "code_block") return false;
     const off = $pos.parentOffset;
-    if (off <= 0) return false;
-    const before = $pos.nodeBefore;
     const after = $pos.nodeAfter;
-    if (!before || !before.isText) return false;
-    const rightMarks = after && after.isText ? after.marks : [];
-    const leftTypes = new Set(before.marks.map((m) => m.type));
-    const hit = rightMarks.find((m) => !leftTypes.has(m.type));
-    if (!hit) return false;
-    const markType = hit.type;
+    let markType = null;
+    if (off === 0) {
+      const rightMarks = after && after.isText ? after.marks : [];
+      if (!rightMarks.length) return false;
+      markType = rightMarks[0].type;
+    } else {
+      const before = $pos.nodeBefore;
+      if (!before || !before.isText) return false;
+      const rightMarks = after && after.isText ? after.marks : [];
+      const leftTypes = new Set(before.marks.map((m) => m.type));
+      const hit = rightMarks.find((m) => !leftTypes.has(m.type));
+      if (!hit) return false;
+      markType = hit.type;
+    }
     const blockStart = $pos.start($pos.depth);
     const blockEnd = $pos.end($pos.depth);
     const hasMark = (n) => !!(n && n.isText && n.marks.some((m) => m.type === markType));
