@@ -214,6 +214,16 @@ public partial class MainWindow : Window
         };
     }
 
+    private static void MWLOG(string msg)
+    {
+        try
+        {
+            File.AppendAllText(Path.Combine(Path.GetTempPath(), "mw-debug.log"),
+                DateTime.Now.ToString("HH:mm:ss.fff") + " " + msg + Environment.NewLine);
+        }
+        catch { }
+    }
+
     /* ===================== 与编辑器通信 ===================== */
 
     private void Send(object payload)
@@ -265,7 +275,8 @@ public partial class MainWindow : Window
                     _ready = true;
                     FlushPending();
                     SendPrefs();
-                    if (_current != null) LoadTabIntoEditor(_current);
+                    // 启动文件可能已经在 SwitchToAsync 里加载过了，别重复发一次 load
+                    if (_current != null && _editorTab == null) LoadTabIntoEditor(_current);
                     break;
 
                 case "change":
@@ -286,6 +297,9 @@ public partial class MainWindow : Window
                     break;
 
                 case "content":
+                    // 只有"当前这一篇"的内容回复才作数：切换过程中旧文档的回复迟到，
+                    // 一旦用它去覆盖标签内容，就会出现"新标签显示旧文件"的问题
+                    if (root.TryGetProperty("loadSeq", out var cseq) && cseq.TryGetInt32(out var cseqv) && cseqv != _loadSeq) break;
                     if (root.TryGetProperty("md", out var cm)) _contentTcs?.TrySetResult(cm.GetString() ?? "");
                     break;
 
@@ -736,8 +750,15 @@ public partial class MainWindow : Window
             // 排队期间又有人切了别的标签：这次就不做了，免得把界面拉回旧文件
             if (seq != _switchSeq) return;
 
-            if (_editorTab != null && _editorTab != tab)
-                _editorTab.Content = await GetContentAsync();
+            var saveTarget = _editorTab;
+            if (saveTarget != null && saveTarget != tab)
+            {
+                var md = await GetContentAsync();
+                // 等内容的这段时间里可能又切了别的标签；那就让新的那次去存
+                if (seq != _switchSeq) return;
+                saveTarget.Content = md;
+                MWLOG("SAVE tab=" + saveTarget.SafeName + " len=" + md.Length);
+            }
 
             // 取旧内容可能等了最多 800ms，期间可能又点了别的文件
             if (seq != _switchSeq) return;
@@ -768,6 +789,7 @@ public partial class MainWindow : Window
 
         _editorTab = tab;
         _loadSeq++;
+        MWLOG("LOAD seq=" + _loadSeq + " tab=" + tab.SafeName + " path=" + (tab.FilePath ?? "(new)") + " len=" + (tab.Content == null ? -1 : tab.Content.Length));
         Send(new
         {
             cmd = "load",
