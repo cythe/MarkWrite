@@ -520,3 +520,12 @@ html[data-theme="night"] { color-scheme: dark; }
 /* 命中高亮 */
 #editor .find-hit { background: rgba(255, 213, 0, .35); border-radius: 2px; }
 #editor .find-hit-current { background: rgba(255, 149, 0, .65); }
+
+/* ---------- [[双链]] ---------- */
+#editor .wikilink {
+  color: var(--accent);
+  border-bottom: 1px dashed var(--accent);
+  cursor: pointer;
+  padding: 0 1px;
+}
+#editor .wikilink:hover { background: var(--accent-soft); }

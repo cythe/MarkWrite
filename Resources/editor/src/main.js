@@ -328,7 +328,39 @@ function buildPlugins() {
     tableArrowsPlugin, tableEditing()];
 }
 
-/* ---------------- 图片 ----------------
+/* ---------------- [[双链]] ----------------
+   Obsidian 风格：点一下让宿主在当前目录里找同名 .md 并打开；
+   找不到就提示（宿主负责找文件，页面只负责发出请求）。 */
+function wikiLinkView(node) {
+  const el = document.createElement('span');
+  el.className = 'wikilink';
+  const sync = (nd) => {
+    const target = nd.attrs.target || '';
+    const anchorText = nd.attrs.anchor ? '#' + nd.attrs.anchor : '';
+    el.textContent = (nd.attrs.alias || target) + anchorText;
+    el.setAttribute('data-target', target);
+    el.title = '打开：' + target + anchorText;
+  };
+  sync(node);
+  el.addEventListener('mousedown', (e) => e.preventDefault());
+  el.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    post({ type: 'openWiki', target: node.attrs.target || '', anchor: node.attrs.anchor || '' });
+  });
+  return {
+    dom: el,
+    update(nd) {
+      if (nd.type !== node.type) return false;
+      sync(nd);
+      return true;
+    },
+    ignoreMutation() { return true; },
+    stopEvent(e) { return !!(e.target && e.target.closest && e.target.closest('.wikilink')); },
+  };
+}
+
+/* ---------------- 图片 ----------------/* ---------------- 图片 ----------------
    markdown 里存的是相对路径（assets/xxx.png），显示时要换成宿主注册的
    mw-img://local/<绝对路径>，否则 WebView 里请求的是 https://app.local/assets/xxx.png，必然 404。 */
 function absImagePath(src) {
@@ -1018,6 +1050,7 @@ const view = new EditorView(editorEl, {
   nodeViews: {
     code_block: (node, view, getPos) => codeView(node, view, getPos),
     image: (node) => imageView(node),
+    wikilink: (node) => wikiLinkView(node),
     math_inline: (node, view, getPos) => mathView(node, view, getPos, false),
     math_block: (node, view, getPos) => mathView(node, view, getPos, true),
     // table_raw 只在"表格原文解析不出来"时兜底显示

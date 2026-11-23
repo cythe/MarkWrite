@@ -20854,6 +20854,23 @@
       parseDOM: [{ tag: "span[data-math-inline]", getAttrs: (dom) => ({ text: dom.getAttribute("data-text") || "" }) }],
       toDOM: (node) => ["span", { "data-math-inline": "1", "data-text": node.attrs.text }]
     },
+    wikilink: {
+      inline: true,
+      group: "inline",
+      atom: true,
+      attrs: { target: { default: "" }, alias: { default: "" }, anchor: { default: "" } },
+      parseDOM: [{ tag: "span[data-wikilink]", getAttrs: (dom) => ({
+        target: dom.getAttribute("data-target") || "",
+        alias: dom.getAttribute("data-alias") || "",
+        anchor: dom.getAttribute("data-anchor") || ""
+      }) }],
+      toDOM: (node) => ["span", {
+        "data-wikilink": "1",
+        "data-target": node.attrs.target,
+        "data-alias": node.attrs.alias,
+        "data-anchor": node.attrs.anchor
+      }, (node.attrs.alias || node.attrs.target) + (node.attrs.anchor ? "#" + node.attrs.anchor : "")]
+    },
     math_block: {
       group: "block",
       atom: true,
@@ -20896,6 +20913,34 @@
       token.markup = "$";
     }
     state.pos = pos + 1;
+    return true;
+  });
+  mdBase.inline.ruler.before("link", "wikilink", (state, silent) => {
+    const start = state.pos;
+    if (state.src.charCodeAt(start) !== 91 || state.src.charCodeAt(start + 1) !== 91) return false;
+    const close2 = state.src.indexOf("]]", start + 2);
+    if (close2 < 0) return false;
+    const body = state.src.slice(start + 2, close2);
+    if (!body.trim() || body.indexOf("[") >= 0 || body.indexOf(String.fromCharCode(10)) >= 0) return false;
+    let target = body;
+    let alias = "";
+    const bar = body.indexOf("|");
+    if (bar >= 0) {
+      target = body.slice(0, bar);
+      alias = body.slice(bar + 1);
+    }
+    let anchor = "";
+    const hash = target.indexOf("#");
+    if (hash >= 0) {
+      anchor = target.slice(hash + 1).trim();
+      target = target.slice(0, hash);
+    }
+    if (!silent) {
+      const token = state.push("wikilink", "", 0);
+      token.content = body;
+      token.meta = { target: target.trim(), alias: alias.trim(), anchor };
+    }
+    state.pos = close2 + 2;
     return true;
   });
   mdBase.block.ruler.before("fence", "math_block", (state, startLine, endLine, silent) => {
@@ -21029,6 +21074,7 @@
   var parser = new MarkdownParser(schema2, md, {
     ...defaultMarkdownParser.tokens,
     softbreak: { node: "hard_break" },
+    wikilink: { node: "wikilink", getAttrs: (tok) => tok.meta || { target: "", alias: "", anchor: "" } },
     hr: { node: "horizontal_rule", getAttrs: (tok) => ({ markup: (tok.markup || "---").trim() || "---" }) },
     math_inline: { node: "math_inline", getAttrs: (tok) => ({ text: tok.content }) },
     // 用 node:（addNode）而不是 block:：math_block 是原子节点，
@@ -21174,6 +21220,11 @@
         out += t;
       } else if (child.type.name === "hard_break") {
         out += "\n";
+      } else if (child.type.name === "wikilink") {
+        const t = child.attrs.target || "";
+        const a = child.attrs.alias ? "|" + child.attrs.alias : "";
+        const h = child.attrs.anchor ? "#" + child.attrs.anchor : "";
+        out += "[[" + t + h + a + "]]";
       } else if (child.type.name === "math_inline") {
         out += "$" + (child.attrs.text || "") + "$";
       } else if (child.type.name === "image") {
@@ -21583,6 +21634,38 @@
       tableArrowsPlugin,
       tableEditing()
     ];
+  }
+  function wikiLinkView(node) {
+    const el = document.createElement("span");
+    el.className = "wikilink";
+    const sync = (nd) => {
+      const target = nd.attrs.target || "";
+      const anchorText = nd.attrs.anchor ? "#" + nd.attrs.anchor : "";
+      el.textContent = (nd.attrs.alias || target) + anchorText;
+      el.setAttribute("data-target", target);
+      el.title = "\u6253\u5F00\uFF1A" + target + anchorText;
+    };
+    sync(node);
+    el.addEventListener("mousedown", (e) => e.preventDefault());
+    el.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      post({ type: "openWiki", target: node.attrs.target || "", anchor: node.attrs.anchor || "" });
+    });
+    return {
+      dom: el,
+      update(nd) {
+        if (nd.type !== node.type) return false;
+        sync(nd);
+        return true;
+      },
+      ignoreMutation() {
+        return true;
+      },
+      stopEvent(e) {
+        return !!(e.target && e.target.closest && e.target.closest(".wikilink"));
+      }
+    };
   }
   function absImagePath(src) {
     if (!src) return "";
@@ -22250,6 +22333,7 @@
     nodeViews: {
       code_block: (node, view2, getPos) => codeView(node, view2, getPos),
       image: (node) => imageView(node),
+      wikilink: (node) => wikiLinkView(node),
       math_inline: (node, view2, getPos) => mathView(node, view2, getPos, false),
       math_block: (node, view2, getPos) => mathView(node, view2, getPos, true),
       // table_raw 只在"表格原文解析不出来"时兜底显示

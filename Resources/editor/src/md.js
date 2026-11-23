@@ -50,6 +50,32 @@ mdBase.inline.ruler.after('escape', 'math_inline', (state, silent) => {
   return true;
 });
 
+/* [[双链]] / [[目标|别名]] / [[目标#标题]]：Obsidian 风格跨文件链接。
+   放在 link 规则之前，这样不会被当成普通 [文本](链接) 解析；
+   backticks 在它前面，所以代码里的 [[x]] 不受影响。 */
+mdBase.inline.ruler.before('link', 'wikilink', (state, silent) => {
+  const start = state.pos;
+  if (state.src.charCodeAt(start) !== 0x5b || state.src.charCodeAt(start + 1) !== 0x5b) return false;
+  const close = state.src.indexOf(']]', start + 2);
+  if (close < 0) return false;
+  const body = state.src.slice(start + 2, close);
+  if (!body.trim() || body.indexOf('[') >= 0 || body.indexOf(String.fromCharCode(10)) >= 0) return false;
+  let target = body;
+  let alias = '';
+  const bar = body.indexOf('|');
+  if (bar >= 0) { target = body.slice(0, bar); alias = body.slice(bar + 1); }
+  let anchor = '';
+  const hash = target.indexOf('#');
+  if (hash >= 0) { anchor = target.slice(hash + 1).trim(); target = target.slice(0, hash); }
+  if (!silent) {
+    const token = state.push('wikilink', '', 0);
+    token.content = body;
+    token.meta = { target: target.trim(), alias: alias.trim(), anchor };
+  }
+  state.pos = close + 2;
+  return true;
+});
+
 mdBase.block.ruler.before('fence', 'math_block', (state, startLine, endLine, silent) => {
   const begin = state.bMarks[startLine] + state.tShift[startLine];
   const first = state.src.slice(begin, state.eMarks[startLine]);
@@ -170,6 +196,7 @@ const md = {
 export const parser = new MarkdownParser(schema, md, {
   ...defaultMarkdownParser.tokens,
   softbreak: { node: 'hard_break' },
+  wikilink: { node: 'wikilink', getAttrs: (tok) => (tok.meta || { target: '', alias: '', anchor: '' }) },
   hr: { node: 'horizontal_rule', getAttrs: (tok) => ({ markup: (tok.markup || '---').trim() || '---' }) },
   math_inline: { node: 'math_inline', getAttrs: (tok) => ({ text: tok.content }) },
   // 用 node:（addNode）而不是 block:：math_block 是原子节点，
@@ -344,6 +371,11 @@ function inline(node) {
       out += t;
     } else if (child.type.name === 'hard_break') {
       out += '\n';
+    } else if (child.type.name === 'wikilink') {
+      const t = child.attrs.target || '';
+      const a = child.attrs.alias ? '|' + child.attrs.alias : '';
+      const h = child.attrs.anchor ? '#' + child.attrs.anchor : '';
+      out += '[[' + t + h + a + ']]';
     } else if (child.type.name === 'math_inline') {
       out += '$' + (child.attrs.text || '') + '$';
     } else if (child.type.name === 'image') {

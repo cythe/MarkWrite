@@ -301,6 +301,14 @@ public partial class MainWindow : Window
                     if (root.TryGetProperty("href", out var hrefEl)) OpenExternal(hrefEl.GetString() ?? "");
                     break;
 
+                case "openWiki":
+                    if (root.TryGetProperty("target", out var wt))
+                    {
+                        var at = root.TryGetProperty("anchor", out var ae) ? (ae.GetString() ?? "") : "";
+                        _ = OpenWikiAsync(wt.GetString() ?? "", at);
+                    }
+                    break;
+
                 case "imagePaste":
                     _ = HandleImagePasteAsync(root);
                     break;
@@ -426,6 +434,199 @@ public partial class MainWindow : Window
         }
     }
 
+    /* ===================== 双链（[[笔记]]）与反向链接 ===================== */
+
+    private List<(string Path, string Title, int Line)> _backlinks = new();
+
+    /// <summary>当前目录（或打开的文件夹）里，所有指向 name 的 [[name]] / [[name|别名]] / [[name#标题]]</summary>
+    private static List<(string Path, string Title, int Line)> ScanBacklinks(string dir, string name)
+    {
+        var list = new List<(string Path, string Title, int Line)>();
+        if (string.IsNullOrEmpty(dir) || string.IsNullOrEmpty(name) || !Directory.Exists(dir)) return list;
+        var keys = new[]
+        {
+            "[[" + name + "]]",
+            "[[" + name + "|",
+            "[[" + name + "#",
+        };
+        try
+        {
+            foreach (var f in Directory.EnumerateFiles(dir, "*.md", SearchOption.AllDirectories))
+            {
+                if (f.Contains(Path.DirectorySeparatorChar + "assets" + Path.DirectorySeparatorChar)) continue;
+                string text;
+                try { text = File.ReadAllText(f); } catch { continue; }
+                if (!text.Contains("[[", StringComparison.Ordinal)) continue;
+                var lines = text.Split('\n');
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    var hit = false;
+                    foreach (var k in keys)
+                    {
+                        if (lines[i].Contains(k, StringComparison.OrdinalIgnoreCase)) { hit = true; break; }
+                    }
+                    if (!hit) continue;
+                    list.Add((f, Path.GetFileNameWithoutExtension(f), i + 1));
+                    break;
+                }
+            }
+        }
+        catch { /* 目录读不了就算了 */ }
+        return list;
+    }
+
+    private async void RefreshBacklinks(DocTab tab)
+    {
+        _backlinks = new List<(string Path, string Title, int Line)>();
+        BuildBacklinkPanel();
+        if (tab.FilePath == null) return;
+        var dir = Path.GetDirectoryName(tab.FilePath) ?? _folderRoot ?? "";
+        var name = Path.GetFileNameWithoutExtension(tab.FilePath);
+        var self = tab.FilePath;
+        var list = await Task.Run(() => ScanBacklinks(dir, name)
+            .Where(x => !string.Equals(Path.GetFullPath(x.Path), Path.GetFullPath(self), StringComparison.OrdinalIgnoreCase))
+            .ToList());
+        // 这期间又切了标签就别贴了
+        if (!ReferenceEquals(_current, tab)) return;
+        _backlinks = list;
+        BuildBacklinkPanel();
+    }
+
+    private void BuildBacklinkPanel()
+    {
+        BacklinkList.Items.Clear();
+        if (_backlinks.Count == 0) return;
+
+        BacklinkList.Items.Add(new TextBlock
+        {
+            Text = "反向链接 (" + _backlinks.Count + ")",
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = (Brush)FindResource("FgMuted"),
+            Margin = new Thickness(6, 14, 6, 4)
+        });
+
+        foreach (var item in _backlinks)
+        {
+            var tb = new TextBlock
+            {
+                Text = item.Title + "  ·  第 " + item.Line + " 行",
+                FontSize = 12.5,
+                Foreground = (Brush)FindResource("Fg"),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.NoWrap,
+                ToolTip = item.Path
+            };
+            var bd = new Border
+            {
+                Padding = new Thickness(6, 4, 6, 4),
+                Margin = new Thickness(0, 0, 0, 1),
+                CornerRadius = new CornerRadius(5),
+                Cursor = Cursors.Hand,
+                Background = Brushes.Transparent,
+                Child = tb
+            };
+            var path = item.Path;
+            bd.MouseLeftButtonUp += (_, _) => _ = OpenPathAsync(path);
+            bd.MouseEnter += (_, _) => bd.Background = (Brush)FindResource("HoverBg");
+            bd.MouseLeave += (_, _) => bd.Background = Brushes.Transparent;
+            BacklinkList.Items.Add(bd);
+        }
+    }
+
+    /// <summary>点 [[目标]]：在当前文件所在目录、再在打开的文件夹里找同名 .md 打开</summary>
+    private async Task OpenWikiAsync(string target, string anchor)
+    {
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            Toast("链接目标为空");
+            return;
+        }
+        var bases = new List<string>();
+        if (_current?.FilePath != null)
+        {
+            var d = Path.GetDirectoryName(_current.FilePath);
+            if (!string.IsNullOrEmpty(d)) bases.Add(d);
+        }
+        if (!string.IsNullOrEmpty(_folderRoot)) bases.Add(_folderRoot);
+        foreach (var t in _tabs)
+        {
+            if (t.FilePath == null) continue;
+            var d = Path.GetDirectoryName(t.FilePath);
+            if (!string.IsNullOrEmpty(d) && !bases.Contains(d, StringComparer.OrdinalIgnoreCase)) bases.Add(d);
+        }
+
+        var names = target.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
+            ? new[] { target }
+            : new[] { target + ".md", target + ".markdown", target };
+
+        var found = "";
+        foreach (var b in bases)
+        {
+            foreach (var n in names)
+            {
+                var p = Path.GetFullPath(Path.Combine(b, n));
+                if (File.Exists(p)) { found = p; break; }
+            }
+            if (found.Length > 0) break;
+        }
+
+        if (found.Length == 0 && bases.Count > 0)
+        {
+            // 退一步：在所辖目录里按文件名（不含扩展名）找
+            var want = Path.GetFileNameWithoutExtension(target);
+            try
+            {
+                foreach (var b in bases)
+                {
+                    if (!Directory.Exists(b)) continue;
+                    var hit = Directory.EnumerateFiles(b, "*.md", SearchOption.AllDirectories)
+                        .FirstOrDefault(f => string.Equals(Path.GetFileNameWithoutExtension(f), want, StringComparison.OrdinalIgnoreCase));
+                    if (hit != null) { found = hit; break; }
+                }
+            }
+            catch { /* 忽略 */ }
+        }
+
+        if (found.Length == 0)
+        {
+            Toast("找不到 [[ " + target + " ]] 对应的文件");
+            return;
+        }
+
+        await OpenPathAsync(found);
+        if (!string.IsNullOrWhiteSpace(anchor))
+        {
+            // 等页面把文档装好再跳标题
+            await Task.Delay(250);
+            Send(new { cmd = "gotoBlock", id = anchor });
+        }
+    }
+
+    /// <summary>当前文档里所有 [[...]] 目标（正向链接），给宿主做统计用</summary>
+    private static List<string> ScanForwardLinks(string md)
+    {
+        var list = new List<string>();
+        if (string.IsNullOrEmpty(md)) return list;
+        var i = 0;
+        while (true)
+        {
+            var a = md.IndexOf("[[", i, StringComparison.Ordinal);
+            if (a < 0) break;
+            var b = md.IndexOf("]]", a + 2, StringComparison.Ordinal);
+            if (b < 0) break;
+            var body = md.Substring(a + 2, b - a - 2);
+            var bar = body.IndexOf('|');
+            if (bar >= 0) body = body.Substring(0, bar);
+            var hash = body.IndexOf('#');
+            if (hash >= 0) body = body.Substring(0, hash);
+            body = body.Trim();
+            if (body.Length > 0 && !list.Contains(body)) list.Add(body);
+            i = b + 2;
+        }
+        return list;
+    }
+
     /* ===================== 标签 ===================== */
 
     private void CreateNewTab()
@@ -493,6 +694,7 @@ public partial class MainWindow : Window
         });
         UpdateModeButton();
         Dispatcher.BeginInvoke(new Action(() => Web.Focus()));
+        RefreshBacklinks(tab);
     }
 
     private async Task<string> GetContentAsync()

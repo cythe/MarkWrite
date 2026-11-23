@@ -265,6 +265,7 @@
                   </TreeView.ItemContainerStyle>
                 </TreeView>
                 <ItemsControl x:Name="OutlineList" />
+                <ItemsControl x:Name="BacklinkList" />
               </StackPanel>
             </ScrollViewer>
           </Grid>

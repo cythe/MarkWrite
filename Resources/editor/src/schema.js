@@ -64,6 +64,23 @@ const nodes = withBullet
   math_inline: { inline: true, group: 'inline', atom: true, attrs: { text: { default: '' } },
     parseDOM: [{ tag: 'span[data-math-inline]', getAttrs: (dom) => ({ text: dom.getAttribute('data-text') || '' }) }],
     toDOM: (node) => ['span', { 'data-math-inline': '1', 'data-text': node.attrs.text }] },
+  wikilink: {
+    inline: true,
+    group: 'inline',
+    atom: true,
+    attrs: { target: { default: '' }, alias: { default: '' }, anchor: { default: '' } },
+    parseDOM: [{ tag: 'span[data-wikilink]', getAttrs: (dom) => ({
+      target: dom.getAttribute('data-target') || '',
+      alias: dom.getAttribute('data-alias') || '',
+      anchor: dom.getAttribute('data-anchor') || '',
+    }) }],
+    toDOM: (node) => ['span', {
+      'data-wikilink': '1',
+      'data-target': node.attrs.target,
+      'data-alias': node.attrs.alias,
+      'data-anchor': node.attrs.anchor,
+    }, (node.attrs.alias || node.attrs.target) + (node.attrs.anchor ? '#' + node.attrs.anchor : '')],
+  },
   math_block: { group: 'block', atom: true, attrs: { text: { default: '' } },
     parseDOM: [{ tag: 'div[data-math-block]', getAttrs: (dom) => ({ text: dom.getAttribute('data-text') || '' }) }],
     toDOM: (node) => ['div', { 'data-math-block': '1', 'data-text': node.attrs.text }] },
