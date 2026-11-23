@@ -246,6 +246,7 @@
               <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
                 <Button x:Name="FilesTabBtn" Content="文件" Style="{StaticResource SideTab}" Click="SideFiles_Click" />
                 <Button x:Name="OutlineTabBtn" Content="大纲" Style="{StaticResource SideTab}" Margin="2,0,0,0" Click="SideOutline_Click" />
+                <Button x:Name="LinksTabBtn" Content="链接" Style="{StaticResource SideTab}" Margin="2,0,0,0" Click="SideLinks_Click" />
               </StackPanel>
               <Button x:Name="OpenFolderBtn" Content="&#xE8B7;" Style="{StaticResource FlatBtn}" Width="26" Height="24"
                       FontFamily="Segoe MDL2 Assets" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center"
@@ -265,7 +266,7 @@
                   </TreeView.ItemContainerStyle>
                 </TreeView>
                 <ItemsControl x:Name="OutlineList" />
-                <ItemsControl x:Name="BacklinkList" />
+                <ItemsControl x:Name="LinkList" />
               </StackPanel>
             </ScrollViewer>
           </Grid>

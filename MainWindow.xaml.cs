@@ -475,63 +475,149 @@ public partial class MainWindow : Window
         return list;
     }
 
-    private async void RefreshBacklinks(DocTab tab)
+    /* ===================== 链接面板：正向 + 反向 ===================== */
+
+    private void SideLinks_Click(object sender, RoutedEventArgs e) { ShowSideMode("links"); _settings.Save(); }
+
+    private List<string> _forwardLinks = new();
+
+    /// <summary>重新算当前文档的正向链接，并后台扫目录里的反向链接</summary>
+    private async void RefreshLinks(DocTab tab)
     {
+        _forwardLinks = ScanForwardLinks(tab.Content);
         _backlinks = new List<(string Path, string Title, int Line)>();
-        BuildBacklinkPanel();
+        BuildLinkPanel();
         if (tab.FilePath == null) return;
+
         var dir = Path.GetDirectoryName(tab.FilePath) ?? _folderRoot ?? "";
         var name = Path.GetFileNameWithoutExtension(tab.FilePath);
         var self = tab.FilePath;
         var list = await Task.Run(() => ScanBacklinks(dir, name)
             .Where(x => !string.Equals(Path.GetFullPath(x.Path), Path.GetFullPath(self), StringComparison.OrdinalIgnoreCase))
             .ToList());
-        // 这期间又切了标签就别贴了
         if (!ReferenceEquals(_current, tab)) return;
         _backlinks = list;
-        BuildBacklinkPanel();
+        BuildLinkPanel();
     }
 
-    private void BuildBacklinkPanel()
+    private void BuildLinkPanel()
     {
-        BacklinkList.Items.Clear();
-        if (_backlinks.Count == 0) return;
+        LinkList.Items.Clear();
 
-        BacklinkList.Items.Add(new TextBlock
+        LinkList.Items.Add(SectionHeader("正向链接 (" + _forwardLinks.Count + ")"));
+        if (_forwardLinks.Count == 0)
         {
-            Text = "反向链接 (" + _backlinks.Count + ")",
-            FontSize = 11.5,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = (Brush)FindResource("FgMuted"),
-            Margin = new Thickness(6, 14, 6, 4)
-        });
+            LinkList.Items.Add(MutedLine("（这篇没有指向别的笔记）"));
+        }
+        else
+        {
+            foreach (var target in _forwardLinks)
+            {
+                var exists = ResolveWikiPath(target) != "";
+                LinkList.Items.Add(LinkRow(
+                    text: target + (exists ? "" : "   （未创建）"),
+                    tooltip: exists ? target : "还没有这个文件，点一下会提示找不到",
+                    onClick: () => _ = OpenWikiAsync(target, ""),
+                    muted: !exists));
+            }
+        }
 
+        LinkList.Items.Add(SectionHeader("反向链接 (" + _backlinks.Count + ")"));
+        if (_backlinks.Count == 0)
+        {
+            LinkList.Items.Add(MutedLine("（没有别的笔记链接到这篇）"));
+            return;
+        }
         foreach (var item in _backlinks)
         {
-            var tb = new TextBlock
-            {
-                Text = item.Title + "  ·  第 " + item.Line + " 行",
-                FontSize = 12.5,
-                Foreground = (Brush)FindResource("Fg"),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                TextWrapping = TextWrapping.NoWrap,
-                ToolTip = item.Path
-            };
-            var bd = new Border
-            {
-                Padding = new Thickness(6, 4, 6, 4),
-                Margin = new Thickness(0, 0, 0, 1),
-                CornerRadius = new CornerRadius(5),
-                Cursor = Cursors.Hand,
-                Background = Brushes.Transparent,
-                Child = tb
-            };
             var path = item.Path;
-            bd.MouseLeftButtonUp += (_, _) => _ = OpenPathAsync(path);
-            bd.MouseEnter += (_, _) => bd.Background = (Brush)FindResource("HoverBg");
-            bd.MouseLeave += (_, _) => bd.Background = Brushes.Transparent;
-            BacklinkList.Items.Add(bd);
+            LinkList.Items.Add(LinkRow(
+                text: item.Title + "  ·  第 " + item.Line + " 行",
+                tooltip: path,
+                onClick: () => _ = OpenPathAsync(path),
+                muted: false));
         }
+    }
+
+    private TextBlock SectionHeader(string text) => new()
+    {
+        Text = text,
+        FontSize = 11.5,
+        FontWeight = FontWeights.SemiBold,
+        Foreground = (Brush)FindResource("FgMuted"),
+        Margin = new Thickness(6, 14, 6, 4)
+    };
+
+    private TextBlock MutedLine(string text) => new()
+    {
+        Text = text,
+        FontSize = 12,
+        Foreground = (Brush)FindResource("FgMuted"),
+        Margin = new Thickness(8, 2, 8, 6)
+    };
+
+    private Border LinkRow(string text, string tooltip, Action onClick, bool muted)
+    {
+        var tb = new TextBlock
+        {
+            Text = text,
+            FontSize = 12.5,
+            Foreground = (Brush)FindResource(muted ? "FgMuted" : "Fg"),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextWrapping = TextWrapping.NoWrap,
+            ToolTip = tooltip
+        };
+        var bd = new Border
+        {
+            Padding = new Thickness(6, 4, 6, 4),
+            Margin = new Thickness(0, 0, 0, 1),
+            CornerRadius = new CornerRadius(5),
+            Cursor = Cursors.Hand,
+            Background = Brushes.Transparent,
+            Child = tb
+        };
+        bd.MouseLeftButtonUp += (_, _) => onClick();
+        bd.MouseEnter += (_, _) => bd.Background = (Brush)FindResource("HoverBg");
+        bd.MouseLeave += (_, _) => bd.Background = Brushes.Transparent;
+        return bd;
+    }
+
+    /// <summary>把 [[目标]] 解析成实际文件路径（找不到返回空串）</summary>
+    private string ResolveWikiPath(string target)
+    {
+        if (string.IsNullOrWhiteSpace(target)) return "";
+        var bases = new List<string>();
+        if (_current?.FilePath != null)
+        {
+            var d = Path.GetDirectoryName(_current.FilePath);
+            if (!string.IsNullOrEmpty(d)) bases.Add(d);
+        }
+        if (!string.IsNullOrEmpty(_folderRoot)) bases.Add(_folderRoot);
+        foreach (var b in bases)
+        {
+            foreach (var n in new[] { target + ".md", target + ".markdown", target })
+            {
+                try
+                {
+                    var p = Path.GetFullPath(Path.Combine(b, n));
+                    if (File.Exists(p)) return p;
+                }
+                catch { /* 路径非法 */ }
+            }
+        }
+        var want = Path.GetFileNameWithoutExtension(target);
+        foreach (var b in bases)
+        {
+            try
+            {
+                if (!Directory.Exists(b)) continue;
+                var hit = Directory.EnumerateFiles(b, "*.md", SearchOption.AllDirectories)
+                    .FirstOrDefault(f => string.Equals(Path.GetFileNameWithoutExtension(f), want, StringComparison.OrdinalIgnoreCase));
+                if (hit != null) return hit;
+            }
+            catch { /* 忽略 */ }
+        }
+        return "";
     }
 
     /// <summary>点 [[目标]]：在当前文件所在目录、再在打开的文件夹里找同名 .md 打开</summary>
@@ -694,7 +780,7 @@ public partial class MainWindow : Window
         });
         UpdateModeButton();
         Dispatcher.BeginInvoke(new Action(() => Web.Focus()));
-        RefreshBacklinks(tab);
+        RefreshLinks(tab);
     }
 
     private async Task<string> GetContentAsync()
@@ -959,20 +1045,27 @@ public partial class MainWindow : Window
     private void ShowSideMode(string mode)
     {
         _settings.SidebarMode = mode;
-        var files = mode != "outline";
+        var files = mode == "files";
+        var outline = mode == "outline";
+        var links = mode == "links";
         FileTree.Visibility = files ? Visibility.Visible : Visibility.Collapsed;
-        OutlineList.Visibility = files ? Visibility.Collapsed : Visibility.Visible;
+        OutlineList.Visibility = outline ? Visibility.Visible : Visibility.Collapsed;
+        LinkList.Visibility = links ? Visibility.Visible : Visibility.Collapsed;
         OpenFolderBtn.Visibility = files ? Visibility.Visible : Visibility.Collapsed;
         SyncSideTabStyles();
     }
 
     private void SyncSideTabStyles()
     {
-        var files = _settings.SidebarMode != "outline";
-        FilesTabBtn.Foreground = files ? (Brush)FindResource("Accent") : (Brush)FindResource("FgMuted");
-        FilesTabBtn.FontWeight = files ? FontWeights.SemiBold : FontWeights.Normal;
-        OutlineTabBtn.Foreground = files ? (Brush)FindResource("FgMuted") : (Brush)FindResource("Accent");
-        OutlineTabBtn.FontWeight = files ? FontWeights.Normal : FontWeights.SemiBold;
+        var mode = _settings.SidebarMode;
+        void Style(Button b, bool on)
+        {
+            b.Foreground = (Brush)FindResource(on ? "Accent" : "FgMuted");
+            b.FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
+        }
+        Style(FilesTabBtn, mode != "outline" && mode != "links");
+        Style(OutlineTabBtn, mode == "outline");
+        Style(LinksTabBtn, mode == "links");
     }
 
     private void SideFiles_Click(object sender, RoutedEventArgs e) { ShowSideMode("files"); _settings.Save(); }

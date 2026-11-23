@@ -339,14 +339,19 @@ function wikiLinkView(node) {
     const anchorText = nd.attrs.anchor ? '#' + nd.attrs.anchor : '';
     el.textContent = (nd.attrs.alias || target) + anchorText;
     el.setAttribute('data-target', target);
+    el.setAttribute('data-anchor', nd.attrs.anchor || '');
     el.title = '打开：' + target + anchorText;
   };
   sync(node);
-  el.addEventListener('mousedown', (e) => e.preventDefault());
-  el.addEventListener('click', (e) => {
+  // 用 mousedown 而不是 click：PM 在 mousedown 时会重画这个 node view，
+  // 元素被换掉之后 mouseup 落在新元素上，浏览器就不派发 click 了
+  // （现象：点双链没反应，但侧边栏的反向链接能点）。
+  el.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
-    post({ type: 'openWiki', target: node.attrs.target || '', anchor: node.attrs.anchor || '' });
+    const cur = el.dataset.target || '';
+    post({ type: 'openWiki', target: cur, anchor: el.dataset.anchor || '' });
   });
   return {
     dom: el,

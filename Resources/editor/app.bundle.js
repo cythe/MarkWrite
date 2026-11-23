@@ -21643,14 +21643,16 @@
       const anchorText = nd.attrs.anchor ? "#" + nd.attrs.anchor : "";
       el.textContent = (nd.attrs.alias || target) + anchorText;
       el.setAttribute("data-target", target);
+      el.setAttribute("data-anchor", nd.attrs.anchor || "");
       el.title = "\u6253\u5F00\uFF1A" + target + anchorText;
     };
     sync(node);
-    el.addEventListener("mousedown", (e) => e.preventDefault());
-    el.addEventListener("click", (e) => {
+    el.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
-      post({ type: "openWiki", target: node.attrs.target || "", anchor: node.attrs.anchor || "" });
+      const cur = el.dataset.target || "";
+      post({ type: "openWiki", target: cur, anchor: el.dataset.anchor || "" });
     });
     return {
       dom: el,
