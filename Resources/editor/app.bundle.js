@@ -20842,7 +20842,10 @@
       ];
     }
   };
-  var nodes = withBullet.update("list_item", taskListItem).append({
+  var nodes = withBullet.update("horizontal_rule", {
+    ...withBullet.get("horizontal_rule"),
+    attrs: { markup: { default: "---" } }
+  }).update("list_item", taskListItem).append({
     math_inline: {
       inline: true,
       group: "inline",
@@ -20934,6 +20937,38 @@
     state.line = closed + 1;
     return true;
   });
+  function demoteHtmlTokens(tokens) {
+    const out = [];
+    for (const t of tokens) {
+      if (t.type === "html_inline") {
+        const text2 = new token_default("text", "", 0);
+        text2.content = t.content;
+        text2.level = t.level;
+        out.push(text2);
+        continue;
+      }
+      if (t.type === "html_block") {
+        const open = new token_default("paragraph_open", "p", 1);
+        const inline3 = new token_default("inline", "", 0);
+        inline3.content = t.content;
+        inline3.block = true;
+        inline3.map = t.map;
+        const inner = new token_default("text", "", 0);
+        inner.content = t.content;
+        inline3.children = [inner];
+        const close2 = new token_default("paragraph_close", "p", -1);
+        out.push(open, inline3, close2);
+        continue;
+      }
+      if (t.children && t.children.length) {
+        t.children = demoteHtmlTokens(t.children);
+        out.push(t);
+        continue;
+      }
+      out.push(t);
+    }
+    return out;
+  }
   function pruneTables(tokens, src) {
     const out = [];
     const lines = src.split(String.fromCharCode(10));
@@ -20989,11 +21024,12 @@
     return out;
   }
   var md = {
-    parse: (src, env) => pruneTables(mdBase.parse(src, env || {}), src)
+    parse: (src, env) => demoteHtmlTokens(pruneTables(mdBase.parse(src, env || {}), src))
   };
   var parser = new MarkdownParser(schema2, md, {
     ...defaultMarkdownParser.tokens,
     softbreak: { node: "hard_break" },
+    hr: { node: "horizontal_rule", getAttrs: (tok) => ({ markup: (tok.markup || "---").trim() || "---" }) },
     math_inline: { node: "math_inline", getAttrs: (tok) => ({ text: tok.content }) },
     // 用 node:（addNode）而不是 block:：math_block 是原子节点，
     // block: 的处理方式会往节点里塞文本，原子节点塞不进去，结果整块被丢掉
@@ -21111,6 +21147,17 @@
     return mdBase.render(String(raw || ""));
   }
   var wrap2 = (mark, text2) => `${mark}${text2}${mark}`;
+  function safeDecodeUrl(u) {
+    const str = String(u || "");
+    if (!str) return str;
+    try {
+      const d = decodeURI(str);
+      if (d.indexOf(" ") >= 0 || d.indexOf("(") >= 0 || d.indexOf(")") >= 0) return str;
+      return d;
+    } catch (e) {
+      return str;
+    }
+  }
   function inline2(node) {
     let out = "";
     node.forEach((child) => {
@@ -21123,14 +21170,14 @@
         if (marks2.includes("strike")) t = wrap2("~~", t);
         let link2 = null;
         for (const m of child.marks) if (m.type.name === "link") link2 = m;
-        if (link2) t = `[${t}](${link2.attrs.href}${link2.attrs.title ? ' "' + link2.attrs.title + '"' : ""})`;
+        if (link2) t = `[${t}](${safeDecodeUrl(link2.attrs.href)}${link2.attrs.title ? ' "' + link2.attrs.title + '"' : ""})`;
         out += t;
       } else if (child.type.name === "hard_break") {
         out += "\n";
       } else if (child.type.name === "math_inline") {
         out += "$" + (child.attrs.text || "") + "$";
       } else if (child.type.name === "image") {
-        out += `![${child.attrs.alt || ""}](${child.attrs.src}${child.attrs.title ? ' "' + child.attrs.title + '"' : ""})`;
+        out += `![${child.attrs.alt || ""}](${safeDecodeUrl(child.attrs.src)}${child.attrs.title ? ' "' + child.attrs.title + '"' : ""})`;
       }
     });
     return out;
@@ -21157,7 +21204,7 @@
       case "code_block":
         return pad + "```" + (node.attrs.params || "") + "\n" + node.textContent + "\n" + pad + "```";
       case "horizontal_rule":
-        return pad + "---";
+        return pad + (node.attrs.markup || "---");
       case "math_block":
         return pad + "$$" + String.fromCharCode(10) + (node.attrs.text || "") + String.fromCharCode(10) + pad + "$$";
       case "table_raw":
@@ -21248,7 +21295,9 @@
   };
   var host = window.chrome && window.chrome.webview;
   function post(msg) {
-    if (host && host.postMessage) host.postMessage(msg);
+    if (!host || !host.postMessage) return;
+    if (S.loadSeq != null && msg && msg.loadSeq === void 0) msg.loadSeq = S.loadSeq;
+    host.postMessage(msg);
   }
   function statsOf(doc3) {
     const text2 = doc3.textBetween(0, doc3.content.size, "\n", "\n");
@@ -22364,6 +22413,7 @@
     if (!m || !m.cmd) return;
     switch (m.cmd) {
       case "load":
+        S.loadSeq = m.loadSeq;
         S.docDir = m.docDir || "";
         setDoc(m.md || "");
         break;

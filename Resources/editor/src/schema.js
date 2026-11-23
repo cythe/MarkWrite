@@ -54,7 +54,13 @@ const taskListItem = {
   },
 };
 
-const nodes = withBullet.update('list_item', taskListItem).append({
+const nodes = withBullet
+  .update('horizontal_rule', {
+    ...withBullet.get('horizontal_rule'),
+    attrs: { markup: { default: '---' } },
+  })
+  .update('list_item', taskListItem)
+  .append({
   math_inline: { inline: true, group: 'inline', atom: true, attrs: { text: { default: '' } },
     parseDOM: [{ tag: 'span[data-math-inline]', getAttrs: (dom) => ({ text: dom.getAttribute('data-text') || '' }) }],
     toDOM: (node) => ['span', { 'data-math-inline': '1', 'data-text': node.attrs.text }] },

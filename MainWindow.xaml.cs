@@ -24,6 +24,9 @@ public partial class MainWindow : Window
     private bool _ready;
     // 每次切换标签自增，用来判断"这次切换是不是已经被更新的操作取代了"
     private int _switchSeq;
+    // 编辑器当前装着哪个标签、这次 load 的序号；用来丢弃旧文档迟到的消息
+    private DocTab? _editorTab;
+    private int _loadSeq;
     private readonly List<string> _pending = new();
     private string? _folderRoot;
     private List<OutlineItem> _outline = new();
@@ -313,14 +316,16 @@ public partial class MainWindow : Window
 
     private void HandleChange(JsonElement root)
     {
-        if (_current == null) return;
+        if (_editorTab == null) return;
+        // 迟到的消息（旧文档发完还没处理完就切走了）直接丢掉
+        if (root.TryGetProperty("loadSeq", out var seqEl) && seqEl.TryGetInt32(out var seq) && seq != _loadSeq) return;
         if (root.TryGetProperty("md", out var mdEl))
         {
             var md = mdEl.GetString() ?? "";
-            if (md != _current.Content)
+            if (md != _editorTab.Content)
             {
-                _current.Content = md;
-                _current.Dirty = true;
+                _editorTab.Content = md;
+                _editorTab.Dirty = true;
                 UpdateChrome();
             }
         }
@@ -444,8 +449,8 @@ public partial class MainWindow : Window
             // 排队期间又有人切了别的标签：这次就不做了，免得把界面拉回旧文件
             if (seq != _switchSeq) return;
 
-            if (_current != null && _current != tab)
-                _current.Content = await GetContentAsync();
+            if (_editorTab != null && _editorTab != tab)
+                _editorTab.Content = await GetContentAsync();
 
             // 取旧内容可能等了最多 800ms，期间可能又点了别的文件
             if (seq != _switchSeq) return;
@@ -474,9 +479,12 @@ public partial class MainWindow : Window
             ? (Path.GetDirectoryName(tab.FilePath) ?? "")
             : (_folderRoot ?? "");
 
+        _editorTab = tab;
+        _loadSeq++;
         Send(new
         {
             cmd = "load",
+            loadSeq = _loadSeq,
             md = tab.Content,
             docDir = dir,
             mode = tab.Mode,
@@ -489,13 +497,13 @@ public partial class MainWindow : Window
 
     private async Task<string> GetContentAsync()
     {
-        if (!_ready || Web.CoreWebView2 == null) return _current?.Content ?? "";
+        if (!_ready || Web.CoreWebView2 == null) return _editorTab?.Content ?? _current?.Content ?? "";
         _contentTcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         Send(new { cmd = "getContent" });
         var tcs = _contentTcs;
         var done = await Task.WhenAny(tcs.Task, Task.Delay(800));
         if (done == tcs.Task) return tcs.Task.Result;
-        return _current?.Content ?? "";
+        return _editorTab?.Content ?? _current?.Content ?? "";
     }
 
     private async Task<bool> SaveCurrentAsync(bool saveAs)
@@ -506,7 +514,7 @@ public partial class MainWindow : Window
 
     private async Task<bool> SaveTabAsync(DocTab tab, bool saveAs)
     {
-        if (tab == _current) tab.Content = await GetContentAsync();
+        if (tab == _editorTab) tab.Content = await GetContentAsync();
 
         if (saveAs || string.IsNullOrEmpty(tab.FilePath))
         {

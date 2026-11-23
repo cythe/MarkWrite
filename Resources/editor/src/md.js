@@ -11,6 +11,7 @@
  *   这样 sample/*.md 过一遍应当逐字节不变。
  */
 import MarkdownIt from 'markdown-it';
+import Token from 'markdown-it/lib/token.mjs';
 import { MarkdownParser, defaultMarkdownParser } from 'prosemirror-markdown';
 import { EditorState } from 'prosemirror-state';
 import { schema, isTask } from './schema.js';
@@ -95,6 +96,44 @@ mdBase.block.ruler.before('fence', 'math_block', (state, startLine, endLine, sil
 });
 
 
+/* markdown-it 会把内联 HTML（<u> <mark> <font ...> 这些）产出 html_inline token，
+   我们没有对应的 schema 节点，之前会直接抛 "Token type html_inline not supported" ——
+   整个文档打不开。这里把它们降级成普通文本，内容一字不改，序列化时原样写回去。 */
+function demoteHtmlTokens(tokens) {
+  const out = [];
+  for (const t of tokens) {
+    if (t.type === 'html_inline') {
+      const text = new Token('text', '', 0);
+      text.content = t.content;
+      text.level = t.level;
+      out.push(text);
+      continue;
+    }
+    if (t.type === 'html_block') {
+      // 块级 HTML 也当一段文本处理，行与行之间用换行保留
+      const open = new Token('paragraph_open', 'p', 1);
+      const inline = new Token('inline', '', 0);
+      inline.content = t.content;
+      inline.block = true;
+      inline.map = t.map;
+      const inner = new Token('text', '', 0);
+      inner.content = t.content;
+      inline.children = [inner];
+      const close = new Token('paragraph_close', 'p', -1);
+      out.push(open, inline, close);
+      continue;
+    }
+    // inline token 的 children 才是真正逐字解析的地方，这里也要洗一遍
+    if (t.children && t.children.length) {
+      t.children = demoteHtmlTokens(t.children);
+      out.push(t);
+      continue;
+    }
+    out.push(t);
+  }
+  return out;
+}
+
 /* markdown-it 把表格拆成 table_open / thead_open / tr_open / th_open … 一串 token，
    prosemirror-markdown 会当成未知 token 直接报错。这里先把整段表格压成一个
    table_raw token（内容用源码行切片，一字不改），后面再换真表格。 */
@@ -123,7 +162,7 @@ function pruneTables(tokens, src) {
   return out;
 }
 const md = {
-  parse: (src, env) => pruneTables(mdBase.parse(src, env || {}), src),
+  parse: (src, env) => demoteHtmlTokens(pruneTables(mdBase.parse(src, env || {}), src)),
 };
 
 // 在默认 token 规则上补三条：软换行保留成 hard_break（否则引用/正文里的换行会被吞成空格）、
@@ -131,6 +170,7 @@ const md = {
 export const parser = new MarkdownParser(schema, md, {
   ...defaultMarkdownParser.tokens,
   softbreak: { node: 'hard_break' },
+  hr: { node: 'horizontal_rule', getAttrs: (tok) => ({ markup: (tok.markup || '---').trim() || '---' }) },
   math_inline: { node: 'math_inline', getAttrs: (tok) => ({ text: tok.content }) },
   // 用 node:（addNode）而不是 block:：math_block 是原子节点，
   // block: 的处理方式会往节点里塞文本，原子节点塞不进去，结果整块被丢掉
@@ -275,6 +315,18 @@ export function renderTableHTML(raw) {
 
 const wrap = (mark, text) => `${mark}${text}${mark}`;
 
+/* markdown-it 会把 URL 里的中文等字符百分号编码（href/src 上），
+   直接写回去就把中文路径写坏了，这里尽量还原；解不开就原样返回。 */
+function safeDecodeUrl(u) {
+  const str = String(u || '');
+  if (!str) return str;
+  try {
+    const d = decodeURI(str);
+    if (d.indexOf(' ') >= 0 || d.indexOf('(') >= 0 || d.indexOf(')') >= 0) return str;
+    return d;
+  } catch (e) { return str; }
+}
+
 function inline(node) {
   let out = '';
   node.forEach((child) => {
@@ -288,14 +340,14 @@ function inline(node) {
       if (marks.includes('strike')) t = wrap('~~', t);
       let link = null;
       for (const m of child.marks) if (m.type.name === 'link') link = m;
-      if (link) t = `[${t}](${link.attrs.href}${link.attrs.title ? ' "' + link.attrs.title + '"' : ''})`;
+      if (link) t = `[${t}](${safeDecodeUrl(link.attrs.href)}${link.attrs.title ? ' "' + link.attrs.title + '"' : ''})`;
       out += t;
     } else if (child.type.name === 'hard_break') {
       out += '\n';
     } else if (child.type.name === 'math_inline') {
       out += '$' + (child.attrs.text || '') + '$';
     } else if (child.type.name === 'image') {
-      out += `![${child.attrs.alt || ''}](${child.attrs.src}${child.attrs.title ? ' "' + child.attrs.title + '"' : ''})`;
+      out += `![${child.attrs.alt || ''}](${safeDecodeUrl(child.attrs.src)}${child.attrs.title ? ' "' + child.attrs.title + '"' : ''})`;
     }
   });
   return out;
@@ -336,7 +388,7 @@ function oneBlock(node, indent, ctx) {
     case 'code_block':
       return pad + '```' + (node.attrs.params || '') + '\n' + node.textContent + '\n' + pad + '```';
     case 'horizontal_rule':
-      return pad + '---';
+      return pad + (node.attrs.markup || '---');
     case 'math_block':
       return pad + '$$' + String.fromCharCode(10) + (node.attrs.text || '') + String.fromCharCode(10) + pad + '$$';
     case 'table_raw':

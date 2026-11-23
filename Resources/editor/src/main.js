@@ -33,7 +33,11 @@ const S = {
 
 const host = window.chrome && window.chrome.webview;
 function post(msg) {
-  if (host && host.postMessage) host.postMessage(msg);
+  if (!host || !host.postMessage) return;
+  // 带上这次 load 的序号：宿主用它丢弃"上一个文档"迟到的消息
+  // （否则旧文档的 change 会把新标签的内容覆盖掉）
+  if (S.loadSeq != null && msg && msg.loadSeq === undefined) msg.loadSeq = S.loadSeq;
+  host.postMessage(msg);
 }
 
 /* ---------------- 视图 ---------------- */
@@ -1204,6 +1208,7 @@ function onHost(msg) {
   if (!m || !m.cmd) return;
   switch (m.cmd) {
     case 'load':
+      S.loadSeq = m.loadSeq;
       S.docDir = m.docDir || '';
       setDoc(m.md || '');
       break;
