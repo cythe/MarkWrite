@@ -9,7 +9,7 @@
         FontFamily="Microsoft YaHei UI, Segoe UI"
         UseLayoutRounding="True"
         TextOptions.TextFormattingMode="Display"
-        AllowDrop="False">
+        AllowDrop="True" Drop="Window_Drop" DragOver="Window_DragOver">
 
   <shell:WindowChrome.WindowChrome>
     <shell:WindowChrome CaptionHeight="40" ResizeBorderThickness="6"
@@ -276,7 +276,7 @@
                       Background="Transparent" ResizeBehavior="PreviousAndNext" />
 
         <Grid Grid.Column="2" Background="{DynamicResource AppBg}">
-          <wv2:WebView2 x:Name="Web" />
+          <wv2:WebView2 x:Name="Web" AllowDrop="False" />
           <Border x:Name="WelcomeLayer" Background="{DynamicResource AppBg}">
             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
               <TextBlock Text="MarkWrite" FontSize="34" FontWeight="Bold" Foreground="{DynamicResource Fg}" HorizontalAlignment="Center" />

@@ -448,6 +448,50 @@ public partial class MainWindow : Window
         }
     }
 
+    /* ===================== 拖文件进来打开 ===================== */
+
+    private static bool IsMarkdownish(string path)
+    {
+        var ext = Path.GetExtension(path).ToLowerInvariant();
+        return ext is ".md" or ".markdown" or ".mdown" or ".txt";
+    }
+
+    private void Window_DragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = DragDropEffects.None;
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths || paths.Length == 0) return;
+        var ok = paths.Any(p => Directory.Exists(p) || (File.Exists(p) && IsMarkdownish(p)));
+        e.Effects = ok ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private async void Window_Drop(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths) return;
+
+        // 拖一个文件夹 = 打开这个文件夹（侧栏切到「文件」）
+        var dir = paths.FirstOrDefault(Directory.Exists);
+        if (dir != null)
+        {
+            LoadFolder(dir);
+            ShowSideMode("files");
+            ApplySidebarVisibility(true);
+            _settings.Save();
+            var first = Directory.EnumerateFiles(dir, "*.md", SearchOption.TopDirectoryOnly)
+                .OrderBy(f => f, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
+            if (first != null) await OpenPathAsync(first);
+            return;
+        }
+
+        foreach (var f in paths.Where(p => File.Exists(p) && IsMarkdownish(p)))
+            await OpenPathAsync(f);
+        if (paths.Any(p => File.Exists(p) && !IsMarkdownish(p)))
+            Toast("只支持拖入 .md / .markdown / .txt 或文件夹");
+    }
+
     /* ===================== 双链（[[笔记]]）与反向链接 ===================== */
 
     private List<(string Path, string Title, int Line)> _backlinks = new();
