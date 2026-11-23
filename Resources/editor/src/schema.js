@@ -91,6 +91,11 @@ const nodes = withBullet
 const marks = base.spec.marks.addToEnd('strike', {
   parseDOM: [{ tag: 'del' }, { tag: 's' }],
   toDOM: () => ['del', 0],
+// 高亮：markdown 没有标准写法，用 Obsidian/Typora 都在用的 ==文字==；
+// 同时认 HTML 的 <mark>，粘贴网页内容时能直接变成高亮
+}).addToEnd('highlight', {
+  parseDOM: [{ tag: 'mark' }],
+  toDOM: () => ['mark', { class: 'hl' }, 0],
 });
 
 export const schema = new Schema({ nodes, marks });

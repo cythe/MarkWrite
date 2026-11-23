@@ -53,6 +53,26 @@ mdBase.inline.ruler.after('escape', 'math_inline', (state, silent) => {
 /* [[双链]] / [[目标|别名]] / [[目标#标题]]：Obsidian 风格跨文件链接。
    放在 link 规则之前，这样不会被当成普通 [文本](链接) 解析；
    backticks 在它前面，所以代码里的 [[x]] 不受影响。 */
+// ==高亮== —— GFM 没这条，但 Obsidian / Typora 都这么写
+mdBase.inline.ruler.before('emphasis', 'highlight', (state, silent) => {
+  const start = state.pos;
+  if (state.src.charCodeAt(start) !== 0x3d || state.src.charCodeAt(start + 1) !== 0x3d) return false;
+  const close = state.src.indexOf('==', start + 2);
+  if (close < 0) return false;
+  const content = state.src.slice(start + 2, close);
+  if (!content.trim() || content.indexOf(String.fromCharCode(10)) >= 0) return false;
+  if (!silent) {
+    const open = state.push('hl_open', 'mark', 1);
+    open.markup = '==';
+    // 内容再走一遍内联解析，==**粗体**== 里的粗体才不会变成字面量
+    state.md.inline.parse(content, state.md, state.env, state.tokens);
+    const shut = state.push('hl_close', 'mark', -1);
+    shut.markup = '==';
+  }
+  state.pos = close + 2;
+  return true;
+});
+
 mdBase.inline.ruler.before('link', 'wikilink', (state, silent) => {
   const start = state.pos;
   if (state.src.charCodeAt(start) !== 0x5b || state.src.charCodeAt(start + 1) !== 0x5b) return false;
@@ -128,6 +148,15 @@ mdBase.block.ruler.before('fence', 'math_block', (state, startLine, endLine, sil
 function demoteHtmlTokens(tokens) {
   const out = [];
   for (const t of tokens) {
+    if (t.type === 'html_inline' && /^<\/?mark(\s[^>]*)?>$/i.test(String(t.content || '').trim())) {
+      // <mark> / </mark>：能直接对上的语义就换成高亮 mark，别当纯文本露出来
+      const closing = /^<\//.test(t.content.trim());
+      const tok = new Token(closing ? 'hl_close' : 'hl_open', 'mark', closing ? -1 : 1);
+      tok.markup = '==';
+      tok.level = t.level;
+      out.push(tok);
+      continue;
+    }
     if (t.type === 'html_inline') {
       const text = new Token('text', '', 0);
       text.content = t.content;
@@ -203,6 +232,7 @@ export const parser = new MarkdownParser(schema, md, {
   // block: 的处理方式会往节点里塞文本，原子节点塞不进去，结果整块被丢掉
   math_block: { node: 'math_block', getAttrs: (tok) => ({ text: tok.content }) },
   s: { mark: 'strike' },
+  hl: { mark: 'highlight' },
   table_raw: { block: 'table_raw', getAttrs: (tok) => ({ raw: tok.content || '' }) },
   bullet_list: {
     block: 'bullet_list',
@@ -354,40 +384,85 @@ function safeDecodeUrl(u) {
   } catch (e) { return str; }
 }
 
-function inline(node) {
-  let out = '';
-  node.forEach((child) => {
-    if (child.isText) {
-      let t = child.text;
-      const marks = child.marks.map((m) => m.type.name);
-      // 顺序固定：code 最内层，再 strong/em，链接最外层
-      if (marks.includes('code')) t = '`' + t + '`';
-      if (marks.includes('strong')) t = wrap('**', t);
-      if (marks.includes('em')) t = wrap('*', t);
-      if (marks.includes('strike')) t = wrap('~~', t);
-      let link = null;
-      for (const m of child.marks) if (m.type.name === 'link') link = m;
-      if (link) t = `[${t}](${safeDecodeUrl(link.attrs.href)}${link.attrs.title ? ' "' + link.attrs.title + '"' : ''})`;
-      out += t;
-    } else if (child.type.name === 'hard_break') {
-      out += '\n';
-    } else if (child.type.name === 'wikilink') {
-      const t = child.attrs.target || '';
-      const a = child.attrs.alias ? '|' + child.attrs.alias : '';
-      const h = child.attrs.anchor ? '#' + child.attrs.anchor : '';
-      out += '[[' + t + h + a + ']]';
-    } else if (child.type.name === 'math_inline') {
-      out += '$' + (child.attrs.text || '') + '$';
-    } else if (child.type.name === 'image') {
-      // 图片外面可能包一层链接：[![alt](src)](url) —— 解析时会变成 image + link mark，
-      // 早先这里只写图片，外层链接就丢了
-      let link = null;
-      for (const mk of child.marks) if (mk.type.name === 'link') link = mk;
-      const img = `![${child.attrs.alt || ''}](${safeDecodeUrl(child.attrs.src)}${child.attrs.title ? ' "' + child.attrs.title + '"' : ''})`;
-      out += link ? `[${img}](${safeDecodeUrl(link.attrs.href)})` : img;
+/* 内联序列化：按 mark 逐层成组，而不是给每个文本节点各包一层标记。
+   早先每个 text 都自己包 **，所以 **a *b* c** 会写成 **a ***b*** c**；
+   加了 ==高亮== 之后 ==a *b* c== 更会炸成 ==a ====*b*==== c==。
+   现在先按 mark 把相邻节点分组，同类 mark 只包一次。 */
+const MARK_ORDER = ['link', 'highlight', 'strong', 'em', 'strike', 'code'];
+
+function markOf(node, name) {
+  for (const m of node.marks) if (m.type.name === name) return m;
+  return null;
+}
+
+function leafMd(child, active) {
+  if (child.isText) return child.text;
+  if (child.type.name === 'hard_break') return '\n';
+  if (child.type.name === 'wikilink') {
+    const t = child.attrs.target || '';
+    const a = child.attrs.alias ? '|' + child.attrs.alias : '';
+    const h = child.attrs.anchor ? '#' + child.attrs.anchor : '';
+    return '[[' + t + h + a + ']]';
+  }
+  if (child.type.name === 'math_inline') return '$' + (child.attrs.text || '') + '$';
+  if (child.type.name === 'image') {
+    // 图片外面包链接的情况交给 link 这一层的 applyMark 处理
+    return '![' + (child.attrs.alt || '') + '](' + safeDecodeUrl(child.attrs.src)
+      + (child.attrs.title ? ' "' + child.attrs.title + '"' : '') + ')';
+  }
+  return '';
+}
+
+function applyMark(name, inner, mark) {
+  switch (name) {
+    case 'strong': return '**' + inner + '**';
+    case 'em': return '*' + inner + '*';
+    case 'strike': return '~~' + inner + '~~';
+    case 'highlight': return '==' + inner + '==';
+    case 'code': return '`' + inner + '`';
+    case 'link': {
+      const title = mark && mark.attrs.title ? ' "' + mark.attrs.title + '"' : '';
+      return '[' + inner + '](' + safeDecodeUrl(mark && mark.attrs.href) + title + ')';
     }
-  });
+    default: return inner;
+  }
+}
+
+function renderRun(kids, active) {
+  // 取"第一个还带未展开 mark 的节点"的 mark 来分组，而不是按固定优先级全局挑。
+  // 按全局优先级挑会把 ~~删 *斜*~~ 拆成 ~~删 ~~*~~斜~~*：删除线本该包住斜体那一段。
+  let name = null;
+  for (const k of kids) {
+    const fresh = k.marks.filter((m) => active.indexOf(m.type.name) < 0).map((m) => m.type.name);
+    if (!fresh.length) continue;
+    fresh.sort((a, b) => MARK_ORDER.indexOf(a) - MARK_ORDER.indexOf(b));
+    name = fresh[0];
+    break;
+  }
+  if (!name) return kids.map((k) => leafMd(k, active)).join('');
+
+  let out = '';
+  let i = 0;
+  while (i < kids.length) {
+    const m0 = markOf(kids[i], name);
+    const key = m0 ? JSON.stringify(m0.attrs || {}) : '';
+    let j = i + 1;
+    while (j < kids.length) {
+      const mj = markOf(kids[j], name);
+      if ((mj ? JSON.stringify(mj.attrs || {}) : '') !== key) break;
+      j++;
+    }
+    const slice = kids.slice(i, j);
+    out += key ? applyMark(name, renderRun(slice, active.concat([name])), m0) : renderRun(slice, active);
+    i = j;
+  }
   return out;
+}
+
+function inline(node) {
+  const kids = [];
+  node.forEach((child) => kids.push(child));
+  return renderRun(kids, []);
 }
 
 /* 段落里如果有软换行，输出时保留换行 + 缩进 */

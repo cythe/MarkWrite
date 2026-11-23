@@ -2808,10 +2808,10 @@
             if (fill) {
               this.match = this.type.contentMatch.matchFragment(fill);
             } else {
-              let start = this.type.contentMatch, wrap3;
-              if (wrap3 = start.findWrapping(node.type)) {
+              let start = this.type.contentMatch, wrap2;
+              if (wrap2 = start.findWrapping(node.type)) {
                 this.match = start;
-                return wrap3;
+                return wrap2;
               } else {
                 return null;
               }
@@ -3311,10 +3311,10 @@
         serializeNode(node, options = {}) {
           let dom = this.serializeNodeInner(node, options);
           for (let i = node.marks.length - 1; i >= 0; i--) {
-            let wrap3 = this.serializeMark(node.marks[i], node.isInline, options);
-            if (wrap3) {
-              (wrap3.contentDOM || wrap3.dom).appendChild(dom);
-              dom = wrap3.dom;
+            let wrap2 = this.serializeMark(node.marks[i], node.isInline, options);
+            if (wrap2) {
+              (wrap2.contentDOM || wrap2.dom).appendChild(dom);
+              dom = wrap2.dom;
             }
           }
           return dom;
@@ -4781,11 +4781,11 @@
               }
               let first = fragment.firstChild;
               for (let frontierDepth = this.depth; frontierDepth >= 0; frontierDepth--) {
-                let { type, match: match2 } = this.frontier[frontierDepth], wrap3, inject = null;
+                let { type, match: match2 } = this.frontier[frontierDepth], wrap2, inject = null;
                 if (pass == 1 && (first ? match2.matchType(first.type) || (inject = match2.fillBefore(Fragment.from(first), false)) : parent && type.compatibleContent(parent.type)))
                   return { sliceDepth, frontierDepth, parent, inject };
-                else if (pass == 2 && first && (wrap3 = match2.findWrapping(first.type)))
-                  return { sliceDepth, frontierDepth, parent, wrap: wrap3 };
+                else if (pass == 2 && first && (wrap2 = match2.findWrapping(first.type)))
+                  return { sliceDepth, frontierDepth, parent, wrap: wrap2 };
                 if (parent && match2.matchType(parent.type))
                   break;
               }
@@ -4814,12 +4814,12 @@
         // Move content from the unplaced slice at `sliceDepth` to the
         // frontier node at `frontierDepth`. Close that frontier node when
         // applicable.
-        placeNodes({ sliceDepth, frontierDepth, parent, inject, wrap: wrap3 }) {
+        placeNodes({ sliceDepth, frontierDepth, parent, inject, wrap: wrap2 }) {
           while (this.depth > frontierDepth)
             this.closeFrontierNode();
-          if (wrap3)
-            for (let i = 0; i < wrap3.length; i++)
-              this.openFrontierNode(wrap3[i]);
+          if (wrap2)
+            for (let i = 0; i < wrap2.length; i++)
+              this.openFrontierNode(wrap2[i]);
           let slice2 = this.unplaced, fragment = parent ? parent.content : slice2.content;
           let openStart = slice2.openStart - sliceDepth;
           let taken = 0, add2 = [];
@@ -7440,23 +7440,23 @@
       content = node.content;
     }
     let serializer = view2.someProp("clipboardSerializer") || DOMSerializer.fromSchema(view2.state.schema);
-    let doc3 = detachedDoc(), wrap3 = doc3.createElement("div");
-    wrap3.appendChild(serializer.serializeFragment(content, { document: doc3 }));
-    let firstChild = wrap3.firstChild, needsWrap, wrappers = 0;
+    let doc3 = detachedDoc(), wrap2 = doc3.createElement("div");
+    wrap2.appendChild(serializer.serializeFragment(content, { document: doc3 }));
+    let firstChild = wrap2.firstChild, needsWrap, wrappers = 0;
     while (firstChild && isElt(firstChild) && (needsWrap = wrapMap[firstChild.nodeName.toLowerCase()])) {
       for (let i = needsWrap.length - 1; i >= 0; i--) {
         let wrapper = doc3.createElement(needsWrap[i]);
-        while (wrap3.firstChild)
-          wrapper.appendChild(wrap3.firstChild);
-        wrap3.appendChild(wrapper);
+        while (wrap2.firstChild)
+          wrapper.appendChild(wrap2.firstChild);
+        wrap2.appendChild(wrapper);
         wrappers++;
       }
-      firstChild = wrap3.firstChild;
+      firstChild = wrap2.firstChild;
     }
     if (firstChild && isElt(firstChild))
       firstChild.setAttribute("data-pm-slice", `${openStart} ${openEnd}${wrappers ? ` -${wrappers}` : ""} ${JSON.stringify(context)}`);
     let text2 = view2.someProp("clipboardTextSerializer", (f) => f(slice2, view2)) || slice2.content.textBetween(0, slice2.content.size, "\n\n");
-    return { dom: wrap3, text: text2, slice: slice2 };
+    return { dom: wrap2, text: text2, slice: slice2 };
   }
   function parseFromClipboard(view2, text2, html, plainText, $context) {
     let inCode = $context.parent.type.spec.code;
@@ -7547,18 +7547,18 @@
       fragment.forEach((node) => {
         if (!result)
           return;
-        let wrap3 = match2.findWrapping(node.type), inLast;
-        if (!wrap3)
+        let wrap2 = match2.findWrapping(node.type), inLast;
+        if (!wrap2)
           return result = null;
-        if (inLast = result.length && lastWrap.length && addToSibling(wrap3, lastWrap, node, result[result.length - 1], 0)) {
+        if (inLast = result.length && lastWrap.length && addToSibling(wrap2, lastWrap, node, result[result.length - 1], 0)) {
           result[result.length - 1] = inLast;
         } else {
           if (result.length)
             result[result.length - 1] = closeRight(result[result.length - 1], lastWrap.length);
-          let wrapped = withWrappers(node, wrap3);
+          let wrapped = withWrappers(node, wrap2);
           result.push(wrapped);
           match2 = match2.matchType(wrapped.type);
-          lastWrap = wrap3;
+          lastWrap = wrap2;
         }
       });
       if (result)
@@ -7566,19 +7566,19 @@
     }
     return fragment;
   }
-  function withWrappers(node, wrap3, from2 = 0) {
-    for (let i = wrap3.length - 1; i >= from2; i--)
-      node = wrap3[i].create(null, Fragment.from(node));
+  function withWrappers(node, wrap2, from2 = 0) {
+    for (let i = wrap2.length - 1; i >= from2; i--)
+      node = wrap2[i].create(null, Fragment.from(node));
     return node;
   }
-  function addToSibling(wrap3, lastWrap, node, sibling, depth) {
-    if (depth < wrap3.length && depth < lastWrap.length && wrap3[depth] == lastWrap[depth]) {
-      let inner = addToSibling(wrap3, lastWrap, node, sibling.lastChild, depth + 1);
+  function addToSibling(wrap2, lastWrap, node, sibling, depth) {
+    if (depth < wrap2.length && depth < lastWrap.length && wrap2[depth] == lastWrap[depth]) {
+      let inner = addToSibling(wrap2, lastWrap, node, sibling.lastChild, depth + 1);
       if (inner)
         return sibling.copy(sibling.content.replaceChild(sibling.childCount - 1, inner));
       let match2 = sibling.contentMatchAt(sibling.childCount);
-      if (match2.matchType(depth == wrap3.length - 1 ? node.type : wrap3[depth + 1]))
-        return sibling.copy(sibling.content.append(Fragment.from(withWrappers(node, wrap3, depth + 1))));
+      if (match2.matchType(depth == wrap2.length - 1 ? node.type : wrap2[depth + 1]))
+        return sibling.copy(sibling.content.append(Fragment.from(withWrappers(node, wrap2, depth + 1))));
     }
   }
   function closeRight(node, depth) {
@@ -7627,13 +7627,13 @@
     if (metas)
       html = html.slice(metas[0].length);
     let doc3 = detachedDoc(), elt = doc3.body;
-    let firstTag = /<([a-z][^>\s]+)/i.exec(html), wrap3;
-    if (wrap3 = firstTag && wrapMap[firstTag[1].toLowerCase()])
-      html = wrap3.map((n) => "<" + n + ">").join("") + html + wrap3.map((n) => "</" + n + ">").reverse().join("");
+    let firstTag = /<([a-z][^>\s]+)/i.exec(html), wrap2;
+    if (wrap2 = firstTag && wrapMap[firstTag[1].toLowerCase()])
+      html = wrap2.map((n) => "<" + n + ">").join("") + html + wrap2.map((n) => "</" + n + ">").reverse().join("");
     elt.innerHTML = maybeWrapTrusted(html);
-    if (wrap3)
-      for (let i = 0; i < wrap3.length; i++)
-        elt = elt.querySelector(wrap3[i]) || elt;
+    if (wrap2)
+      for (let i = 0; i < wrap2.length; i++)
+        elt = elt.querySelector(wrap2[i]) || elt;
     for (let i = 0; i < doc3.styleSheets.length; i++) {
       let style = doc3.styleSheets[i];
       for (let j = 0; j < style.rules.length; j++) {
@@ -8246,17 +8246,17 @@
   function captureCopy(view2, dom) {
     if (!view2.dom.parentNode)
       return;
-    let wrap3 = view2.dom.parentNode.appendChild(document.createElement("div"));
-    wrap3.appendChild(dom);
-    wrap3.style.cssText = "position: fixed; left: -10000px; top: 10px";
+    let wrap2 = view2.dom.parentNode.appendChild(document.createElement("div"));
+    wrap2.appendChild(dom);
+    wrap2.style.cssText = "position: fixed; left: -10000px; top: 10px";
     let sel = getSelection(), range = document.createRange();
     range.selectNodeContents(dom);
     view2.dom.blur();
     sel.removeAllRanges();
     sel.addRange(range);
     setTimeout(() => {
-      if (wrap3.parentNode)
-        wrap3.parentNode.removeChild(wrap3);
+      if (wrap2.parentNode)
+        wrap2.parentNode.removeChild(wrap2);
       view2.focus();
     }, 50);
   }
@@ -20125,8 +20125,8 @@
         @internal
         */
         quote(str) {
-          let wrap3 = str.indexOf('"') == -1 ? '""' : str.indexOf("'") == -1 ? "''" : "()";
-          return wrap3[0] + str + wrap3[1];
+          let wrap2 = str.indexOf('"') == -1 ? '""' : str.indexOf("'") == -1 ? "''" : "()";
+          return wrap2[0] + str + wrap2[1];
         }
         /**
         Repeat the given string `n` times.
@@ -20269,6 +20269,11 @@
       marks = schema.spec.marks.addToEnd("strike", {
         parseDOM: [{ tag: "del" }, { tag: "s" }],
         toDOM: () => ["del", 0]
+        // 高亮：markdown 没有标准写法，用 Obsidian/Typora 都在用的 ==文字==；
+        // 同时认 HTML 的 <mark>，粘贴网页内容时能直接变成高亮
+      }).addToEnd("highlight", {
+        parseDOM: [{ tag: "mark" }],
+        toDOM: () => ["mark", { class: "hl" }, 0]
       });
       schema2 = new Schema({ nodes, marks });
       isTask = (node) => node.type.name === "list_item" && node.attrs.checked != null;
@@ -20288,6 +20293,14 @@
   function demoteHtmlTokens(tokens) {
     const out = [];
     for (const t of tokens) {
+      if (t.type === "html_inline" && /^<\/?mark(\s[^>]*)?>$/i.test(String(t.content || "").trim())) {
+        const closing = /^<\//.test(t.content.trim());
+        const tok = new token_default(closing ? "hl_close" : "hl_open", "mark", closing ? -1 : 1);
+        tok.markup = "==";
+        tok.level = t.level;
+        out.push(tok);
+        continue;
+      }
       if (t.type === "html_inline") {
         const text2 = new token_default("text", "", 0);
         text2.content = t.content;
@@ -20477,37 +20490,76 @@
       return str;
     }
   }
-  function inline2(node) {
-    let out = "";
-    node.forEach((child) => {
-      if (child.isText) {
-        let t = child.text;
-        const marks2 = child.marks.map((m) => m.type.name);
-        if (marks2.includes("code")) t = "`" + t + "`";
-        if (marks2.includes("strong")) t = wrap2("**", t);
-        if (marks2.includes("em")) t = wrap2("*", t);
-        if (marks2.includes("strike")) t = wrap2("~~", t);
-        let link2 = null;
-        for (const m of child.marks) if (m.type.name === "link") link2 = m;
-        if (link2) t = `[${t}](${safeDecodeUrl(link2.attrs.href)}${link2.attrs.title ? ' "' + link2.attrs.title + '"' : ""})`;
-        out += t;
-      } else if (child.type.name === "hard_break") {
-        out += "\n";
-      } else if (child.type.name === "wikilink") {
-        const t = child.attrs.target || "";
-        const a = child.attrs.alias ? "|" + child.attrs.alias : "";
-        const h = child.attrs.anchor ? "#" + child.attrs.anchor : "";
-        out += "[[" + t + h + a + "]]";
-      } else if (child.type.name === "math_inline") {
-        out += "$" + (child.attrs.text || "") + "$";
-      } else if (child.type.name === "image") {
-        let link2 = null;
-        for (const mk2 of child.marks) if (mk2.type.name === "link") link2 = mk2;
-        const img = `![${child.attrs.alt || ""}](${safeDecodeUrl(child.attrs.src)}${child.attrs.title ? ' "' + child.attrs.title + '"' : ""})`;
-        out += link2 ? `[${img}](${safeDecodeUrl(link2.attrs.href)})` : img;
+  function markOf(node, name) {
+    for (const m of node.marks) if (m.type.name === name) return m;
+    return null;
+  }
+  function leafMd(child, active) {
+    if (child.isText) return child.text;
+    if (child.type.name === "hard_break") return "\n";
+    if (child.type.name === "wikilink") {
+      const t = child.attrs.target || "";
+      const a = child.attrs.alias ? "|" + child.attrs.alias : "";
+      const h = child.attrs.anchor ? "#" + child.attrs.anchor : "";
+      return "[[" + t + h + a + "]]";
+    }
+    if (child.type.name === "math_inline") return "$" + (child.attrs.text || "") + "$";
+    if (child.type.name === "image") {
+      return "![" + (child.attrs.alt || "") + "](" + safeDecodeUrl(child.attrs.src) + (child.attrs.title ? ' "' + child.attrs.title + '"' : "") + ")";
+    }
+    return "";
+  }
+  function applyMark(name, inner, mark) {
+    switch (name) {
+      case "strong":
+        return "**" + inner + "**";
+      case "em":
+        return "*" + inner + "*";
+      case "strike":
+        return "~~" + inner + "~~";
+      case "highlight":
+        return "==" + inner + "==";
+      case "code":
+        return "`" + inner + "`";
+      case "link": {
+        const title = mark && mark.attrs.title ? ' "' + mark.attrs.title + '"' : "";
+        return "[" + inner + "](" + safeDecodeUrl(mark && mark.attrs.href) + title + ")";
       }
-    });
+      default:
+        return inner;
+    }
+  }
+  function renderRun(kids, active) {
+    let name = null;
+    for (const k of kids) {
+      const fresh = k.marks.filter((m) => active.indexOf(m.type.name) < 0).map((m) => m.type.name);
+      if (!fresh.length) continue;
+      fresh.sort((a, b) => MARK_ORDER.indexOf(a) - MARK_ORDER.indexOf(b));
+      name = fresh[0];
+      break;
+    }
+    if (!name) return kids.map((k) => leafMd(k, active)).join("");
+    let out = "";
+    let i = 0;
+    while (i < kids.length) {
+      const m0 = markOf(kids[i], name);
+      const key = m0 ? JSON.stringify(m0.attrs || {}) : "";
+      let j = i + 1;
+      while (j < kids.length) {
+        const mj = markOf(kids[j], name);
+        if ((mj ? JSON.stringify(mj.attrs || {}) : "") !== key) break;
+        j++;
+      }
+      const slice2 = kids.slice(i, j);
+      out += key ? applyMark(name, renderRun(slice2, active.concat([name])), m0) : renderRun(slice2, active);
+      i = j;
+    }
     return out;
+  }
+  function inline2(node) {
+    const kids = [];
+    node.forEach((child) => kids.push(child));
+    return renderRun(kids, []);
   }
   function cellMd(cell) {
     const parts = [];
@@ -20611,7 +20663,7 @@
     const trailing = !opts || opts.trailingNewline !== false;
     return body + (trailing ? "\n" : "");
   }
-  var IND, mdBase, md, parser, TASK_RE, DELIM_RE, wrap2;
+  var IND, mdBase, md, parser, TASK_RE, DELIM_RE, MARK_ORDER;
   var init_md = __esm({
     "Resources/editor/src/md.js"() {
       init_markdown_it();
@@ -20645,6 +20697,23 @@
           token.markup = "$";
         }
         state.pos = pos + 1;
+        return true;
+      });
+      mdBase.inline.ruler.before("emphasis", "highlight", (state, silent) => {
+        const start = state.pos;
+        if (state.src.charCodeAt(start) !== 61 || state.src.charCodeAt(start + 1) !== 61) return false;
+        const close2 = state.src.indexOf("==", start + 2);
+        if (close2 < 0) return false;
+        const content = state.src.slice(start + 2, close2);
+        if (!content.trim() || content.indexOf(String.fromCharCode(10)) >= 0) return false;
+        if (!silent) {
+          const open = state.push("hl_open", "mark", 1);
+          open.markup = "==";
+          state.md.inline.parse(content, state.md, state.env, state.tokens);
+          const shut = state.push("hl_close", "mark", -1);
+          shut.markup = "==";
+        }
+        state.pos = close2 + 2;
         return true;
       });
       mdBase.inline.ruler.before("link", "wikilink", (state, silent) => {
@@ -20727,6 +20796,7 @@
         // block: 的处理方式会往节点里塞文本，原子节点塞不进去，结果整块被丢掉
         math_block: { node: "math_block", getAttrs: (tok) => ({ text: tok.content }) },
         s: { mark: "strike" },
+        hl: { mark: "highlight" },
         table_raw: { block: "table_raw", getAttrs: (tok) => ({ raw: tok.content || "" }) },
         bullet_list: {
           block: "bullet_list",
@@ -20743,7 +20813,7 @@
       });
       TASK_RE = /^\[([ xX])\]\s?/;
       DELIM_RE = /^:?-{1,}:?$/;
-      wrap2 = (mark, text2) => `${mark}${text2}${mark}`;
+      MARK_ORDER = ["link", "highlight", "strong", "em", "strike", "code"];
     }
   });
 
@@ -21062,11 +21132,11 @@
     let canDelAfter = !isolated && $cut.parent.canReplace($cut.index(), $cut.index() + 1);
     if (canDelAfter && (conn = (match2 = before.contentMatchAt(before.childCount)).findWrapping(after.type)) && match2.matchType(conn[0] || after.type).validEnd) {
       if (dispatch) {
-        let end = $cut.pos + after.nodeSize, wrap3 = Fragment.empty;
+        let end = $cut.pos + after.nodeSize, wrap2 = Fragment.empty;
         for (let i = conn.length - 1; i >= 0; i--)
-          wrap3 = Fragment.from(conn[i].create(null, wrap3));
-        wrap3 = Fragment.from(before.copy(wrap3));
-        let tr = state.tr.step(new ReplaceAroundStep($cut.pos - 1, end, $cut.pos, end, new Slice(wrap3, 1, 0), conn.length, true));
+          wrap2 = Fragment.from(conn[i].create(null, wrap2));
+        wrap2 = Fragment.from(before.copy(wrap2));
+        let tr = state.tr.step(new ReplaceAroundStep($cut.pos - 1, end, $cut.pos, end, new Slice(wrap2, 1, 0), conn.length, true));
         let $joinAt = tr.doc.resolve(end + 2 * conn.length);
         if ($joinAt.nodeAfter && $joinAt.nodeAfter.type == before.type && canJoin(tr.doc, $joinAt.pos))
           tr.join($joinAt.pos);
@@ -21082,9 +21152,9 @@
       return true;
     }
     if (canDelAfter && textblockAt(after, "start", true) && textblockAt(before, "end")) {
-      let at = before, wrap3 = [];
+      let at = before, wrap2 = [];
       for (; ; ) {
-        wrap3.push(at);
+        wrap2.push(at);
         if (at.isTextblock)
           break;
         at = at.lastChild;
@@ -21095,9 +21165,9 @@
       if (at.canReplace(at.childCount, at.childCount, afterText.content)) {
         if (dispatch) {
           let end = Fragment.empty;
-          for (let i = wrap3.length - 1; i >= 0; i--)
-            end = Fragment.from(wrap3[i].copy(end));
-          let tr = state.tr.step(new ReplaceAroundStep($cut.pos - wrap3.length, $cut.pos + after.nodeSize, $cut.pos + afterDepth, $cut.pos + after.nodeSize - afterDepth, new Slice(end, wrap3.length, 0), 0, true));
+          for (let i = wrap2.length - 1; i >= 0; i--)
+            end = Fragment.from(wrap2[i].copy(end));
+          let tr = state.tr.step(new ReplaceAroundStep($cut.pos - wrap2.length, $cut.pos + after.nodeSize, $cut.pos + afterDepth, $cut.pos + after.nodeSize - afterDepth, new Slice(end, wrap2.length, 0), 0, true));
           dispatch(tr.scrollIntoView());
         }
         return true;
@@ -21312,11 +21382,11 @@
         range = new NodeRange(range.$from, doc3.resolve(range.$to.end(range.depth)), range.depth);
       doJoin = true;
     }
-    let wrap3 = findWrapping(outerRange, listType, attrs2, range);
-    if (!wrap3)
+    let wrap2 = findWrapping(outerRange, listType, attrs2, range);
+    if (!wrap2)
       return false;
     if (tr)
-      doWrapInList(tr, range, wrap3, doJoin, listType);
+      doWrapInList(tr, range, wrap2, doJoin, listType);
     return true;
   }
   function doWrapInList(tr, range, wrappers, joinBefore, listType) {
@@ -21354,14 +21424,14 @@
         if ($from.depth == 3 || !isItem(itemType, $from.node(-3).type) || $from.index(-2) != $from.node(-2).childCount - 1)
           return false;
         if (dispatch) {
-          let wrap3 = Fragment.empty;
+          let wrap2 = Fragment.empty;
           let depthBefore = $from.index(-1) ? 1 : $from.index(-2) ? 2 : 3;
           for (let d = $from.depth - depthBefore; d >= $from.depth - 3; d--)
-            wrap3 = Fragment.from($from.node(d).copy(wrap3));
+            wrap2 = Fragment.from($from.node(d).copy(wrap2));
           let depthAfter = $from.indexAfter(-1) < $from.node(-2).childCount ? 1 : $from.indexAfter(-2) < $from.node(-3).childCount ? 2 : 3;
-          wrap3 = wrap3.append(Fragment.from($from.node(-3).type.createAndFill()));
+          wrap2 = wrap2.append(Fragment.from($from.node(-3).type.createAndFill()));
           let start = $from.before($from.depth - (depthBefore - 1));
-          let tr2 = state.tr.replace(start, $from.after(-depthAfter), new Slice(wrap3, 4 - depthBefore, 0));
+          let tr2 = state.tr.replace(start, $from.after(-depthAfter), new Slice(wrap2, 4 - depthBefore, 0));
           let sel = -1;
           tr2.doc.nodesBetween(start, tr2.doc.content.size, (node2, pos) => {
             if (sel > -1)
@@ -23051,6 +23121,7 @@
         markRule(/(?:^|[^*_])(\*|_)([^*_]+)(?:\*|_)$/, schema2.marks.em),
         markRule(/(~~)([^~]+)(?:~~)$/, schema2.marks.strike),
         markRule(/(`)([^`]+)(?:`)$/, schema2.marks.code),
+        markRule(/(==)([^=]+)(?:==)$/, schema2.marks.highlight),
         wrappingInputRule(/^\s*([-+*])\s$/, schema2.nodes.bullet_list),
         wrappingInputRule(/^(\d+)\.\s$/, schema2.nodes.ordered_list, (m) => ({ order: +m[1] })),
         wrappingInputRule(/^\s*>\s$/, schema2.nodes.blockquote)
@@ -23407,8 +23478,8 @@
     });
   }
   function codeView(node, view2, getPos) {
-    const wrap3 = document.createElement("div");
-    wrap3.className = "code-block";
+    const wrap2 = document.createElement("div");
+    wrap2.className = "code-block";
     const hl = document.createElement("pre");
     hl.className = "code-hl";
     hl.setAttribute("aria-hidden", "true");
@@ -23565,7 +23636,7 @@
         }
       };
       render();
-      wrap3.appendChild(langList);
+      wrap2.appendChild(langList);
       input.addEventListener("input", render);
     };
     const applyLang = (raw) => {
@@ -23580,7 +23651,7 @@
     let finish = () => {
     };
     const startLangEdit = () => {
-      if (wrap3.querySelector(".code-lang-input")) return;
+      if (wrap2.querySelector(".code-lang-input")) return;
       const input = document.createElement("input");
       input.className = "code-lang-input";
       input.type = "text";
@@ -23588,7 +23659,7 @@
       input.placeholder = "js / python / text";
       input.spellcheck = false;
       badge.style.display = "none";
-      wrap3.appendChild(input);
+      wrap2.appendChild(input);
       let done = false;
       finish = (commit) => {
         if (done) return;
@@ -23638,11 +23709,11 @@
       startLangEdit();
     });
     badge.addEventListener("click", startLangEdit);
-    wrap3.append(hl, pre, badge);
-    wrap3.append(preview);
+    wrap2.append(hl, pre, badge);
+    wrap2.append(preview);
     renderMermaid();
     return {
-      dom: wrap3,
+      dom: wrap2,
       contentDOM: code2,
       update(nd) {
         if (nd.type !== node.type) return false;
@@ -23669,17 +23740,17 @@
     };
   }
   function tableView(node) {
-    const wrap3 = document.createElement("div");
-    wrap3.className = "table-render";
-    wrap3.setAttribute("data-table-raw", "1");
+    const wrap2 = document.createElement("div");
+    wrap2.className = "table-render";
+    wrap2.setAttribute("data-table-raw", "1");
     const hint = document.createElement("div");
     hint.className = "table-raw-hint";
     hint.textContent = "\u53EA\u8BFB\u8868\u683C\uFF1A\u8FD9\u6BB5\u6CA1\u6CD5\u8F6C\u6210\u53EF\u7F16\u8F91\u8868\u683C\uFF08\u5207\u5230\u6E90\u7801\u53EF\u4EE5\u6539\u539F\u6587\uFF09";
-    wrap3.appendChild(hint);
+    wrap2.appendChild(hint);
     const body = document.createElement("div");
     body.innerHTML = renderTableHTML(node.attrs.raw);
-    wrap3.appendChild(body);
-    return { dom: wrap3 };
+    wrap2.appendChild(body);
+    return { dom: wrap2 };
   }
   var findState = { open: false, replace: false, query: "", index: 0, matches: [] };
   function collectMatches(doc3, query) {
@@ -23993,7 +24064,7 @@
         }
         break;
       case "format": {
-        const map3 = { "**": "strong", "*": "em", "~~": "strike", "`": "code" };
+        const map3 = { "**": "strong", "*": "em", "~~": "strike", "`": "code", "==": "highlight" };
         const mark = schema2.marks[map3[m.mark]];
         if (mark) toggleMark(mark)(view.state, view.dispatch);
         break;
@@ -24088,7 +24159,8 @@
     strong: ["**", "**"],
     em: ["*", "*"],
     code: ["`", "`"],
-    strike: ["~~", "~~"]
+    strike: ["~~", "~~"],
+    highlight: ["==", "=="]
   };
   function markSrcSpan(text2) {
     const el = document.createElement("span");

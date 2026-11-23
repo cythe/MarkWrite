@@ -685,3 +685,13 @@ html[data-theme="night"] { color-scheme: dark; }
   color: var(--accent);
   font-weight: 600;
 }
+
+/* ---------- 高亮 ==文字== ---------- */
+#editor mark.hl {
+  background: rgba(255, 214, 64, .55);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 .1em;
+  box-decoration-break: clone;
+}
+#editor.night mark.hl { background: rgba(255, 214, 64, .32); }

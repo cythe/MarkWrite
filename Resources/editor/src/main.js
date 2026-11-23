@@ -279,6 +279,7 @@ function buildPlugins() {
       markRule(/(?:^|[^*_])(\*|_)([^*_]+)(?:\*|_)$/, schema.marks.em),
       markRule(/(~~)([^~]+)(?:~~)$/, schema.marks.strike),
       markRule(/(`)([^`]+)(?:`)$/, schema.marks.code),
+      markRule(/(==)([^=]+)(?:==)$/, schema.marks.highlight),
       wrappingInputRule(/^\s*([-+*])\s$/, schema.nodes.bullet_list),
       wrappingInputRule(/^(\d+)\.\s$/, schema.nodes.ordered_list, (m) => ({ order: +m[1] })),
       wrappingInputRule(/^\s*>\s$/, schema.nodes.blockquote),
@@ -1273,7 +1274,7 @@ function onHost(msg) {
       }
       break;
     case 'format': {
-      const map = { '**': 'strong', '*': 'em', '~~': 'strike', '`': 'code' };
+      const map = { '**': 'strong', '*': 'em', '~~': 'strike', '`': 'code', '==': 'highlight' };
       const mark = schema.marks[map[m.mark]];
       if (mark) toggleMark(mark)(view.state, view.dispatch);
       break;
@@ -1380,6 +1381,7 @@ const MARK_SYNTAX = {
   em: ['*', '*'],
   code: ['`', '`'],
   strike: ['~~', '~~'],
+  highlight: ['==', '=='],
 };
 
 function markSrcSpan(text) {
