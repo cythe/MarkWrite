@@ -209,6 +209,11 @@ html, body {
   min-width: 3em;
 }
 #editor th { background: var(--sub); font-weight: 600; }
+/* 列对齐：schema 把 alignment 写成 data-align（GFM 的 |:---:| 那一位），
+   这里真正把它变成 text-align，否则右键菜单里改了也看不出变化 */
+#editor th[data-align="center"], #editor td[data-align="center"] { text-align: center; }
+#editor th[data-align="right"], #editor td[data-align="right"] { text-align: right; }
+#editor th[data-align="left"], #editor td[data-align="left"] { text-align: left; }
 #editor td > p, #editor th > p { margin: 0; }
 #editor .selectedCell::after {
   content: "";
