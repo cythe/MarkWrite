@@ -1530,6 +1530,8 @@ installContextMenu(view);
 
 window.MW = {
   nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
+  // 排查用：暴露 prosemirror-tables 的几个定位工具
+  tables: { findTable, TableMap, isInTable, goToNextCell },
   debugQuoteBackspace: () => quoteBackspace(view.state, view.dispatch),
   debugArrows: (k) => tableArrows(view, { key: k }),
   debugExit: (d) => exitTable(view, d),

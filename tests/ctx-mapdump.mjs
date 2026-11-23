@@ -1,0 +1,22 @@
+import WebSocket from 'ws';
+const list = await (await fetch('http://127.0.0.1:9241/json/list')).json();
+const page = (list || []).find((t) => /app\.local/.test(t.url || ''));
+const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false });
+await new Promise((r) => ws.on('open', r));
+let seq = 0; const pending = new Map();
+ws.on('message', (b) => { const m = JSON.parse(b.toString()); if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.reject(new Error(JSON.stringify(m.error))) : p.resolve(m.result); } });
+const send = (method, params = {}) => new Promise((resolve, reject) => { const id = ++seq; pending.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params })); });
+const ev = async (expr) => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails.exception)); return r.result.value; };
+const out = await ev(`(() => {
+  const v = window.MW.view();
+  const { findTable, TableMap } = window.MW.tables;
+  const found = findTable(v.state.selection.$head);
+  const map = TableMap.get(found.node);
+  const structure = [];
+  v.state.doc.forEach((n, off) => structure.push(n.type.name + '@' + off));
+  const cells = [];
+  v.state.doc.descendants((n, pos) => { if (n.type.name === 'table_cell' || n.type.name === 'table_header') cells.push({ pos, text: n.textContent }); });
+  return { foundStart: found.start, tablePos: found.$pos, map: map.map, width: map.width, structure, cells, mapStart: map.start };
+})()`);
+console.log(JSON.stringify(out));
+ws.close();

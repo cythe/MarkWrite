@@ -664,3 +664,19 @@ html[data-theme="night"] { color-scheme: dark; }
   background: var(--accent-soft);
   border-color: var(--accent);
 }
+
+/* ---------- 表格右键菜单 ---------- */
+.cm-align-row { align-items: center; }
+.cm-align-label {
+  font-size: 12px;
+  color: var(--fg-muted);
+  padding: 0 4px 0 2px;
+  white-space: nowrap;
+}
+.cm-align-btn { min-width: 34px; }
+.cm-align-btn.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}

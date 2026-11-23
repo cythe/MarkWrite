@@ -14,6 +14,8 @@ import { toggleMark, setBlockType, wrapIn, lift } from 'prosemirror-commands';
 import { wrapInList } from 'prosemirror-schema-list';
 import { TextSelection, NodeSelection, Selection as PMSelection } from 'prosemirror-state';
 import { schema } from './schema.js';
+import { isInTable } from 'prosemirror-tables';
+import { openTableMenu } from './tablemenu.js';
 
 const ITEM_HINT = {
   cut: '剪切（Ctrl+X）',
@@ -362,9 +364,28 @@ export function installContextMenu(view) {
     e.preventDefault();
     // 右键点在选区外时，先把光标挪过去（贴近常见编辑器行为）
     const sel = window.getSelection();
-    const pos = view.posAtCoords({ left: e.clientX, top: e.clientY });
-    if (pos && sel && (sel.isCollapsed || !inSelection(view, pos.pos))) {
-      try { view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(pos.pos)))); } catch (err) { /* 位置越界 */ }
+    // 表格里优先按"点到的那个单元格"定光标：posAtCoords 在单元格内边距上
+    // 会落到隔壁列，右键插行/对齐就会作用到错的列上
+    const cellEl = e.target && e.target.closest ? e.target.closest('td, th') : null;
+    let caretPos = null;
+    if (cellEl && view.dom.contains(cellEl)) {
+      try {
+        const firstText = (cellEl.querySelector('p') || cellEl).firstChild;
+        caretPos = firstText ? view.posAtDOM(firstText, Math.min(1, (firstText.nodeValue || '').length)) : null;
+      } catch (err) { caretPos = null; }
+    }
+    if (caretPos == null) {
+      const pos = view.posAtCoords({ left: e.clientX, top: e.clientY });
+      caretPos = pos ? pos.pos : null;
+    }
+    if (caretPos != null && sel && (sel.isCollapsed || !inSelection(view, caretPos))) {
+      try { view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(caretPos)))); } catch (err) { /* 位置越界 */ }
+    }
+    // 光标在表格里：换成表格专用菜单（插行/插列/删/对齐）
+    if (isInTable(view.state)) {
+      // 表格菜单要挂到 menu 上，close() 才收得掉（否则每右键一次就多一个残留在 DOM 里）
+      menu = openTableMenu(view, e.clientX, e.clientY, close, place);
+      return;
     }
     open(e.clientX, e.clientY);
   });

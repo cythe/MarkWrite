@@ -1,0 +1,33 @@
+import WebSocket from 'ws';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const list = await (await fetch('http://127.0.0.1:9241/json/list')).json();
+const page = (list || []).find((t) => /app\.local/.test(t.url || ''));
+const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false });
+await new Promise((r) => ws.on('open', r));
+let seq = 0; const pending = new Map();
+ws.on('message', (b) => { const m = JSON.parse(b.toString()); if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.reject(new Error(JSON.stringify(m.error))) : p.resolve(m.result); } });
+const send = (method, params = {}) => new Promise((resolve, reject) => { const id = ++seq; pending.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params })); });
+const ev = async (expr) => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails.exception)); return r.result.value; };
+const out = await ev(`(async () => {
+  const v = window.MW.view();
+  // 找到 c11 单元格并右键
+  const td = [...document.querySelectorAll('#editor td')].find(t => t.textContent === 'c11');
+  const r = td.getBoundingClientRect();
+  td.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 8, clientY: r.top + 8 }));
+  const sel_ = v.state.selection;
+  const $h = sel_.$head;
+  let cellText = '';
+  const cellNode = $h.parent;
+  const cellInfo = { parent: cellNode.type.name, text: cellNode.textContent };
+  const cm = document.querySelector('.cm');
+  const before = [];
+  v.state.doc.descendants(n => { if (n.type.name === 'table') n.forEach(row => { const arr = []; row.forEach(c => arr.push(c.attrs.alignment || '-')); before.push(arr.join(',')); }); });
+  [...cm.querySelectorAll('.cm-btn')].find(b => b.textContent === '中').click();
+  await new Promise(r2 => setTimeout(r2, 200));
+  const after = [];
+  let aligns = null;
+  v.state.doc.descendants(n => { if (n.type.name === 'table') { aligns = JSON.stringify(n.attrs.aligns); n.forEach(row => { const arr = []; row.forEach(c => arr.push(c.attrs.alignment || '-')); after.push(arr.join(',')); }); } });
+  return { cellInfo, before, after, aligns, md: window.MW.toMarkdown().split(String.fromCharCode(10)).filter(l => l.indexOf('|') >= 0).slice(0,3) };
+})()`);
+console.log(JSON.stringify(out, null, 1));
+ws.close();

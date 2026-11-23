@@ -12137,6 +12137,22 @@
     }
     return result;
   }
+  function addColSpan(attrs2, pos, n = 1) {
+    const result = {
+      ...attrs2,
+      colspan: attrs2.colspan + n
+    };
+    if (result.colwidth) {
+      result.colwidth = result.colwidth.slice();
+      for (let i = 0; i < n; i++) result.colwidth.splice(pos, 0, 0);
+    }
+    return result;
+  }
+  function columnIsHeader(map3, table2, col) {
+    const headerCell = tableNodeTypes(table2.type.schema).header_cell;
+    for (let row = 0; row < map3.height; row++) if (table2.nodeAt(map3.map[col + row * map3.width]).type != headerCell) return false;
+    return true;
+  }
   function drawCellSelection(state) {
     if (!(state.selection instanceof CellSelection)) return null;
     const cells = [];
@@ -12304,6 +12320,166 @@
       table: table2
     };
   }
+  function addColumn(tr, { map: map3, tableStart, table: table2 }, col) {
+    let refColumn = col > 0 ? -1 : 0;
+    if (columnIsHeader(map3, table2, col + refColumn)) refColumn = col == 0 || col == map3.width ? null : 0;
+    for (let row = 0; row < map3.height; row++) {
+      const index = row * map3.width + col;
+      if (col > 0 && col < map3.width && map3.map[index - 1] == map3.map[index]) {
+        const pos = map3.map[index];
+        const cell = table2.nodeAt(pos);
+        tr.setNodeMarkup(tr.mapping.map(tableStart + pos), null, addColSpan(cell.attrs, col - map3.colCount(pos)));
+        row += cell.attrs.rowspan - 1;
+      } else {
+        const type = refColumn == null ? tableNodeTypes(table2.type.schema).cell : table2.nodeAt(map3.map[index + refColumn]).type;
+        const pos = map3.positionAt(row, col, table2);
+        tr.insert(tr.mapping.map(tableStart + pos), type.createAndFill());
+      }
+    }
+    return tr;
+  }
+  function addColumnBefore(state, dispatch) {
+    if (!isInTable(state)) return false;
+    if (dispatch) {
+      const rect = selectedRect(state);
+      dispatch(addColumn(state.tr, rect, rect.left));
+    }
+    return true;
+  }
+  function addColumnAfter(state, dispatch) {
+    if (!isInTable(state)) return false;
+    if (dispatch) {
+      const rect = selectedRect(state);
+      dispatch(addColumn(state.tr, rect, rect.right));
+    }
+    return true;
+  }
+  function removeColumn(tr, { map: map3, table: table2, tableStart }, col) {
+    const mapStart = tr.mapping.maps.length;
+    for (let row = 0; row < map3.height; ) {
+      const index = row * map3.width + col;
+      const pos = map3.map[index];
+      const cell = table2.nodeAt(pos);
+      const attrs2 = cell.attrs;
+      if (col > 0 && map3.map[index - 1] == pos || col < map3.width - 1 && map3.map[index + 1] == pos) tr.setNodeMarkup(tr.mapping.slice(mapStart).map(tableStart + pos), null, removeColSpan(attrs2, col - map3.colCount(pos)));
+      else {
+        const start = tr.mapping.slice(mapStart).map(tableStart + pos);
+        tr.delete(start, start + cell.nodeSize);
+      }
+      row += attrs2.rowspan;
+    }
+  }
+  function deleteColumn(state, dispatch) {
+    if (!isInTable(state)) return false;
+    if (dispatch) {
+      const rect = selectedRect(state);
+      const tr = state.tr;
+      if (rect.left == 0 && rect.right == rect.map.width) return false;
+      for (let i = rect.right - 1; ; i--) {
+        removeColumn(tr, rect, i);
+        if (i == rect.left) break;
+        const table2 = rect.tableStart ? tr.doc.nodeAt(rect.tableStart - 1) : tr.doc;
+        if (!table2) throw new RangeError("No table found");
+        rect.table = table2;
+        rect.map = TableMap.get(table2);
+      }
+      dispatch(tr);
+    }
+    return true;
+  }
+  function rowIsHeader(map3, table2, row) {
+    var _table$nodeAt;
+    const headerCell = tableNodeTypes(table2.type.schema).header_cell;
+    for (let col = 0; col < map3.width; col++) if (((_table$nodeAt = table2.nodeAt(map3.map[col + row * map3.width])) === null || _table$nodeAt === void 0 ? void 0 : _table$nodeAt.type) != headerCell) return false;
+    return true;
+  }
+  function addRow(tr, { map: map3, tableStart, table: table2 }, row) {
+    let rowPos = tableStart;
+    for (let i = 0; i < row; i++) rowPos += table2.child(i).nodeSize;
+    const cells = [];
+    let refRow = row > 0 ? -1 : 0;
+    if (rowIsHeader(map3, table2, row + refRow)) refRow = row == 0 || row == map3.height ? null : 0;
+    for (let col = 0, index = map3.width * row; col < map3.width; col++, index++) if (row > 0 && row < map3.height && map3.map[index] == map3.map[index - map3.width]) {
+      const pos = map3.map[index];
+      const attrs2 = table2.nodeAt(pos).attrs;
+      tr.setNodeMarkup(tableStart + pos, null, {
+        ...attrs2,
+        rowspan: attrs2.rowspan + 1
+      });
+      col += attrs2.colspan - 1;
+    } else {
+      var _table$nodeAt2;
+      const type = refRow == null ? tableNodeTypes(table2.type.schema).cell : (_table$nodeAt2 = table2.nodeAt(map3.map[index + refRow * map3.width])) === null || _table$nodeAt2 === void 0 ? void 0 : _table$nodeAt2.type;
+      const node = type === null || type === void 0 ? void 0 : type.createAndFill();
+      if (node) cells.push(node);
+    }
+    tr.insert(rowPos, tableNodeTypes(table2.type.schema).row.create(null, cells));
+    return tr;
+  }
+  function addRowBefore(state, dispatch) {
+    if (!isInTable(state)) return false;
+    if (dispatch) {
+      const rect = selectedRect(state);
+      dispatch(addRow(state.tr, rect, rect.top));
+    }
+    return true;
+  }
+  function addRowAfter(state, dispatch) {
+    if (!isInTable(state)) return false;
+    if (dispatch) {
+      const rect = selectedRect(state);
+      dispatch(addRow(state.tr, rect, rect.bottom));
+    }
+    return true;
+  }
+  function removeRow(tr, { map: map3, table: table2, tableStart }, row) {
+    let rowPos = 0;
+    for (let i = 0; i < row; i++) rowPos += table2.child(i).nodeSize;
+    const nextRow = rowPos + table2.child(row).nodeSize;
+    const mapFrom = tr.mapping.maps.length;
+    tr.delete(rowPos + tableStart, nextRow + tableStart);
+    const seen = /* @__PURE__ */ new Set();
+    for (let col = 0, index = row * map3.width; col < map3.width; col++, index++) {
+      const pos = map3.map[index];
+      if (seen.has(pos)) continue;
+      seen.add(pos);
+      if (row > 0 && pos == map3.map[index - map3.width]) {
+        const attrs2 = table2.nodeAt(pos).attrs;
+        tr.setNodeMarkup(tr.mapping.slice(mapFrom).map(pos + tableStart), null, {
+          ...attrs2,
+          rowspan: attrs2.rowspan - 1
+        });
+        col += attrs2.colspan - 1;
+      } else if (row < map3.height && pos == map3.map[index + map3.width]) {
+        const cell = table2.nodeAt(pos);
+        const attrs2 = cell.attrs;
+        const copy2 = cell.type.create({
+          ...attrs2,
+          rowspan: cell.attrs.rowspan - 1
+        }, cell.content);
+        const newPos = map3.positionAt(row + 1, col, table2);
+        tr.insert(tr.mapping.slice(mapFrom).map(tableStart + newPos), copy2);
+        col += attrs2.colspan - 1;
+      }
+    }
+  }
+  function deleteRow(state, dispatch) {
+    if (!isInTable(state)) return false;
+    if (dispatch) {
+      const rect = selectedRect(state), tr = state.tr;
+      if (rect.top == 0 && rect.bottom == rect.map.height) return false;
+      for (let i = rect.bottom - 1; ; i--) {
+        removeRow(tr, rect, i);
+        if (i == rect.top) break;
+        const table2 = rect.tableStart ? tr.doc.nodeAt(rect.tableStart - 1) : tr.doc;
+        if (!table2) throw new RangeError("No table found");
+        rect.table = table2;
+        rect.map = TableMap.get(rect.table);
+      }
+      dispatch(tr);
+    }
+    return true;
+  }
   function deprecated_toggleHeader(type) {
     return function(state, dispatch) {
       if (!isInTable(state)) return false;
@@ -12407,6 +12583,14 @@
       }
       return true;
     };
+  }
+  function deleteTable(state, dispatch) {
+    const $pos = state.selection.$anchor;
+    for (let d = $pos.depth; d > 0; d--) if ($pos.node(d).type.spec.tableRole == "table") {
+      if (dispatch) dispatch(state.tr.delete($pos.before(d), $pos.after(d)).scrollIntoView());
+      return true;
+    }
+    return false;
   }
   function deleteCellSelection(state, dispatch) {
     const sel = state.selection;
@@ -22002,6 +22186,148 @@
   // Resources/editor/src/contextmenu.js
   init_dist4();
   init_schema();
+  init_dist7();
+
+  // Resources/editor/src/tablemenu.js
+  init_dist7();
+  function mkBtn(label, title, onClick) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "cm-btn";
+    b.textContent = label;
+    b.title = title;
+    b.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    b.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      onClick();
+    });
+    return b;
+  }
+  function currentCell(view2) {
+    const { state } = view2;
+    const found2 = findTable(state.selection.$from);
+    if (!found2) return null;
+    const $head = state.selection.$head;
+    let cellStart = -1;
+    for (let d = $head.depth; d > 0; d--) {
+      const name = $head.node(d).type.name;
+      if (name === "table_cell" || name === "table_header") {
+        cellStart = $head.before(d);
+        break;
+      }
+    }
+    if (cellStart < 0) return null;
+    const map3 = TableMap.get(found2.node);
+    const rect = map3.findCell(cellStart - found2.start);
+    return { found: found2, map: map3, rect, cellStart };
+  }
+  function currentAlign(view2) {
+    const c = currentCell(view2);
+    if (!c) return null;
+    const node = view2.state.doc.nodeAt(c.cellStart);
+    return node && node.attrs.alignment || null;
+  }
+  function setColumnAlign(view2, align) {
+    const c = currentCell(view2);
+    if (!c) return;
+    const { state } = view2;
+    const { found: found2, map: map3, rect } = c;
+    let tr = state.tr;
+    for (let row = 0; row < map3.height; row++) {
+      const abs = found2.start + map3.map[row * map3.width + rect.left];
+      const node = state.doc.nodeAt(abs);
+      if (node) tr = tr.setNodeMarkup(abs, null, { ...node.attrs, alignment: align });
+    }
+    const aligns = Array.isArray(found2.node.attrs.aligns) ? [...found2.node.attrs.aligns] : [];
+    while (aligns.length < map3.width) aligns.push(null);
+    aligns[rect.left] = align;
+    tr = tr.setNodeMarkup(found2.start - 1, null, { ...found2.node.attrs, aligns });
+    view2.dispatch(tr.scrollIntoView());
+    view2.focus();
+  }
+  function resyncAligns(view2) {
+    const { state } = view2;
+    const found2 = findTable(state.selection.$from);
+    if (!found2) return;
+    const aligns = [];
+    found2.node.firstChild.forEach((cell) => aligns.push(cell.attrs.alignment || null));
+    const cur = Array.isArray(found2.node.attrs.aligns) ? found2.node.attrs.aligns : [];
+    if (JSON.stringify(aligns) === JSON.stringify(cur)) return;
+    view2.dispatch(state.tr.setNodeMarkup(found2.start - 1, null, { ...found2.node.attrs, aligns }));
+  }
+  function buildTableMenu(view2, closeAll, place) {
+    const box = document.createElement("div");
+    box.className = "cm";
+    box.addEventListener("contextmenu", (e) => e.preventDefault());
+    box.addEventListener("mousedown", (e) => e.stopPropagation());
+    const run2 = (cmd) => () => {
+      closeAll();
+      cmd(view2.state, view2.dispatch);
+      resyncAligns(view2);
+      view2.focus();
+    };
+    const row1 = document.createElement("div");
+    row1.className = "cm-row";
+    const inHeaderRow = currentCell(view2)?.rect.top === 0;
+    if (!inHeaderRow) row1.appendChild(mkBtn("\u2191\u884C", "\u5728\u4E0A\u9762\u63D2\u5165\u4E00\u884C", run2(addRowBefore)));
+    row1.append(
+      mkBtn("\u2193\u884C", "\u5728\u4E0B\u9762\u63D2\u5165\u4E00\u884C", run2(addRowAfter)),
+      mkBtn("\u2190\u5217", "\u5728\u5DE6\u8FB9\u63D2\u5165\u4E00\u5217", run2(addColumnBefore)),
+      mkBtn("\u2192\u5217", "\u5728\u53F3\u8FB9\u63D2\u5165\u4E00\u5217", run2(addColumnAfter))
+    );
+    box.appendChild(row1);
+    const row2 = document.createElement("div");
+    row2.className = "cm-row";
+    row2.append(
+      mkBtn("\u5220\u884C", "\u5220\u9664\u5F53\u524D\u884C", run2(deleteRow)),
+      mkBtn("\u5220\u5217", "\u5220\u9664\u5F53\u524D\u5217", run2(deleteColumn)),
+      mkBtn("\u5220\u8868", "\u5220\u9664\u6574\u4E2A\u8868\u683C", run2(deleteTable))
+    );
+    box.appendChild(row2);
+    const alignRow = document.createElement("div");
+    alignRow.className = "cm-row cm-align-row";
+    const label = document.createElement("span");
+    label.className = "cm-align-label";
+    label.textContent = "\u5BF9\u9F50";
+    alignRow.appendChild(label);
+    const cur = currentAlign(view2);
+    const mkAlign = (text2, align, title) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "cm-btn cm-align-btn" + (cur === align ? " on" : "");
+      b.textContent = text2;
+      b.title = title;
+      b.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      b.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        closeAll();
+        setColumnAlign(view2, align);
+      });
+      return b;
+    };
+    alignRow.append(
+      mkAlign("\u5DE6", "left", "\u8FD9\u4E00\u5217\u5DE6\u5BF9\u9F50"),
+      mkAlign("\u4E2D", "center", "\u8FD9\u4E00\u5217\u5C45\u4E2D"),
+      mkAlign("\u53F3", "right", "\u8FD9\u4E00\u5217\u53F3\u5BF9\u9F50")
+    );
+    box.appendChild(alignRow);
+    return { box, isTableMenu: true, inTable: isInTable(view2.state) };
+  }
+  function openTableMenu(view2, x, y, closeAll, place) {
+    const { box } = buildTableMenu(view2, closeAll, place);
+    place(box, x, y);
+    return box;
+  }
+
+  // Resources/editor/src/contextmenu.js
   var ITEM_HINT = {
     cut: "\u526A\u5207\uFF08Ctrl+X\uFF09",
     copy: "\u590D\u5236\uFF08Ctrl+C\uFF09",
@@ -22395,12 +22721,29 @@
       }
       e.preventDefault();
       const sel = window.getSelection();
-      const pos = view2.posAtCoords({ left: e.clientX, top: e.clientY });
-      if (pos && sel && (sel.isCollapsed || !inSelection(view2, pos.pos))) {
+      const cellEl = e.target && e.target.closest ? e.target.closest("td, th") : null;
+      let caretPos = null;
+      if (cellEl && view2.dom.contains(cellEl)) {
         try {
-          view2.dispatch(view2.state.tr.setSelection(TextSelection.near(view2.state.doc.resolve(pos.pos))));
+          const firstText = (cellEl.querySelector("p") || cellEl).firstChild;
+          caretPos = firstText ? view2.posAtDOM(firstText, Math.min(1, (firstText.nodeValue || "").length)) : null;
+        } catch (err) {
+          caretPos = null;
+        }
+      }
+      if (caretPos == null) {
+        const pos = view2.posAtCoords({ left: e.clientX, top: e.clientY });
+        caretPos = pos ? pos.pos : null;
+      }
+      if (caretPos != null && sel && (sel.isCollapsed || !inSelection(view2, caretPos))) {
+        try {
+          view2.dispatch(view2.state.tr.setSelection(TextSelection.near(view2.state.doc.resolve(caretPos))));
         } catch (err) {
         }
+      }
+      if (isInTable(view2.state)) {
+        menu = openTableMenu(view2, e.clientX, e.clientY, close2, place);
+        return;
       }
       open(e.clientX, e.clientY);
     });
@@ -23876,6 +24219,8 @@
   installContextMenu(view);
   window.MW = {
     nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
+    // 排查用：暴露 prosemirror-tables 的几个定位工具
+    tables: { findTable, TableMap, isInTable, goToNextCell },
     debugQuoteBackspace: () => quoteBackspace(view.state, view.dispatch),
     debugArrows: (k) => tableArrows(view, { key: k }),
     debugExit: (d) => exitTable(view, d),
