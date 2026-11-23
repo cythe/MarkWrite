@@ -1072,7 +1072,6 @@ const view = new EditorView(editorEl, {
   dispatchTransaction(tr) {
     const next = view.state.apply(tr);
     view.updateState(next);
-    if (tr.docChanged) S.sourceDirty = true;
     if (tr.docChanged || tr.selectionSet) scheduleSync();
   },
   handleClickOn(_, __, node) {
@@ -1100,16 +1099,10 @@ function scheduleSync() {
 }
 
 function currentMarkdown() {
-  // 没改过的文档：原样把载入时的 markdown 交回去。
-  // 这样引用式链接、脚注、内联 HTML、表格空格对齐、块间空行这些
-  // "我们模型里没存的写法"都不会被重新排版（打开→保存 = 逐字节不变）。
-  if (!S.sourceDirty && typeof S.loadedSource === 'string') return S.loadedSource;
   return serializeMarkdown(view.state.doc, { trailingNewline: S.trailingNewline });
 }
 
 function setDoc(md) {
-  S.loadedSource = md || '';
-  S.sourceDirty = false;
   S.trailingNewline = !md || md.endsWith('\n');
   const doc = parseMarkdown(md || '');
   const state = EditorState.create({ doc, plugins: buildPlugins() });
@@ -1486,7 +1479,6 @@ window.addEventListener('blur', () => {
 window.MW = {
   nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
   debugQuoteBackspace: () => quoteBackspace(view.state, view.dispatch),
-  debugState: () => ({ dirty: S.sourceDirty, loaded: (S.loadedSource || '').length, cur: currentMarkdown().length }),
   debugArrows: (k) => tableArrows(view, { key: k }),
   debugExit: (d) => exitTable(view, d),
   debugEdges2: () => blockEdges(view),
