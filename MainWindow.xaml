@@ -302,8 +302,8 @@
             <TextBlock x:Name="StatChars" Text="字符 0" Style="{StaticResource StatusText}" />
           </StackPanel>
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-            <Button x:Name="ModeBtn" Content="源码" Style="{StaticResource SideTab}" Height="20" Padding="8,0"
-                    FontSize="11.5" Click="ModeBtn_Click" ToolTip="切换 源码 / 所见即所得 (Ctrl+/)" />
+            <Button x:Name="ModeBtn" Content="显示源码" Style="{StaticResource SideTab}" Height="20" Padding="8,0"
+                    FontSize="11.5" Click="ModeBtn_Click" ToolTip="显示 markdown 源码 / 返回渲染视图 (Ctrl+/)" />
             <TextBlock Text="·" Style="{StaticResource StatusText}" Margin="6,0" />
             <TextBlock x:Name="StatTheme" Text="github" Style="{StaticResource StatusText}" />
             <TextBlock Text="·" Style="{StaticResource StatusText}" Margin="8,0" />
