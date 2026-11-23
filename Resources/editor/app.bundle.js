@@ -22089,6 +22089,46 @@
     }
     return schema2.nodes.table.create({ aligns: [] }, rowNodes);
   }
+  var TABLE_GRID_MAX = 8;
+  function openTablePicker(view2, closeAll) {
+    const panel = mk("div", "cm-table-picker");
+    const label = mk("div", "cm-table-label", "\u63D2\u5165\u8868\u683C");
+    const hint = mk("div", "cm-table-hint", "\u9009\u62E9\u884C\u5217\u6570");
+    const grid = mk("div", "cm-table-grid");
+    const cells = [];
+    for (let r = 1; r <= TABLE_GRID_MAX; r++) {
+      for (let c = 1; c <= TABLE_GRID_MAX; c++) {
+        const cell = mk("div", "cm-table-cell");
+        cell.dataset.r = String(r);
+        cell.dataset.c = String(c);
+        cell.title = r + " \u884C \xD7 " + c + " \u5217";
+        cell.addEventListener("mouseenter", () => paint(r, c));
+        cell.addEventListener("mousedown", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        });
+        cell.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          closeAll();
+          insertBlock(view2, makeTable(r, c));
+        });
+        grid.appendChild(cell);
+        cells.push(cell);
+      }
+    }
+    const paint = (rows, cols) => {
+      for (const cell of cells) {
+        const r = +cell.dataset.r;
+        const c = +cell.dataset.c;
+        cell.classList.toggle("on", r <= rows && c <= cols);
+      }
+      hint.textContent = rows + " \u884C \xD7 " + cols + " \u5217";
+    };
+    panel.append(label, hint, grid);
+    grid.addEventListener("mouseleave", () => paint(0, 0));
+    return panel;
+  }
   function insertBlock(view2, node) {
     const { state } = view2;
     const { $from } = state.selection;
@@ -22152,7 +22192,7 @@
         row.addEventListener("click", (e) => {
           e.preventDefault();
           e.stopPropagation();
-          close2();
+          if (!it.keepOpen) close2();
           it.run();
         });
         panel.appendChild(row);
@@ -22162,6 +22202,15 @@
       submenu = panel;
     };
     const sep = () => mk("div", "cm-sep");
+    const openTablePickerInline = (v) => {
+      if (!submenu) return;
+      const panel = openTablePicker(v, close2);
+      const r = submenu.getBoundingClientRect();
+      submenu.remove();
+      submenu = null;
+      place(panel, r.left, r.top);
+      submenu = panel;
+    };
     const build = () => {
       const box = mk("div", "cm");
       box.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -22289,8 +22338,8 @@
           { label: "\u6C34\u5E73\u5206\u5272\u7EBF", run: () => {
             insertBlock(view2, schema2.nodes.horizontal_rule.create());
           } },
-          { label: "\u8868\u683C", run: () => {
-            insertBlock(view2, makeTable(3, 3));
+          { label: "\u8868\u683C", keepOpen: true, run: () => {
+            openTablePickerInline(view2);
           } },
           { label: "\u4EE3\u7801\u5757", run: () => {
             insertBlock(view2, schema2.nodes.code_block.create({ params: "" }));

@@ -635,3 +635,32 @@ html[data-theme="night"] { color-scheme: dark; }
   color: var(--fg);
   outline: none;
 }
+
+/* ---------- 插入表格：行列选择网格 ---------- */
+.cm-table-picker {
+  position: fixed;
+  z-index: 202;
+  padding: 8px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .22);
+}
+.cm-table-label { font-size: 12px; color: var(--fg-muted); margin-bottom: 2px; }
+.cm-table-hint { font-size: 12.5px; color: var(--fg); margin-bottom: 6px; font-weight: 600; }
+.cm-table-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 18px);
+  grid-auto-rows: 18px;
+  gap: 3px;
+}
+.cm-table-cell {
+  border-radius: 3px;
+  border: 1px solid var(--line);
+  background: var(--sub);
+  cursor: pointer;
+}
+.cm-table-cell.on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}

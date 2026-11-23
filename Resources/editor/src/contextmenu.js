@@ -103,6 +103,46 @@ function makeTable(rows, cols) {
   return schema.nodes.table.create({ aligns: [] }, rowNodes);
 }
 
+
+/* ---------- 插入表格：选行列数的网格 ---------- */
+const TABLE_GRID_MAX = 8;
+function openTablePicker(view, closeAll) {
+  const panel = mk('div', 'cm-table-picker');
+  const label = mk('div', 'cm-table-label', '插入表格');
+  const hint = mk('div', 'cm-table-hint', '选择行列数');
+  const grid = mk('div', 'cm-table-grid');
+  const cells = [];
+  for (let r = 1; r <= TABLE_GRID_MAX; r++) {
+    for (let c = 1; c <= TABLE_GRID_MAX; c++) {
+      const cell = mk('div', 'cm-table-cell');
+      cell.dataset.r = String(r);
+      cell.dataset.c = String(c);
+      cell.title = r + ' 行 × ' + c + ' 列';
+      cell.addEventListener('mouseenter', () => paint(r, c));
+      cell.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
+      cell.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        closeAll();
+        insertBlock(view, makeTable(r, c));
+      });
+      grid.appendChild(cell);
+      cells.push(cell);
+    }
+  }
+  const paint = (rows, cols) => {
+    for (const cell of cells) {
+      const r = +cell.dataset.r;
+      const c = +cell.dataset.c;
+      cell.classList.toggle('on', r <= rows && c <= cols);
+    }
+    hint.textContent = rows + ' 行 × ' + cols + ' 列';
+  };
+  panel.append(label, hint, grid);
+  grid.addEventListener('mouseleave', () => paint(0, 0));
+  return panel;
+}
+
 function insertBlock(view, node) {
   const { state } = view;
   const { $from } = state.selection;
@@ -162,7 +202,8 @@ export function installContextMenu(view) {
       row.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        close();
+        // keepOpen：这个动作要接着弹自己的界面（比如插入表格的行列选择）
+        if (!it.keepOpen) close();
         it.run();
       });
       panel.appendChild(row);
@@ -173,6 +214,18 @@ export function installContextMenu(view) {
   };
 
   const sep = () => mk('div', 'cm-sep');
+
+  // 插入表格：先把二级菜单换成行列选择网格
+  const openTablePickerInline = (v) => {
+    if (!submenu) return;
+    const panel = openTablePicker(v, close);
+    const r = submenu.getBoundingClientRect();
+    submenu.remove();
+    submenu = null;
+    place(panel, r.left, r.top);
+    submenu = panel;
+    // 选完面板自己会 close()，这里把它挂到 submenu 上只是复用关闭逻辑
+  };
 
   const build = () => {
     const box = mk('div', 'cm');
@@ -255,7 +308,7 @@ export function installContextMenu(view) {
       openSubmenu(insertRow, [
         { label: '图像', run: () => { post({ type: 'pickImage' }); } },
         { label: '水平分割线', run: () => { insertBlock(view, schema.nodes.horizontal_rule.create()); } },
-        { label: '表格', run: () => { insertBlock(view, makeTable(3, 3)); } },
+        { label: '表格', keepOpen: true, run: () => { openTablePickerInline(view); } },
         { label: '代码块', run: () => { insertBlock(view, schema.nodes.code_block.create({ params: '' })); } },
         { label: '公式块', run: () => { insertBlock(view, schema.nodes.math_block.create({ text: 'E = mc^2' })); } },
         { label: '双链 [[笔记]]', run: () => {
