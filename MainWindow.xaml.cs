@@ -323,6 +323,10 @@ public partial class MainWindow : Window
                     }
                     break;
 
+                case "pickImage":
+                    _ = PickImageAsync();
+                    break;
+
                 case "imagePaste":
                     _ = HandleImagePasteAsync(root);
                     break;
@@ -445,6 +449,39 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             Toast("图片保存失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>右键菜单"插入 → 图像"：选图 → 复制到文档旁边的 assets/ → 回插相对路径</summary>
+    private async Task PickImageAsync()
+    {
+        var dlg = new OpenFileDialog
+        {
+            Title = "插入图片",
+            Filter = "图片 (*.png;*.jpg;*.jpeg;*.gif;*.webp;*.bmp)|*.png;*.jpg;*.jpeg;*.gif;*.webp;*.bmp|所有文件 (*.*)|*.*",
+            Multiselect = true
+        };
+        if (dlg.ShowDialog() != true) return;
+
+        var dir = _current?.FilePath != null
+            ? (Path.GetDirectoryName(_current.FilePath) ?? "")
+            : (_folderRoot ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "MarkWrite"));
+        if (string.IsNullOrEmpty(dir)) dir = Path.GetTempPath();
+        Directory.CreateDirectory(Path.Combine(dir, "assets"));
+
+        foreach (var f in dlg.FileNames)
+        {
+            try
+            {
+                var name = "img_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + Path.GetExtension(f);
+                File.Copy(f, Path.Combine(dir, "assets", name), true);
+                Send(new { cmd = "insertImage", path = "assets/" + name, docDir = dir });
+                await Task.Delay(150);
+            }
+            catch (Exception ex)
+            {
+                Toast("插入图片失败：" + ex.Message);
+            }
         }
     }
 

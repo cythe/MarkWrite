@@ -20,6 +20,7 @@ import { history, undo, redo } from 'prosemirror-history';
 import { inputRules, wrappingInputRule, textblockTypeInputRule, InputRule } from 'prosemirror-inputrules';
 import { schema, isTask } from './schema.js';
 import { parseMarkdown, serializeMarkdown, renderTableHTML, IND } from './md.js';
+import { installContextMenu } from './contextmenu.js';
 
 const editorEl = document.getElementById('editor');
 const S = {
@@ -1524,6 +1525,8 @@ document.addEventListener('selectionchange', syncMarkedBlock);
 window.addEventListener('blur', () => {
   if (lastTextblockPos != null) normalizeMarksInBlock(lastTextblockPos);
 });
+
+installContextMenu(view);
 
 window.MW = {
   nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
