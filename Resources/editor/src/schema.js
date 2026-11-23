@@ -59,6 +59,7 @@ const nodes = withBullet
     ...withBullet.get('horizontal_rule'),
     attrs: { markup: { default: '---' } },
   })
+  .update('image', { ...withBullet.get('image'), marks: 'link' })
   .update('list_item', taskListItem)
   .append({
   math_inline: { inline: true, group: 'inline', atom: true, attrs: { text: { default: '' } },

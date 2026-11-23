@@ -379,7 +379,12 @@ function inline(node) {
     } else if (child.type.name === 'math_inline') {
       out += '$' + (child.attrs.text || '') + '$';
     } else if (child.type.name === 'image') {
-      out += `![${child.attrs.alt || ''}](${safeDecodeUrl(child.attrs.src)}${child.attrs.title ? ' "' + child.attrs.title + '"' : ''})`;
+      // 图片外面可能包一层链接：[![alt](src)](url) —— 解析时会变成 image + link mark，
+      // 早先这里只写图片，外层链接就丢了
+      let link = null;
+      for (const mk of child.marks) if (mk.type.name === 'link') link = mk;
+      const img = `![${child.attrs.alt || ''}](${safeDecodeUrl(child.attrs.src)}${child.attrs.title ? ' "' + child.attrs.title + '"' : ''})`;
+      out += link ? `[${img}](${safeDecodeUrl(link.attrs.href)})` : img;
     }
   });
   return out;

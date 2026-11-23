@@ -20845,7 +20845,7 @@
   var nodes = withBullet.update("horizontal_rule", {
     ...withBullet.get("horizontal_rule"),
     attrs: { markup: { default: "---" } }
-  }).update("list_item", taskListItem).append({
+  }).update("image", { ...withBullet.get("image"), marks: "link" }).update("list_item", taskListItem).append({
     math_inline: {
       inline: true,
       group: "inline",
@@ -21228,7 +21228,10 @@
       } else if (child.type.name === "math_inline") {
         out += "$" + (child.attrs.text || "") + "$";
       } else if (child.type.name === "image") {
-        out += `![${child.attrs.alt || ""}](${safeDecodeUrl(child.attrs.src)}${child.attrs.title ? ' "' + child.attrs.title + '"' : ""})`;
+        let link2 = null;
+        for (const mk of child.marks) if (mk.type.name === "link") link2 = mk;
+        const img = `![${child.attrs.alt || ""}](${safeDecodeUrl(child.attrs.src)}${child.attrs.title ? ' "' + child.attrs.title + '"' : ""})`;
+        out += link2 ? `[${img}](${safeDecodeUrl(link2.attrs.href)})` : img;
       }
     });
     return out;
@@ -21546,6 +21549,23 @@
       "Mod-z": undo,
       "Mod-y": redo,
       "Mod-Shift-z": redo,
+      // 保存/打开/关闭标签交给宿主（WebView 里 Ctrl+S 自己不会冒泡到 WPF）
+      "Mod-s": () => {
+        post({ type: "shortcut", key: "s" });
+        return true;
+      },
+      "Mod-Shift-s": () => {
+        post({ type: "shortcut", key: "shift+s" });
+        return true;
+      },
+      "Mod-o": () => {
+        post({ type: "shortcut", key: "o" });
+        return true;
+      },
+      "Mod-w": () => {
+        post({ type: "shortcut", key: "w" });
+        return true;
+      },
       "Mod-f": () => {
         openFind(false);
         return true;
