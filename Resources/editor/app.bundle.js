@@ -22300,6 +22300,7 @@
     dispatchTransaction(tr) {
       const next = view.state.apply(tr);
       view.updateState(next);
+      if (tr.docChanged) S.sourceDirty = true;
       if (tr.docChanged || tr.selectionSet) scheduleSync();
     },
     handleClickOn(_, __, node) {
@@ -22323,9 +22324,12 @@
     }, 120);
   }
   function currentMarkdown() {
+    if (!S.sourceDirty && typeof S.loadedSource === "string") return S.loadedSource;
     return serializeMarkdown(view.state.doc, { trailingNewline: S.trailingNewline });
   }
   function setDoc(md2) {
+    S.loadedSource = md2 || "";
+    S.sourceDirty = false;
     S.trailingNewline = !md2 || md2.endsWith("\n");
     const doc3 = parseMarkdown(md2 || "");
     const state = EditorState.create({ doc: doc3, plugins: buildPlugins() });
@@ -22654,6 +22658,7 @@
   window.MW = {
     nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
     debugQuoteBackspace: () => quoteBackspace(view.state, view.dispatch),
+    debugState: () => ({ dirty: S.sourceDirty, loaded: (S.loadedSource || "").length, cur: currentMarkdown().length }),
     debugArrows: (k) => tableArrows(view, { key: k }),
     debugExit: (d) => exitTable(view, d),
     debugEdges2: () => blockEdges(view),
