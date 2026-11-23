@@ -1177,7 +1177,7 @@ public partial class MainWindow : Window
     private void UpdateModeButton()
     {
         var src = _current?.Mode == "source";
-        ModeBtn.Content = src ? "返回渲染" : "显示源码";
+        ModeBtn.Content = src ? "隐藏源码" : "显示源码";
     }
 
     private void ModeBtn_Click(object sender, RoutedEventArgs e) => Send(new { cmd = "toggleSource" });
@@ -1369,7 +1369,7 @@ public partial class MainWindow : Window
             MI("行内代码", null, () => Send(new { cmd = "format", mark = "`" }))));
 
         cm.Items.Add(Group("视图",
-            MI("显示源码 / 返回渲染", "Ctrl+/", () => Send(new { cmd = "toggleSource" })),
+            MI("显示源码 / 隐藏源码", "Ctrl+/", () => Send(new { cmd = "toggleSource" })),
             MI(_settings.SidebarVisible ? "隐藏侧栏" : "显示侧栏", null,
                 () => SidebarToggle_Click(this, new RoutedEventArgs())),
             new Separator(),

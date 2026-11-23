@@ -303,7 +303,7 @@
           </StackPanel>
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
             <Button x:Name="ModeBtn" Content="显示源码" Style="{StaticResource SideTab}" Height="20" Padding="8,0"
-                    FontSize="11.5" Click="ModeBtn_Click" ToolTip="显示 markdown 源码 / 返回渲染视图 (Ctrl+/)" />
+                    FontSize="11.5" Click="ModeBtn_Click" ToolTip="显示 markdown 源码 / 隐藏源码回到渲染 (Ctrl+/)" />
             <TextBlock Text="·" Style="{StaticResource StatusText}" Margin="6,0" />
             <TextBlock x:Name="StatTheme" Text="github" Style="{StaticResource StatusText}" />
             <TextBlock Text="·" Style="{StaticResource StatusText}" Margin="8,0" />
