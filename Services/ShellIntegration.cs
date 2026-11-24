@@ -93,6 +93,36 @@ public static class ShellIntegration
         catch { return false; }
     }
 
+
+    /// <summary>
+    /// 撤销登记（绿色版"卸载"用）：删掉 ProgID、Applications 项和 .md 里的候选。
+    /// 只动自己写的那几个键，不碰别的程序，也不碰系统 UserChoice。
+    /// </summary>
+    public static bool Unregister()
+    {
+        try
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\" + ProgId, false);
+            Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\Applications\MarkWrite.exe", false);
+            using (var owp = Registry.CurrentUser.OpenSubKey(@"Software\Classes\" + Ext + @"\OpenWithProgids", true))
+                owp?.DeleteValue(ProgId, false);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log("Unregister 失败: " + ex.Message);
+            return false;
+        }
+    }
+
+    /// <summary>开发时（bin/Debug、bin/Release）别抢关联，免得调试版把绿色版的关联改跑偏。</summary>
+    public static bool IsDevBuild()
+    {
+        var p = ExePath.Replace('/', '\\');
+        return p.Contains(@"\bin\Debug\", StringComparison.OrdinalIgnoreCase)
+            || p.Contains(@"\bin\Release\", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>
     /// 唤起系统"打开方式"对话框（带"始终使用此应用"勾选框），
     /// 用户勾一下就真正变成默认程序。file 为空时退化成打开默认应用设置页。

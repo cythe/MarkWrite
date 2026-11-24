@@ -43,8 +43,9 @@ public partial class MainWindow : Window
         if (argv.Length > 1 && !argv[1].StartsWith("-", StringComparison.Ordinal) && File.Exists(argv[1]))
             _startupFile = argv[1];
         _tabs.CollectionChanged += (_, _) => RebuildTabStrip();
-        // 绿色版也能出现在"打开方式"列表里：只写 HKCU，不需要管理员，也不会抢占默认程序
-        Services.ShellIntegration.Register();
+        // 绿色版也能出现在"打开方式"列表里：只写 HKCU，不需要管理员，也不会抢占默认程序。
+        // 调试运行（bin/Debug、bin/Release）跳过，免得开发副本把正式关联改跑偏
+        if (!ShellIntegration.IsDevBuild()) ShellIntegration.Register();
         Loaded += Window_Loaded;
         Closing += Window_Closing;
         StateChanged += (_, _) => UpdateMaxButton();
@@ -1356,6 +1357,11 @@ public partial class MainWindow : Window
                 MI("导出 Word (docx)…", null, () => _ = ExportWordAsync())),
             new Separator(),
             MI("设为默认打开方式（.md）…", null, SetDefaultMarkdownApp),
+            MI("取消 .md 文件关联", null, () =>
+            {
+                if (ShellIntegration.Unregister()) Toast("已取消 .md 关联");
+                else Toast("取消关联失败");
+            }),
             MI("关闭标签", "Ctrl+W", () => _ = CloseTabAsync(_current)),
             MI("退出", null, Close)));
 
