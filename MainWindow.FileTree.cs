@@ -42,6 +42,19 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>从任意命中元素往上找最近的 TreeViewItem</summary>
+    private static TreeViewItem? NearestTreeItem(DependencyObject? src)
+    {
+        while (src != null)
+        {
+            if (src is TreeViewItem tvi) return tvi;
+            src = src is Visual || src is System.Windows.Media.Media3D.Visual3D
+                ? VisualTreeHelper.GetParent(src)
+                : LogicalTreeHelper.GetParent(src);
+        }
+        return null;
+    }
+
     /// <summary>从根到目标节点的链（按引用比较，用于展开/收起）</summary>
     private static List<FileNode>? ChainToNode(FileNode node, FileNode target)
     {
@@ -65,7 +78,9 @@ public partial class MainWindow
         if (_ctxNode == null) return;
         e.Handled = true;
 
-        if (FileTree.ContainerFromElement((DependencyObject)e.OriginalSource) is TreeViewItem tvi)
+        // 不能用 FileTree.ContainerFromElement：对嵌套的项它会返回最外层容器
+        // （点 note-08.md 却把 mdicon 选中）。要从命中元素一路往上找最近的 TreeViewItem。
+        if (NearestTreeItem(e.OriginalSource as DependencyObject) is TreeViewItem tvi)
             tvi.IsSelected = true;
 
         var n = _ctxNode;
