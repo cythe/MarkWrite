@@ -90,7 +90,10 @@
 
     <HierarchicalDataTemplate x:Key="FileNodeTemplate" ItemsSource="{Binding Children}">
       <StackPanel Orientation="Horizontal" Margin="0,1">
-        <TextBlock Text="{Binding Icon}" FontSize="12" Foreground="{DynamicResource FgMuted}" Margin="0,0,5,0" />
+        <!-- 图标用矢量路径画（文件夹 / 页面 / 代码），不依赖图标字体 -->
+        <Path Data="{Binding IconGeometry}" Width="15" Height="15" Stretch="Uniform"
+              Stroke="{DynamicResource FgMuted}" StrokeThickness="1.25" StrokeLineJoin="Round"
+              Fill="Transparent" VerticalAlignment="Center" Margin="0,0,6,0" />
         <TextBlock Text="{Binding Name}" FontSize="12.5" Foreground="{DynamicResource Fg}" MouseLeftButtonUp="FileNode_Click" />
       </StackPanel>
     </HierarchicalDataTemplate>

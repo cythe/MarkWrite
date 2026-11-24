@@ -37,6 +37,46 @@ public class FileNode
     public string? Path { get; set; }
     public bool IsDir { get; set; }
     public bool IsExpanded { get; set; }
-    public string Icon => IsDir ? "\uE8B7" : "\uE7C3";
+    /// <summary>
+    /// 文件树图标：用矢量路径画，不走图标字体。
+    /// 之前用 Segoe MDL2 Assets 的私有区字形，在这台机器上渲染成方框（字体在，
+    /// 但字形映射不上），换成 Geometry 就与字体无关了，任何主题/语言都不会坏。
+    /// </summary>
+    public System.Windows.Media.Geometry IconGeometry => IsDir ? FolderIcon : FileIconFor(ExtOfNode);
+
+    string ExtOfNode
+    {
+        get
+        {
+            var p = Path ?? Name;
+            return System.IO.Path.GetExtension(p).ToLowerInvariant();
+        }
+    }
+
+    // 目录：开口朝上的文件夹
+    static readonly System.Windows.Media.Geometry FolderIcon = System.Windows.Media.Geometry.Parse(
+        "M3 19V7.5h6.3l1.9 2.1H21V19H3z");
+
+    // 文档：一页纸 + 右上角折角
+    const string PagePath = "M6.6 3h7.1l5 5v13H6.6z M13.7 3v5.1h4.9";
+
+    static readonly Dictionary<string, System.Windows.Media.Geometry> FileIcons = new()
+    {
+        [".md"] = Parse(PagePath + " M9.6 13.2h5.8 M9.6 16.6h4.2"),
+        [".markdown"] = Parse(PagePath + " M9.6 13.2h5.8 M9.6 16.6h4.2"),
+        [".mdown"] = Parse(PagePath + " M9.6 13.2h5.8 M9.6 16.6h4.2"),
+        [".txt"] = Parse(PagePath + " M9.6 13h5.8 M9.6 16.5h5.8"),
+        [".json"] = Parse(PagePath + " M11.4 13l-2 2.3 2 2.3 M13.6 13l2 2.3-2 2.3"),
+        [".yml"] = Parse(PagePath + " M11.4 13l-2 2.3 2 2.3 M13.6 13l2 2.3-2 2.3"),
+        [".yaml"] = Parse(PagePath + " M11.4 13l-2 2.3 2 2.3 M13.6 13l2 2.3-2 2.3"),
+    };
+
+    static readonly System.Windows.Media.Geometry DefaultFileIcon = Parse(PagePath);
+
+    static System.Windows.Media.Geometry Parse(string d) => System.Windows.Media.Geometry.Parse(d);
+
+    static System.Windows.Media.Geometry FileIconFor(string ext) =>
+        ext != null && FileIcons.TryGetValue(ext, out var g) ? g : DefaultFileIcon;
+
     public List<FileNode> Children { get; } = new();
 }
