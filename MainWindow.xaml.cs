@@ -1595,18 +1595,14 @@ public partial class MainWindow : Window
         catch { }
     }
 
-    /// <summary>在树里选中一个文件（点图标/空白处、或用键盘上下）就打开它，不要求正好点到文件名</summary>
-    private async void FileTree_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
+    /// <summary>单击只选中（交给 TreeView 默认行为），双击才打开；目录双击折叠/展开</summary>
+    private void FileNode_Click(object sender, MouseButtonEventArgs e)
     {
-        if (e.NewValue is FileNode n && !n.IsDir && n.Path != null &&
-            !string.Equals(n.Path, _current?.FilePath, StringComparison.OrdinalIgnoreCase))
-            await OpenPathAsync(n.Path);
-    }
-
-    private async void FileNode_Click(object sender, MouseButtonEventArgs e)
-    {
-        if (sender is FrameworkElement fe && fe.DataContext is FileNode n && !n.IsDir && n.Path != null)
-            await OpenPathAsync(n.Path);
+        if (sender is not FrameworkElement fe || fe.DataContext is not FileNode n) return;
+        if (e.ClickCount < 2) return;         // 单击不处理，保持“选中”
+        e.Handled = true;
+        if (n.IsDir) { SetStructureExpanded(n, !n.IsExpanded); return; }
+        if (n.Path != null) _ = OpenPathAsync(n.Path);
     }
 
     /* ===================== 菜单 ===================== */

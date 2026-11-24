@@ -195,7 +195,7 @@
               Stroke="{DynamicResource FgMuted}" StrokeThickness="1.25" StrokeLineJoin="Round"
               Fill="Transparent" VerticalAlignment="Center" Margin="0,0,6,0" />
         <TextBlock Text="{Binding Name}" FontSize="12.5" TextTrimming="CharacterEllipsis"
-                   ToolTip="{Binding Name}" MouseLeftButtonUp="FileNode_Click">
+                   ToolTip="{Binding Name}" MouseLeftButtonDown="FileNode_Click">
           <TextBlock.Style>
             <Style TargetType="TextBlock">
               <Setter Property="Foreground" Value="{DynamicResource Fg}" />
@@ -375,8 +375,9 @@
                           HorizontalScrollBarVisibility="Disabled" Padding="6,0,6,12">
               <StackPanel>
                 <TreeView x:Name="FileTree" Background="Transparent" BorderThickness="0"
-                          SelectedItemChanged="FileTree_SelectedItemChanged"
                           ItemTemplate="{StaticResource FileNodeTemplate}"
+                          PreviewMouseRightButtonDown="FileTree_PreviewRightClick"
+                          ContextMenuOpening="FileTree_ContextOpening"
                           ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                           ScrollViewer.VerticalScrollBarVisibility="Disabled">
                   <TreeView.ItemContainerStyle>
@@ -386,6 +387,11 @@
                   </TreeView.ItemContainerStyle>
                   <!-- 树自己不要 ScrollViewer：它会把滚轮事件吃掉（内层纵向滚动是 Disabled，
                        收到 Wheel 什么也不做但仍算已处理），外面 SideScroll 就再也滚不动了 -->
+                  <!-- 右键菜单在 ContextMenuOpening 里动态重建：先挂一个空的，
+                       WPF 才会在右击时把事件发出来 -->
+                  <TreeView.ContextMenu>
+                    <ContextMenu />
+                  </TreeView.ContextMenu>
                   <TreeView.Template>
                     <ControlTemplate TargetType="TreeView">
                       <ItemsPresenter />

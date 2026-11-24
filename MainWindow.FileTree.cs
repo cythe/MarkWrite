@@ -1,0 +1,417 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using MarkWrite.Models;
+
+namespace MarkWrite;
+
+/// <summary>
+/// 侧栏文件树的交互：单击选中、双击打开、右键文件菜单。
+/// 放在单独的分部类里，免得 MainWindow.xaml.cs 继续膨胀。
+/// </summary>
+public partial class MainWindow
+{
+    // 右键当前命中的节点（菜单里所有动作都以它为目标）
+    private FileNode? _ctxNode;
+
+    private static FileNode? NodeOf(object src) =>
+        (src as FrameworkElement)?.DataContext as FileNode;
+
+    /* ---------------- 单击选中 / 双击打开 ---------------- */
+
+    /// <summary>展开/收起一个目录节点（要先把对应的 TreeViewItem 找出来）</summary>
+    private void SetStructureExpanded(FileNode node, bool expanded)
+    {
+        node.IsExpanded = expanded;
+        if (FileTree.Items.Count == 0 || FileTree.Items[0] is not FileNode root) return;
+        var chain = ChainToNode(root, node);
+        if (chain == null) return;
+        ItemsControl parent = FileTree;
+        foreach (var item in chain)
+        {
+            (parent as FrameworkElement)?.UpdateLayout();
+            if (parent.ItemContainerGenerator.ContainerFromItem(item) is not TreeViewItem tvi) return;
+            tvi.IsExpanded = expanded;
+            tvi.UpdateLayout();
+            parent = tvi;
+        }
+    }
+
+    /// <summary>从根到目标节点的链（按引用比较，用于展开/收起）</summary>
+    private static List<FileNode>? ChainToNode(FileNode node, FileNode target)
+    {
+        if (ReferenceEquals(node, target)) return new List<FileNode> { node };
+        foreach (var child in node.Children)
+        {
+            var sub = ChainToNode(child, target);
+            if (sub != null) { sub.Insert(0, node); return sub; }
+        }
+        return null;
+    }
+
+    /* ---------------- 右键：先把光标落到命中的节点，再弹菜单 ---------------- */
+
+    private void FileTree_PreviewRightClick(object sender, MouseButtonEventArgs e)
+    {
+        _ctxNode = NodeOf(e.OriginalSource);
+        if (_ctxNode == null) { e.Handled = true; return; }
+        if (FileTree.ContainerFromElement((DependencyObject)e.OriginalSource) is TreeViewItem tvi)
+            tvi.IsSelected = true;
+    }
+
+    private void FileTree_ContextOpening(object sender, ContextMenuEventArgs e)
+    {
+        if (_ctxNode == null) { e.Handled = true; return; }
+
+        var cm = new ContextMenu
+        {
+            PlacementTarget = FileTree,
+            Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint,
+            Style = (Style)FindResource("MenuStyle"),
+        };
+
+        var n = _ctxNode;
+        if (n.IsDir)
+        {
+            cm.Items.Add(MI("新建文件", null, () => NewFileIn(n)));
+            cm.Items.Add(MI("新建文件夹", null, () => NewFolderIn(n)));
+            cm.Items.Add(new Separator());
+        }
+        else
+        {
+            cm.Items.Add(MI("打开", null, () => _ = OpenPathAsync(n.Path!)));
+            cm.Items.Add(MI("新窗口打开", null, () => OpenInNewWindow(n.Path!)));
+            cm.Items.Add(new Separator());
+        }
+
+        cm.Items.Add(MI("重命名", null, () => RenameNode(n)));
+        cm.Items.Add(MI("复制文件路径", null, () => CopyPath(n)));
+        cm.Items.Add(MI("创建副本", null, () => DuplicateNode(n)));
+        cm.Items.Add(new Separator());
+        cm.Items.Add(MI("属性", null, () => ShowProperties(n)));
+        cm.Items.Add(MI("打开文件位置", null, () => RevealInExplorer(n)));
+        cm.Items.Add(new Separator());
+        cm.Items.Add(MI("删除", null, () => DeleteNode(n)));
+
+        FileTree.ContextMenu = cm;
+        cm.IsOpen = true;
+        e.Handled = true;
+    }
+
+    /* ---------------- 具体动作 ---------------- */
+
+    private void OpenInNewWindow(string path)
+    {
+        try
+        {
+            var exe = Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName;
+            if (string.IsNullOrEmpty(exe)) { Toast("拿不到程序路径"); return; }
+            Process.Start(new ProcessStartInfo(exe, "\"" + path + "\"") { UseShellExecute = true });
+        }
+        catch (Exception ex) { Toast("新窗口打开失败：" + ex.Message); }
+    }
+
+    private void CopyPath(FileNode n)
+    {
+        if (string.IsNullOrEmpty(n.Path)) return;
+        try { Clipboard.SetText(n.Path!); Toast("已复制路径"); }
+        catch (Exception ex) { Toast("复制失败：" + ex.Message); }
+    }
+
+    private void RevealInExplorer(FileNode n)
+    {
+        var p = n.Path;
+        if (string.IsNullOrEmpty(p)) return;
+        try
+        {
+            var args = n.IsDir ? "\"" + p + "\"" : "/select,\"" + p + "\"";
+            Process.Start(new ProcessStartInfo("explorer.exe", args) { UseShellExecute = true });
+        }
+        catch (Exception ex) { Toast("打开失败：" + ex.Message); }
+    }
+
+    /// <summary>Windows 原生“属性”对话框</summary>
+    private void ShowProperties(FileNode n)
+    {
+        var p = n.Path;
+        if (string.IsNullOrEmpty(p)) return;
+        try
+        {
+            var info = new SHELLEXECUTEINFO
+            {
+                cbSize = Marshal.SizeOf<SHELLEXECUTEINFO>(),
+                lpVerb = "properties",
+                lpFile = p,
+                nShow = 5,                       // SW_SHOW
+                fMask = SEE_MASK_INVOKEIDLIST,
+            };
+            if (!ShellExecuteEx(ref info)) Toast("打不开属性对话框");
+        }
+        catch (Exception ex) { Toast("属性失败：" + ex.Message); }
+    }
+
+    private void DeleteNode(FileNode n)
+    {
+        var p = n.Path;
+        if (string.IsNullOrEmpty(p)) return;
+        var kind = n.IsDir ? "文件夹" : "文件";
+        if (MessageBox.Show($"确定删除这个{kind}？\n\n{n.Name}\n\n（删除后不进回收站，无法恢复）",
+                "删除", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
+        try
+        {
+            if (n.IsDir) Directory.Delete(p!, true);
+            else File.Delete(p!);
+
+            // 这个文件如果开着，把标签的连接断掉（内容还在，另存为可以救回来）
+            var tab = _tabs.FirstOrDefault(t => string.Equals(t.FilePath, p, StringComparison.OrdinalIgnoreCase));
+            if (tab != null) { tab.FilePath = null; tab.Dirty = true; }
+
+            ReloadTree();
+            Toast($"已删除{kind}");
+        }
+        catch (Exception ex) { Toast("删除失败：" + ex.Message); }
+    }
+
+    private void DuplicateNode(FileNode n)
+    {
+        var p = n.Path;
+        if (string.IsNullOrEmpty(p)) return;
+        try
+        {
+            if (n.IsDir) { CopyDir(p!, UniquePath(p!, " - 副本")); }
+            else
+            {
+                var target = UniquePath(p!, " - 副本");
+                File.Copy(p!, target);
+            }
+            ReloadTree();
+            Toast("已创建副本");
+        }
+        catch (Exception ex) { Toast("创建副本失败：" + ex.Message); }
+    }
+
+    private static void CopyDir(string src, string dst)
+    {
+        Directory.CreateDirectory(dst);
+        foreach (var f in Directory.GetFiles(src))
+            File.Copy(f, Path.Combine(dst, Path.GetFileName(f)), true);
+        foreach (var d in Directory.GetDirectories(src))
+            CopyDir(d, Path.Combine(dst, Path.GetFileName(d)));
+    }
+
+    /// <summary>a.md → "a - 副本.md"，重名再追加 (2)、(3)…</summary>
+    private static string UniquePath(string path, string suffix)
+    {
+        var dir = Path.GetDirectoryName(path)!;
+        var ext = Path.GetExtension(path);
+        var stem = Path.GetFileNameWithoutExtension(path);
+        var candidate = Path.Combine(dir, stem + suffix + ext);
+        var i = 2;
+        while (File.Exists(candidate) || Directory.Exists(candidate))
+            candidate = Path.Combine(dir, stem + suffix + " (" + i++ + ")" + ext);
+        return candidate;
+    }
+
+    private void RenameNode(FileNode n)
+    {
+        var p = n.Path;
+        if (string.IsNullOrEmpty(p)) return;
+        if (!PromptText("重命名", n.Name, out var name)) return;
+        name = name.Trim();
+        if (name.Length == 0 || name == n.Name) return;
+
+        // 只改名字，不允许输入路径分隔符
+        if (name.IndexOfAny(new[] { '\\', '/', ':', '*', '?', '"', '<', '>', '|' }) >= 0)
+        {
+            Toast("名字里不能包含 \\ / : * ? \" < > |");
+            return;
+        }
+        try
+        {
+            var dir = Path.GetDirectoryName(p)!;
+            var target = Path.Combine(dir, name);
+            if (File.Exists(target) || Directory.Exists(target)) { Toast("同名文件已存在"); return; }
+
+            if (n.IsDir) Directory.Move(p!, target);
+            else File.Move(p!, target);
+
+            // 开着的标签跟着改路径，否则保存会写回旧位置
+            foreach (var tab in _tabs)
+                if (string.Equals(tab.FilePath, p, StringComparison.OrdinalIgnoreCase))
+                    tab.FilePath = target;
+
+            ReloadTree();
+            Toast("已重命名");
+        }
+        catch (Exception ex) { Toast("重命名失败：" + ex.Message); }
+    }
+
+    private void NewFileIn(FileNode dirNode)
+    {
+        if (!PromptText("新建文件", "新建文档.md", out var name)) return;
+        name = name.Trim();
+        if (name.Length == 0) return;
+        if (!Path.HasExtension(name)) name += ".md";
+        try
+        {
+            var dir = dirNode.Path!;
+            var path = Path.Combine(dir, name);
+            if (File.Exists(path)) { Toast("同名文件已存在"); return; }
+            File.WriteAllText(path, "# " + Path.GetFileNameWithoutExtension(name) + Environment.NewLine);
+            ReloadTree();
+            _ = OpenPathAsync(path);
+        }
+        catch (Exception ex) { Toast("新建文件失败：" + ex.Message); }
+    }
+
+    private void NewFolderIn(FileNode dirNode)
+    {
+        if (!PromptText("新建文件夹", "新建文件夹", out var name)) return;
+        name = name.Trim();
+        if (name.Length == 0) return;
+        try
+        {
+            var path = Path.Combine(dirNode.Path!, name);
+            if (Directory.Exists(path)) { Toast("同名文件夹已存在"); return; }
+            Directory.CreateDirectory(path);
+            ReloadTree();
+        }
+        catch (Exception ex) { Toast("新建文件夹失败：" + ex.Message); }
+    }
+
+    /// <summary>重建树并尽量把当前编辑的文件重新选中</summary>
+    private void ReloadTree()
+    {
+        var root = _folderRoot;
+        if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) return;
+        var active = _current?.FilePath;
+        _activeNode = null;
+        LoadFolder(root!);
+        if (!string.IsNullOrEmpty(active)) SelectFileInTree(active!);
+    }
+
+    /* ---------------- 通用输入框（新建/重命名用） ---------------- */
+
+    private bool PromptText(string title, string initial, out string result)
+    {
+        result = "";
+
+        var panelBrush = (Brush)FindResource("PanelBg");
+        var lineBrush = (Brush)FindResource("Line");
+        var fgBrush = (Brush)FindResource("Fg");
+
+        var win = new Window
+        {
+            Title = title,
+            Owner = this,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Width = 420,
+            Height = 190,
+            ResizeMode = ResizeMode.NoResize,
+            ShowInTaskbar = false,
+            WindowStyle = WindowStyle.None,
+            Background = panelBrush,
+            Foreground = fgBrush,
+            FontFamily = FontFamily,
+        };
+        System.Windows.Shell.WindowChrome.SetWindowChrome(win, new System.Windows.Shell.WindowChrome
+        {
+            CaptionHeight = 40,
+            ResizeBorderThickness = new Thickness(0),
+            GlassFrameThickness = new Thickness(0),
+            UseAeroCaptionButtons = false,
+        });
+
+        var root = new Grid { Margin = new Thickness(14) };
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+        var head = new TextBlock
+        {
+            Text = title,
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = fgBrush,
+            Margin = new Thickness(0, 0, 0, 10),
+        };
+        Grid.SetRow(head, 0);
+        root.Children.Add(head);
+
+        var box = new TextBox
+        {
+            Text = initial,
+            FontSize = 13,
+            Padding = new Thickness(6, 5, 6, 5),
+            BorderBrush = lineBrush,
+            Background = (Brush)FindResource("SubBg"),
+            Foreground = fgBrush,
+            CaretBrush = fgBrush,
+        };
+        Grid.SetRow(box, 1);
+        root.Children.Add(box);
+
+        var buttons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+        };
+        var tabStyle = (Style)FindResource("SideTab");
+        var ok = new Button { Content = "确定", Width = 76, Height = 28, IsDefault = true, Margin = new Thickness(0, 0, 8, 0), Style = tabStyle, Foreground = (Brush)FindResource("Accent"), FontWeight = FontWeights.SemiBold };
+        var cancel = new Button { Content = "取消", Width = 76, Height = 28, IsCancel = true, Style = tabStyle };
+        buttons.Children.Add(ok);
+        buttons.Children.Add(cancel);
+        Grid.SetRow(buttons, 2);
+        root.Children.Add(buttons);
+
+        var outer = new Border
+        {
+            BorderBrush = lineBrush,
+            BorderThickness = new Thickness(1),
+            Background = panelBrush,
+            Child = root,
+        };
+        win.Content = outer;
+
+        var picked = "";
+        ok.Click += (_, _) => { picked = box.Text; win.DialogResult = true; };
+        win.Loaded += (_, _) => { box.Focus(); box.SelectAll(); };
+
+        if (win.ShowDialog() != true) return false;
+        result = picked;
+        return true;
+    }
+
+    /* ---------------- shell32 ---------------- */
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct SHELLEXECUTEINFO
+    {
+        public int cbSize;
+        public uint fMask;
+        public IntPtr hwnd;
+        [MarshalAs(UnmanagedType.LPWStr)] public string? lpVerb;
+        [MarshalAs(UnmanagedType.LPWStr)] public string? lpFile;
+        [MarshalAs(UnmanagedType.LPWStr)] public string? lpParameters;
+        [MarshalAs(UnmanagedType.LPWStr)] public string? lpDirectory;
+        public int nShow;
+        public IntPtr hInstApp;
+        public IntPtr lpIDList;
+        [MarshalAs(UnmanagedType.LPWStr)] public string? lpClass;
+        public IntPtr hkeyClass;
+        public uint dwHotKey;
+        public IntPtr hIcon;
+        public IntPtr hProcess;
+    }
+
+    private const uint SEE_MASK_INVOKEIDLIST = 0x0000000C;
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool ShellExecuteEx(ref SHELLEXECUTEINFO lpExecInfo);
+}
