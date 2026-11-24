@@ -11,6 +11,7 @@
     <Version>1.0.0</Version>
     <Product>MarkWrite</Product>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\markwrite.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
@@ -19,6 +20,9 @@
 
   <ItemGroup>
     <None Update="Resources\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 窗口左上角 / 任务栏 / alt-tab 用同一套图标 -->
+    <Resource Include="Assets\markwrite.ico" />
+    <Resource Include="Assets\markwrite-64.png" />
   </ItemGroup>
 
 </Project>

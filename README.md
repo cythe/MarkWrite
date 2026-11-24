@@ -75,3 +75,41 @@ tests/
 3. 导出 HTML（`exportHtml`）、大纲点击跳转（`gotoBlock`）
 4. 粘贴图片（`imagePaste` → 宿主落盘 → `insertImage` 已通，剪贴板图片事件未接）
 5. 打印 / 导出 PDF 的样式细节
+
+## 绿色版发布（portable）
+
+不做 installer，直接发一个文件夹：
+
+```bash
+dotnet publish -c Release -r win-x64 --self-contained false -o dist/MarkWrite-portable
+```
+
+产物是 `dist/MarkWrite-portable/`（约 13 MB），整个文件夹打包成 zip 发出去即可：
+
+- `MarkWrite.exe` + `.dll`：.NET 10 运行时**需要用户机器自备**（Win11 一般有；
+  要免依赖就加 `--self-contained true`，体积会到 70 MB 左右）
+- `Resources/editor/`：前端（app.bundle.js、vendor、styles.css、index.html），
+  必须跟 exe 一起待在 exe 同级目录下，否则 WebView2 打不开
+- WebView2 Runtime：Win10/11 自带 Evergreen，一般不用管
+- 用户数据（配置、标签列表、WebView2 缓存）写在 `%LOCALAPPDATA%\MarkWrite`，
+  不落在程序目录，所以整个文件夹可以随便挪
+
+## 文件关联（不用 installer）
+
+启动时会往 `HKCU\Software\Classes` 写一份登记（不需要管理员、不写 HKLM）：
+
+```
+HKCU\Software\Classes\MarkWrite.md\shell\open\command   ->  "…\MarkWrite.exe" "%1"
+HKCU\Software\Classes\MarkWrite.md\DefaultIcon           ->  "…\MarkWrite.exe",0
+HKCU\Software\Classes\Applications\MarkWrite.exe\...    ->  让"打开方式"里显示 MarkWrite
+HKCU\Software\Classes\.md\OpenWithProgids\MarkWrite.md   ->  挂进 .md 的候选打开方式
+```
+
+所以 MarkWrite 会固定出现在 .md 的"打开方式"列表里；exe 被搬走以后，
+下次启动会按新路径重新登记。
+
+想把 MarkWrite 设成**默认**程序：菜单 `☰ → 文件 → 设为默认打开方式（.md）…`，
+程序会唤起系统的"打开方式"对话框，用户勾上"始终使用此应用"就成。
+
+> Win10/11 起默认程序是 `UserChoice` + 哈希保护的，**第三方程序不允许静默设置**，
+> 只能登记候选 + 让用户点一次。这也是绿色版唯一稳妥的做法，别去改 UserChoice 的哈希。
