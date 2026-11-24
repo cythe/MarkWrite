@@ -99,8 +99,8 @@ dotnet publish -c Release -r win-x64 --self-contained false -o dist/MarkWrite-po
 程序**不写注册表**。关联由发布包里的脚本负责，`packaging/` 里的文件会在
 `dotnet publish` 时自动复制到发布目录：
 
-- `install.cmd` → 登记 `HKCU\Software\Classes` 下三项（ProgID / Applications /
-  `.md\OpenWithProgids`），然后问你要不要用系统对话框设成默认程序
+- `install.cmd` → 只登记 `HKCU\Software\Classes` 下三项（ProgID / Applications /
+  `.md\OpenWithProgids`），并在结尾告诉用户怎么自己设默认；不代为设置
 - `uninstall.cmd` → 删掉这三项；如果 `.md` 的默认程序正好是 MarkWrite，
   连 `FileExts\.md\UserChoice` 一起删掉（复位），不会留下"双击没反应"的残留
 

@@ -61,25 +61,7 @@ Add-Type -Namespace Win32 -Name Shell -MemberDefinition @'
 
 Write-Host "完成：MarkWrite 已经出现在 .md 的『打开方式』列表里。" -ForegroundColor Green
 Write-Host ""
-Write-Host "要不要现在把 MarkWrite 设成 .md 的默认程序？"
-Write-Host "（Windows 只允许用户自己确认：接下来弹出的对话框里选 MarkWrite，"
-Write-Host "  并勾上『始终使用此应用打开 .md 文件』）"
-$answer = Read-Host "现在设置？[y/N]"
-
-if ($answer -match '^[Yy]') {
-    $sample = Join-Path $env:TEMP 'MarkWrite-关联示例.md'
-    if (-not (Test-Path $sample)) { Set-Content -Path $sample -Value '# MarkWrite' -Encoding UTF8 }
-
-    Add-Type -Namespace Win32 -Name Assoc -MemberDefinition @'
-[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-public struct OPENASINFO { public string pcszFile; public string pcszClass; public uint oaifInFlags; }
-[DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-public static extern int SHOpenWithDialog(IntPtr hwndParent, ref OPENASINFO poainfo);
-'@
-    $info = New-Object Win32.Assoc+OPENASINFO
-    $info.pcszFile = $sample
-    $info.oaifInFlags = 0x00000001 -bor 0x00000002 -bor 0x00000020   # 允许登记 + 登记扩展名 + 隐藏"浏览"
-    [void][Win32.Assoc]::SHOpenWithDialog([IntPtr]::Zero, [ref]$info)
-} else {
-    Write-Host "已跳过。以后想设默认：右键任意 .md → 打开方式 → 选择其他应用 → MarkWrite → 勾『始终使用』。"
-}
+Write-Host "接下来如果要让它成为默认程序，请你自己操作一次（Windows 只允许用户确认）："
+Write-Host "  方法一：右键任意 .md 文件 → 打开方式 → 选择其他应用 → MarkWrite → 勾选『始终使用』"
+Write-Host "  方法二：设置 → 应用 → 默认应用 → 按文件类型选择默认值 → 找到 .md → 选 MarkWrite"
+Write-Host "（不做这一步也能用：以后右键 .md → 打开方式 里就能看到 MarkWrite。）"
