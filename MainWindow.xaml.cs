@@ -1110,6 +1110,19 @@ public partial class MainWindow : Window
         SetBrush("ScrollThumb", WithAlpha(p.FgMuted, 0x4D));
         SetBrush("ScrollThumbHover", WithAlpha(p.FgMuted, 0x8C));
 
+        // 选中色统一：打开右键菜单/切走焦点时 TreeViewItem 会改用
+        // InactiveSelectionHighlightBrushKey，颜色就变浅，看起来像"选中丢了"。
+        // 把活动和非活动两套键都指向同一个主题色。
+        if (Application.Current != null)
+        {
+            var selBg = new SolidColorBrush((Color)ColorConverter.ConvertFromString(p.AccentSoft));
+            var selFg = new SolidColorBrush((Color)ColorConverter.ConvertFromString(p.Fg));
+            Application.Current.Resources[SystemColors.HighlightBrushKey] = selBg;
+            Application.Current.Resources[SystemColors.InactiveSelectionHighlightBrushKey] = selBg;
+            Application.Current.Resources[SystemColors.HighlightTextBrushKey] = selFg;
+            Application.Current.Resources[SystemColors.InactiveSelectionHighlightTextBrushKey] = selFg;
+        }
+
         StatTheme.Text = ThemePalette.DisplayName(theme);
         ApplyWebBackground();
         if (notifyEditor) Send(new { cmd = "setTheme", theme = theme });
