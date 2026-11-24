@@ -1106,6 +1106,9 @@ public partial class MainWindow : Window
         SetBrush("Accent", p.Accent);
         SetBrush("AccentSoft", p.AccentSoft);
         SetBrush("HoverBg", p.Hover);
+        // 滚动条滑块跟着主题走（半透明，不用系统默认的灰白块）
+        SetBrush("ScrollThumb", WithAlpha(p.FgMuted, 0x4D));
+        SetBrush("ScrollThumbHover", WithAlpha(p.FgMuted, 0x8C));
 
         StatTheme.Text = ThemePalette.DisplayName(theme);
         ApplyWebBackground();
@@ -1113,6 +1116,14 @@ public partial class MainWindow : Window
         RebuildTabStrip();
         BuildOutlinePanel();
         SyncSideTabStyles();
+    }
+
+    /// <summary>给 #RRGGBB 加上透明度，得到 #AARRGGBB</summary>
+    private static string WithAlpha(string hex, byte alpha)
+    {
+        var h = hex.TrimStart('#');
+        if (h.Length == 8) h = h.Substring(2);
+        return "#" + alpha.ToString("X2") + h;
     }
 
     private void SetBrush(string key, string hex)
@@ -1390,7 +1401,7 @@ public partial class MainWindow : Window
             foreach (var p in recents.Take(5))
                 cm.Items.Add(MI(System.IO.Path.GetFileName(p.TrimEnd('\\', '/')) + "    " + p, null, () => OpenRecentFolder(p)));
             if (recents.Count > 5)
-                cm.Items.Add(MI("…", null, ShowRecentFolderPicker));
+                cm.Items.Add(MI("更多目录…", null, ShowRecentFolderPicker));
         }
 
         Dispatcher.BeginInvoke(new Action(() =>
@@ -1427,6 +1438,7 @@ public partial class MainWindow : Window
             ShowInTaskbar = false,
             WindowStyle = WindowStyle.ToolWindow,
             Background = (Brush)FindResource("PanelBg"),
+            Foreground = (Brush)FindResource("Fg"),
             FontFamily = FontFamily,
         };
 
@@ -1436,10 +1448,9 @@ public partial class MainWindow : Window
 
         var list = new ListBox
         {
-            FontSize = 12.5,
-            BorderThickness = new Thickness(0),
-            Background = Brushes.Transparent,
+            Style = (Style)FindResource("PickerList"),
             ItemsSource = folders,
+            Margin = new Thickness(0, 2, 0, 0),
         };
         list.SelectedIndex = 0;
         Grid.SetRow(list, 0);
@@ -1451,8 +1462,13 @@ public partial class MainWindow : Window
             HorizontalAlignment = HorizontalAlignment.Right,
             Margin = new Thickness(0, 12, 0, 0),
         };
-        var openBtn = new Button { Content = "打开", Width = 76, Height = 26, IsDefault = true, Margin = new Thickness(0, 0, 8, 0) };
-        var cancelBtn = new Button { Content = "取消", Width = 76, Height = 26, IsCancel = true };
+        var tabStyle = (Style)FindResource("SideTab");
+        var openBtn = new Button
+        {
+            Content = "打开", Width = 76, Height = 26, IsDefault = true, Margin = new Thickness(0, 0, 8, 0),
+            Style = tabStyle, Foreground = (Brush)FindResource("Accent"), FontWeight = FontWeights.SemiBold,
+        };
+        var cancelBtn = new Button { Content = "取消", Width = 76, Height = 26, IsCancel = true, Style = tabStyle };
         buttons.Children.Add(openBtn);
         buttons.Children.Add(cancelBtn);
         Grid.SetRow(buttons, 1);
