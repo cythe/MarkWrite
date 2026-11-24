@@ -1129,7 +1129,11 @@ public partial class MainWindow : Window
     private void SetBrush(string key, string hex)
     {
         var c = (Color)ColorConverter.ConvertFromString(hex);
-        Resources[key] = new SolidColorBrush(c);
+        var brush = new SolidColorBrush(c);
+        Resources[key] = brush;
+        // 独立 Window / popup 不在主窗口的可视树里，DynamicResource 查不到主窗口资源，
+        // 所以同步一份到应用级，保证对话框里的悬停色、强调色也能取到
+        if (Application.Current != null) Application.Current.Resources[key] = brush;
     }
 
     private void ApplyWebBackground()
@@ -1420,61 +1424,129 @@ public partial class MainWindow : Window
         _settings.Save();
     }
 
-    /// <summary>最近目录超过 5 个时，"…"打开的完整列表</summary>
+    /// <summary>最近目录超过 5 个时，"更多目录…"打开的完整列表</summary>
     private void ShowRecentFolderPicker()
     {
         var folders = _settings.RecentFolders.Where(Directory.Exists).ToList();
         if (folders.Count == 0) { Toast("还没有最近使用的目录"); return; }
 
+        var panelBrush = (Brush)FindResource("PanelBg");
+        var lineBrush = (Brush)FindResource("Line");
+        var fgBrush = (Brush)FindResource("Fg");
+
+        // 自绘标题栏：系统的 ToolWindow 标题栏是浅色的，跟主题对不上
         var win = new Window
         {
             Title = "最近使用的目录",
             Owner = this,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Width = 560,
-            Height = 400,
+            Height = 420,
             MinWidth = 380,
             MinHeight = 260,
             ShowInTaskbar = false,
-            WindowStyle = WindowStyle.ToolWindow,
-            Background = (Brush)FindResource("PanelBg"),
-            Foreground = (Brush)FindResource("Fg"),
+            WindowStyle = WindowStyle.None,
+            ResizeMode = ResizeMode.CanResize,
+            Background = panelBrush,
+            Foreground = fgBrush,
             FontFamily = FontFamily,
         };
+        System.Windows.Shell.WindowChrome.SetWindowChrome(win, new System.Windows.Shell.WindowChrome
+        {
+            CaptionHeight = 44,
+            ResizeBorderThickness = new Thickness(6),
+            GlassFrameThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(0),
+            UseAeroCaptionButtons = false,
+        });
 
-        var root = new Grid { Margin = new Thickness(14) };
+        var outer = new Border
+        {
+            BorderBrush = lineBrush,
+            BorderThickness = new Thickness(1),
+            Background = panelBrush,
+        };
+        var root = new Grid();
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(44) });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
+        // ---- 标题栏 ----
+        var header = new Grid();
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var title = new TextBlock
+        {
+            Text = "最近使用的目录",
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = fgBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(14, 0, 0, 0),
+        };
+        var closeBtn = new Button
+        {
+            Content = "✕",
+            Width = 38,
+            Height = 28,
+            Margin = new Thickness(0, 0, 8, 0),
+            Style = (Style)FindResource("FlatBtn"),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(closeBtn, true);
+        closeBtn.Click += (_, _) => win.Close();
+        Grid.SetColumn(closeBtn, 1);
+        header.Children.Add(title);
+        header.Children.Add(closeBtn);
+        Grid.SetRow(header, 0);
+        root.Children.Add(header);
+
+        // ---- 列表 ----
         var list = new ListBox
         {
             Style = (Style)FindResource("PickerList"),
             ItemsSource = folders,
-            Margin = new Thickness(0, 2, 0, 0),
+            Margin = new Thickness(10, 0, 10, 0),
+            SelectedIndex = 0,
         };
-        list.SelectedIndex = 0;
-        Grid.SetRow(list, 0);
+        Grid.SetRow(list, 1);
         root.Children.Add(list);
 
+        // ---- 底部按钮 ----
+        var tabStyle = (Style)FindResource("SideTab");
         var buttons = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0, 12, 0, 0),
+            Margin = new Thickness(0, 12, 14, 12),
         };
-        var tabStyle = (Style)FindResource("SideTab");
         var openBtn = new Button
         {
-            Content = "打开", Width = 76, Height = 26, IsDefault = true, Margin = new Thickness(0, 0, 8, 0),
-            Style = tabStyle, Foreground = (Brush)FindResource("Accent"), FontWeight = FontWeights.SemiBold,
+            Content = "打开",
+            Width = 76,
+            Height = 28,
+            IsDefault = true,
+            Margin = new Thickness(0, 0, 8, 0),
+            Style = tabStyle,
+            Foreground = (Brush)FindResource("Accent"),
+            FontWeight = FontWeights.SemiBold,
         };
-        var cancelBtn = new Button { Content = "取消", Width = 76, Height = 26, IsCancel = true, Style = tabStyle };
+        var cancelBtn = new Button
+        {
+            Content = "取消",
+            Width = 76,
+            Height = 28,
+            IsCancel = true,
+            Style = tabStyle,
+        };
         buttons.Children.Add(openBtn);
         buttons.Children.Add(cancelBtn);
-        Grid.SetRow(buttons, 1);
+        Grid.SetRow(buttons, 2);
         root.Children.Add(buttons);
 
-        win.Content = root;
+        outer.Child = root;
+        win.Content = outer;
 
         void Confirm()
         {
