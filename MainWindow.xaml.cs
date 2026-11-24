@@ -1362,19 +1362,10 @@ public partial class MainWindow : Window
             Style = (Style)FindResource("MenuStyle"),
         };
 
+        // 1. 打开目录
         cm.Items.Add(MI("打开目录…", null, () => OpenFolder_Click(this, new RoutedEventArgs())));
 
-        var recents = _settings.RecentFolders.Where(Directory.Exists).Take(10).ToList();
-        if (recents.Count > 0)
-        {
-            var items = recents.Select(p => (object)MI(
-                    System.IO.Path.GetFileName(p.TrimEnd('\\', '/')) + "    " + p,
-                    null,
-                    () => { LoadFolder(p); ShowSideMode("files"); _settings.Save(); }))
-                .ToArray();
-            cm.Items.Add(Group("最近使用的目录", items));
-        }
-
+        // 2. 在资源管理器中显示（当前目录）
         var show = MI("在资源管理器中显示", null, () =>
         {
             var target = _folderRoot;
@@ -1390,11 +1381,93 @@ public partial class MainWindow : Window
         show.IsEnabled = !string.IsNullOrEmpty(_folderRoot) || _current?.FilePath != null;
         cm.Items.Add(show);
 
+        // 3. 最近使用的目录：直接平铺，最多 5 个；还有更多就给一个"…"
+        var recents = _settings.RecentFolders.Where(Directory.Exists).ToList();
+        if (recents.Count > 0)
+        {
+            cm.Items.Add(new Separator());
+            cm.Items.Add(new MenuItem { Header = "最近使用的目录", IsEnabled = false, FontSize = 11 });
+            foreach (var p in recents.Take(5))
+                cm.Items.Add(MI(System.IO.Path.GetFileName(p.TrimEnd('\\', '/')) + "    " + p, null, () => OpenRecentFolder(p)));
+            if (recents.Count > 5)
+                cm.Items.Add(MI("…", null, ShowRecentFolderPicker));
+        }
+
         Dispatcher.BeginInvoke(new Action(() =>
         {
             try { cm.IsOpen = true; }
             catch (Exception ex) { Toast("打开目录菜单失败：" + ex.Message); }
         }), DispatcherPriority.Background);
+    }
+
+    /// <summary>切换到一个最近用过的目录（会顶到最近列表最前面）</summary>
+    private void OpenRecentFolder(string path)
+    {
+        if (!Directory.Exists(path)) { Toast("目录不存在：" + path); return; }
+        LoadFolder(path);          // LoadFolder 里已经 PushRecentFolder + 刷新底栏
+        ShowSideMode("files");
+        _settings.Save();
+    }
+
+    /// <summary>最近目录超过 5 个时，"…"打开的完整列表</summary>
+    private void ShowRecentFolderPicker()
+    {
+        var folders = _settings.RecentFolders.Where(Directory.Exists).ToList();
+        if (folders.Count == 0) { Toast("还没有最近使用的目录"); return; }
+
+        var win = new Window
+        {
+            Title = "最近使用的目录",
+            Owner = this,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Width = 560,
+            Height = 400,
+            MinWidth = 380,
+            MinHeight = 260,
+            ShowInTaskbar = false,
+            WindowStyle = WindowStyle.ToolWindow,
+            Background = (Brush)FindResource("PanelBg"),
+            FontFamily = FontFamily,
+        };
+
+        var root = new Grid { Margin = new Thickness(14) };
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var list = new ListBox
+        {
+            FontSize = 12.5,
+            BorderThickness = new Thickness(0),
+            Background = Brushes.Transparent,
+            ItemsSource = folders,
+        };
+        list.SelectedIndex = 0;
+        Grid.SetRow(list, 0);
+        root.Children.Add(list);
+
+        var buttons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 12, 0, 0),
+        };
+        var openBtn = new Button { Content = "打开", Width = 76, Height = 26, IsDefault = true, Margin = new Thickness(0, 0, 8, 0) };
+        var cancelBtn = new Button { Content = "取消", Width = 76, Height = 26, IsCancel = true };
+        buttons.Children.Add(openBtn);
+        buttons.Children.Add(cancelBtn);
+        Grid.SetRow(buttons, 1);
+        root.Children.Add(buttons);
+
+        win.Content = root;
+
+        void Confirm()
+        {
+            if (list.SelectedItem is string p) { win.Tag = p; win.DialogResult = true; }
+        }
+        openBtn.Click += (_, _) => Confirm();
+        list.MouseDoubleClick += (_, _) => Confirm();
+
+        if (win.ShowDialog() == true && win.Tag is string chosen) OpenRecentFolder(chosen);
     }
 
     private void LoadFolder(string root)
