@@ -25,4 +25,12 @@
     <Resource Include="Assets\markwrite-64.png" />
   </ItemGroup>
 
+  <!-- 绿色版发布：把 packaging/ 里的安装、卸载脚本和说明一起放进 publish 目录 -->
+  <Target Name="CopyPackagingToPublish" AfterTargets="Publish">
+    <ItemGroup>
+      <PackagingFiles Include="packaging\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(PackagingFiles)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+  </Target>
+
 </Project>

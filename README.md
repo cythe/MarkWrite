@@ -94,22 +94,18 @@ dotnet publish -c Release -r win-x64 --self-contained false -o dist/MarkWrite-po
 - 用户数据（配置、标签列表、WebView2 缓存）写在 `%LOCALAPPDATA%\MarkWrite`，
   不落在程序目录，所以整个文件夹可以随便挪
 
-## 文件关联（不用 installer）
+## 文件关联（脚本，不用 installer）
 
-启动时会往 `HKCU\Software\Classes` 写一份登记（不需要管理员、不写 HKLM）：
+程序**不写注册表**。关联由发布包里的脚本负责，`packaging/` 里的文件会在
+`dotnet publish` 时自动复制到发布目录：
 
-```
-HKCU\Software\Classes\MarkWrite.md\shell\open\command   ->  "…\MarkWrite.exe" "%1"
-HKCU\Software\Classes\MarkWrite.md\DefaultIcon           ->  "…\MarkWrite.exe",0
-HKCU\Software\Classes\Applications\MarkWrite.exe\...    ->  让"打开方式"里显示 MarkWrite
-HKCU\Software\Classes\.md\OpenWithProgids\MarkWrite.md   ->  挂进 .md 的候选打开方式
-```
+- `install.cmd` → 登记 `HKCU\Software\Classes` 下三项（ProgID / Applications /
+  `.md\OpenWithProgids`），然后问你要不要用系统对话框设成默认程序
+- `uninstall.cmd` → 删掉这三项；如果 `.md` 的默认程序正好是 MarkWrite，
+  连 `FileExts\.md\UserChoice` 一起删掉（复位），不会留下"双击没反应"的残留
 
-所以 MarkWrite 会固定出现在 .md 的"打开方式"列表里；exe 被搬走以后，
-下次启动会按新路径重新登记。
+只写 HKCU，不需要管理员。Win10/11 的默认程序是 `UserChoice` + 哈希保护，
+第三方程序不能静默设置，最后一步要用户在系统弹窗里点一次。
 
-想把 MarkWrite 设成**默认**程序：菜单 `☰ → 文件 → 设为默认打开方式（.md）…`，
-程序会唤起系统的"打开方式"对话框，用户勾上"始终使用此应用"就成。
-
-> Win10/11 起默认程序是 `UserChoice` + 哈希保护的，**第三方程序不允许静默设置**，
-> 只能登记候选 + 让用户点一次。这也是绿色版唯一稳妥的做法，别去改 UserChoice 的哈希。
+`.ps1` 必须存成 **UTF-8 with BOM**：Windows PowerShell 5.1 读无 BOM 的 UTF-8
+会按 ANSI 解析，中文注释里的引号/花括号会直接把脚本解析炸掉。
