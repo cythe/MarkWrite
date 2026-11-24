@@ -378,6 +378,13 @@
                       <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
                     </Style>
                   </TreeView.ItemContainerStyle>
+                  <!-- 树自己不要 ScrollViewer：它会把滚轮事件吃掉（内层纵向滚动是 Disabled，
+                       收到 Wheel 什么也不做但仍算已处理），外面 SideScroll 就再也滚不动了 -->
+                  <TreeView.Template>
+                    <ControlTemplate TargetType="TreeView">
+                      <ItemsPresenter />
+                    </ControlTemplate>
+                  </TreeView.Template>
                 </TreeView>
                 <ItemsControl x:Name="OutlineList" />
                 <ItemsControl x:Name="LinkList" />
