@@ -259,6 +259,7 @@
             <ScrollViewer Grid.Row="1" x:Name="SideScroll" VerticalScrollBarVisibility="Auto" Padding="6,0,6,12">
               <StackPanel>
                 <TreeView x:Name="FileTree" Background="Transparent" BorderThickness="0"
+                          SelectedItemChanged="FileTree_SelectedItemChanged"
                           ItemTemplate="{StaticResource FileNodeTemplate}"
                           ScrollViewer.HorizontalScrollBarVisibility="Auto"
                           ScrollViewer.VerticalScrollBarVisibility="Disabled">

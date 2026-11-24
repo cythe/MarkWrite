@@ -953,6 +953,7 @@ public partial class MainWindow : Window
             var tab = new DocTab { FilePath = path, Content = content };
             _tabs.Add(tab);
             await SwitchToAsync(tab);
+            SyncSidebarToFile(path);
             _settings.PushRecent(path);
             _settings.Save();
         }
@@ -1247,6 +1248,86 @@ public partial class MainWindow : Window
         _settings.Save();
     }
 
+    /// <summary>
+    /// 打开文件时把它所在目录同步到侧栏"文件"树里：
+    /// 换了目录才重建树（同目录不动，保留展开状态和滚动位置），
+    /// 再把当前文件在树里选中并滚到可见处。
+    /// </summary>
+    private void SyncSidebarToFile(string path)
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(path);
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
+
+            // 文件本来就在用户选的那个根目录里：不动树，只把文件选中（保留用户展开的目录）
+            var insideCurrentRoot = !string.IsNullOrEmpty(_folderRoot) && IsUnder(path, _folderRoot!);
+            if (!insideCurrentRoot && !string.Equals(dir, _folderRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                LoadFolder(dir);
+                // 侧栏开着就切到"文件"页，让用户直接看到这个目录；关着就不硬弹出来
+                if (_settings.SidebarVisible) ShowSideMode("files");
+                _settings.Save();
+            }
+            SelectFileInTree(path);
+        }
+        catch { /* 侧栏同步失败不该影响打开文件 */ }
+    }
+
+    /// <summary>path 是否在 root 目录之下（不含 root 本身）</summary>
+    private static bool IsUnder(string path, string root)
+    {
+        try
+        {
+            var full = Path.GetFullPath(path);
+            var baseDir = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            return full.StartsWith(baseDir, StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
+    }
+
+    /// <summary>在文件树里高亮并展开到指定文件</summary>
+    private void SelectFileInTree(string path)
+    {
+        if (FileTree.Items.Count == 0) return;
+        if (FileTree.Items[0] is not FileNode root) return;
+        var node = FindNode(root, path);
+        if (node == null) return;
+
+        FileTree.UpdateLayout();
+        var container = FindContainer(FileTree, node);
+        if (container == null) return;
+        container.IsSelected = true;
+        container.BringIntoView();
+    }
+
+    private static FileNode? FindNode(FileNode node, string path)
+    {
+        if (!node.IsDir && string.Equals(node.Path, path, StringComparison.OrdinalIgnoreCase)) return node;
+        foreach (var child in node.Children)
+        {
+            var hit = FindNode(child, path);
+            if (hit != null) return hit;
+        }
+        return null;
+    }
+
+    /// <summary>递归找 TreeViewItem 容器，途中把祖先展开</summary>
+    private static TreeViewItem? FindContainer(ItemsControl parent, object item)
+    {
+        foreach (var child in parent.Items)
+        {
+            if (parent.ItemContainerGenerator.ContainerFromItem(child) is not TreeViewItem tvi) continue;
+            if (Equals(child, item)) return tvi;
+            if (tvi.Items.Count == 0) continue;
+            tvi.IsExpanded = true;
+            tvi.UpdateLayout();
+            var hit = FindContainer(tvi, item);
+            if (hit != null) return hit;
+        }
+        return null;
+    }
+
     private void LoadFolder(string root)
     {
         _folderRoot = root;
@@ -1280,6 +1361,14 @@ public partial class MainWindow : Window
             }
         }
         catch { }
+    }
+
+    /// <summary>在树里选中一个文件（点图标/空白处、或用键盘上下）就打开它，不要求正好点到文件名</summary>
+    private async void FileTree_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
+    {
+        if (e.NewValue is FileNode n && !n.IsDir && n.Path != null &&
+            !string.Equals(n.Path, _current?.FilePath, StringComparison.OrdinalIgnoreCase))
+            await OpenPathAsync(n.Path);
     }
 
     private async void FileNode_Click(object sender, MouseButtonEventArgs e)
