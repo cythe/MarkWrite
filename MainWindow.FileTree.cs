@@ -54,20 +54,21 @@ public partial class MainWindow
         return null;
     }
 
-    /* ---------------- 右键：先把光标落到命中的节点，再弹菜单 ---------------- */
+    /* ---------------- 右键：选中命中的节点，并在鼠标位置弹菜单 ----------------
+       不要再走 TreeView.ContextMenu + ContextMenuOpening：WPF 会用它自己的默认
+       Placement 再开一次，菜单位置就跑到树左上角（用户看到“跑到 mdicon 上”）。
+       这里直接 Handled = true，自己建菜单、自己定位置。 */
 
     private void FileTree_PreviewRightClick(object sender, MouseButtonEventArgs e)
     {
         _ctxNode = NodeOf(e.OriginalSource);
-        if (_ctxNode == null) { e.Handled = true; return; }
+        if (_ctxNode == null) return;
+        e.Handled = true;
+
         if (FileTree.ContainerFromElement((DependencyObject)e.OriginalSource) is TreeViewItem tvi)
             tvi.IsSelected = true;
-    }
 
-    private void FileTree_ContextOpening(object sender, ContextMenuEventArgs e)
-    {
-        if (_ctxNode == null) { e.Handled = true; return; }
-
+        var n = _ctxNode;
         var cm = new ContextMenu
         {
             PlacementTarget = FileTree,
@@ -75,7 +76,6 @@ public partial class MainWindow
             Style = (Style)FindResource("MenuStyle"),
         };
 
-        var n = _ctxNode;
         if (n.IsDir)
         {
             cm.Items.Add(MI("新建文件", null, () => NewFileIn(n)));
@@ -98,9 +98,7 @@ public partial class MainWindow
         cm.Items.Add(new Separator());
         cm.Items.Add(MI("删除", null, () => DeleteNode(n)));
 
-        FileTree.ContextMenu = cm;
         cm.IsOpen = true;
-        e.Handled = true;
     }
 
     /* ---------------- 具体动作 ---------------- */

@@ -377,7 +377,6 @@
                 <TreeView x:Name="FileTree" Background="Transparent" BorderThickness="0"
                           ItemTemplate="{StaticResource FileNodeTemplate}"
                           PreviewMouseRightButtonDown="FileTree_PreviewRightClick"
-                          ContextMenuOpening="FileTree_ContextOpening"
                           ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                           ScrollViewer.VerticalScrollBarVisibility="Disabled">
                   <TreeView.ItemContainerStyle>
@@ -387,11 +386,6 @@
                   </TreeView.ItemContainerStyle>
                   <!-- 树自己不要 ScrollViewer：它会把滚轮事件吃掉（内层纵向滚动是 Disabled，
                        收到 Wheel 什么也不做但仍算已处理），外面 SideScroll 就再也滚不动了 -->
-                  <!-- 右键菜单在 ContextMenuOpening 里动态重建：先挂一个空的，
-                       WPF 才会在右击时把事件发出来 -->
-                  <TreeView.ContextMenu>
-                    <ContextMenu />
-                  </TreeView.ContextMenu>
                   <TreeView.Template>
                     <ControlTemplate TargetType="TreeView">
                       <ItemsPresenter />
