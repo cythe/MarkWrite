@@ -69,12 +69,15 @@ public partial class MainWindow
             tvi.IsSelected = true;
 
         var n = _ctxNode;
-        var cm = new ContextMenu
-        {
-            PlacementTarget = FileTree,
-            Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint,
-            Style = (Style)FindResource("MenuStyle"),
-        };
+        var cm = new ContextMenu { Style = (Style)FindResource("MenuStyle") };
+
+        // 位置自己算成绝对屏幕坐标（DIP）：Placement=MousePoint 在这种
+        // “在 Preview 里开菜单”的场景会被 WPF 重新按目标控件摆放（跑到根节点上）
+        var pt = PointToScreen(Mouse.GetPosition(this));
+        var dpi = VisualTreeHelper.GetDpi(this);
+        cm.Placement = System.Windows.Controls.Primitives.PlacementMode.AbsolutePoint;
+        cm.HorizontalOffset = pt.X / dpi.DpiScaleX;
+        cm.VerticalOffset = pt.Y / dpi.DpiScaleY;
 
         if (n.IsDir)
         {
@@ -98,7 +101,8 @@ public partial class MainWindow
         cm.Items.Add(new Separator());
         cm.Items.Add(MI("删除", null, () => DeleteNode(n)));
 
-        cm.IsOpen = true;
+        // 等这次右键事件走完再开，避免同一次点击把它摆回默认位置
+        Dispatcher.BeginInvoke(new Action(() => cm.IsOpen = true), System.Windows.Threading.DispatcherPriority.Background);
     }
 
     /* ---------------- 具体动作 ---------------- */
