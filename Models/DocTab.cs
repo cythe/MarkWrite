@@ -31,7 +31,7 @@ public class DocTab : INotifyPropertyChanged
     private void Raise(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
 
-public class FileNode
+public class FileNode : INotifyPropertyChanged
 {
     public string Name { get; set; } = "";
     public string? Path { get; set; }
@@ -79,4 +79,19 @@ public class FileNode
         ext != null && FileIcons.TryGetValue(ext, out var g) ? g : DefaultFileIcon;
 
     public List<FileNode> Children { get; } = new();
+
+    bool _isActive;
+    /// <summary>当前编辑的就是这个文件（树里加粗、换强调色显示）</summary>
+    public bool IsActive
+    {
+        get => _isActive;
+        set
+        {
+            if (_isActive == value) return;
+            _isActive = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsActive)));
+        }
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
 }

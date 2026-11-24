@@ -1,5 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
+using System.Windows.Threading;
 using System.IO;
 using System.Text;
 using System.Text.Json;
@@ -29,6 +31,8 @@ public partial class MainWindow : Window
     private int _loadSeq;
     private readonly List<string> _pending = new();
     private string? _folderRoot;
+    // 侧栏里当前高亮的文件节点（换文件时清掉上一个的 IsActive）
+    private FileNode? _activeNode;
     private List<OutlineItem> _outline = new();
     private TaskCompletionSource<string>? _contentTcs;
     private TaskCompletionSource<string>? _exportTcs;
@@ -1286,52 +1290,119 @@ public partial class MainWindow : Window
         catch { return false; }
     }
 
-    /// <summary>在文件树里高亮并展开到指定文件</summary>
+    /// <summary>在文件树里高亮到指定文件，只展开它所在的那条路径（不碰别的分支）</summary>
     private void SelectFileInTree(string path)
     {
         if (FileTree.Items.Count == 0) return;
         if (FileTree.Items[0] is not FileNode root) return;
-        var node = FindNode(root, path);
-        if (node == null) return;
 
-        FileTree.UpdateLayout();
-        var container = FindContainer(FileTree, node);
-        if (container == null) return;
-        container.IsSelected = true;
-        container.BringIntoView();
+        var chain = FindChain(root, path);
+        if (_activeNode != null) { _activeNode.IsActive = false; _activeNode = null; }
+        if (chain == null || chain.Count == 0) return;
+        _activeNode = chain[chain.Count - 1];
+        _activeNode.IsActive = true;
+
+        ItemsControl parent = FileTree;
+        for (var i = 0; i < chain.Count; i++)
+        {
+            // 展开后子项的容器是延迟生成的，得先让这一层重新布局再取容器
+            (parent as FrameworkElement)?.UpdateLayout();
+            if (parent is ItemsControl ic) ic.ApplyTemplate();
+            if (parent.ItemContainerGenerator.ContainerFromItem(chain[i]) is not TreeViewItem tvi)
+            {
+                MWLOG("SelectFileInTree: 取不到容器 i=" + i + " name=" + chain[i].Name);
+                return;
+            }
+            if (i == chain.Count - 1)
+            {
+                tvi.IsSelected = true;
+                tvi.BringIntoView();
+                return;
+            }
+            if (!tvi.IsExpanded) { tvi.IsExpanded = true; }
+            tvi.UpdateLayout();
+            parent = tvi;
+        }
     }
 
-    private static FileNode? FindNode(FileNode node, string path)
+    /// <summary>从树根到目标文件的节点链（含两端），找不到返回 null</summary>
+    private static List<FileNode>? FindChain(FileNode node, string path)
     {
-        if (!node.IsDir && string.Equals(node.Path, path, StringComparison.OrdinalIgnoreCase)) return node;
+        if (!node.IsDir && string.Equals(node.Path, path, StringComparison.OrdinalIgnoreCase))
+            return new List<FileNode> { node };
         foreach (var child in node.Children)
         {
-            var hit = FindNode(child, path);
-            if (hit != null) return hit;
+            var sub = FindChain(child, path);
+            if (sub != null) { sub.Insert(0, node); return sub; }
         }
         return null;
     }
 
-    /// <summary>递归找 TreeViewItem 容器，途中把祖先展开</summary>
-    private static TreeViewItem? FindContainer(ItemsControl parent, object item)
+    /// <summary>侧栏底部小栏：显示当前目录名，点击弹出目录操作</summary>
+    private void UpdateFolderBar()
     {
-        foreach (var child in parent.Items)
+        if (FolderBarText == null) return;
+        if (string.IsNullOrEmpty(_folderRoot))
         {
-            if (parent.ItemContainerGenerator.ContainerFromItem(child) is not TreeViewItem tvi) continue;
-            if (Equals(child, item)) return tvi;
-            if (tvi.Items.Count == 0) continue;
-            tvi.IsExpanded = true;
-            tvi.UpdateLayout();
-            var hit = FindContainer(tvi, item);
-            if (hit != null) return hit;
+            FolderBarText.Text = "未打开目录";
+            FolderBar.ToolTip = "点击：打开目录 / 最近使用的目录";
+            return;
         }
-        return null;
+        var name = System.IO.Path.GetFileName(_folderRoot!.TrimEnd('\\', '/'));
+        FolderBarText.Text = string.IsNullOrEmpty(name) ? _folderRoot! : name;
+        FolderBar.ToolTip = _folderRoot + "\n点击：打开目录 / 最近使用的目录 / 在资源管理器中显示";
+    }
+
+    private void FolderBar_Click(object sender, RoutedEventArgs e)
+    {
+        var cm = new ContextMenu
+        {
+            PlacementTarget = FolderBar,
+            Placement = PlacementMode.Top,
+            Style = (Style)FindResource("MenuStyle"),
+        };
+
+        cm.Items.Add(MI("打开目录…", null, () => OpenFolder_Click(this, new RoutedEventArgs())));
+
+        var recents = _settings.RecentFolders.Where(Directory.Exists).Take(10).ToList();
+        if (recents.Count > 0)
+        {
+            var items = recents.Select(p => (object)MI(
+                    System.IO.Path.GetFileName(p.TrimEnd('\\', '/')) + "    " + p,
+                    null,
+                    () => { LoadFolder(p); ShowSideMode("files"); _settings.Save(); }))
+                .ToArray();
+            cm.Items.Add(Group("最近使用的目录", items));
+        }
+
+        var show = MI("在资源管理器中显示", null, () =>
+        {
+            var target = _folderRoot;
+            if (string.IsNullOrEmpty(target) || !Directory.Exists(target))
+            {
+                var file = _current?.FilePath;
+                target = file != null ? System.IO.Path.GetDirectoryName(file) : null;
+            }
+            if (string.IsNullOrEmpty(target) || !Directory.Exists(target)) { Toast("还没有可显示的目录"); return; }
+            try { Process.Start(new ProcessStartInfo("explorer.exe", "\"" + target + "\"") { UseShellExecute = true }); }
+            catch (Exception ex) { Toast("打开资源管理器失败：" + ex.Message); }
+        });
+        show.IsEnabled = !string.IsNullOrEmpty(_folderRoot) || _current?.FilePath != null;
+        cm.Items.Add(show);
+
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            try { cm.IsOpen = true; }
+            catch (Exception ex) { Toast("打开目录菜单失败：" + ex.Message); }
+        }), DispatcherPriority.Background);
     }
 
     private void LoadFolder(string root)
     {
         _folderRoot = root;
         _settings.LastFolder = root;
+        _settings.PushRecentFolder(root);
+        UpdateFolderBar();
         var node = new FileNode { Name = Path.GetFileName(root.TrimEnd('\\', '/')), Path = root, IsDir = true, IsExpanded = true };
         FillNode(node, 0);
         FileTree.ItemsSource = new[] { node };

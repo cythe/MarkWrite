@@ -22,6 +22,8 @@ public class AppSettings
     public double? WindowTop { get; set; }
     public bool WindowMaximized { get; set; }
     public List<string> RecentFiles { get; set; } = new();
+    /// <summary>最近打开过的目录（侧栏底部小栏里的"最近使用的目录"）</summary>
+    public List<string> RecentFolders { get; set; } = new();
 
     private static string Dir => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MarkWrite");
@@ -57,5 +59,13 @@ public class AppSettings
         RecentFiles.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
         RecentFiles.Insert(0, path);
         if (RecentFiles.Count > 12) RecentFiles = RecentFiles.Take(12).ToList();
+    }
+
+    public void PushRecentFolder(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        RecentFolders.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+        RecentFolders.Insert(0, path);
+        if (RecentFolders.Count > 10) RecentFolders = RecentFolders.Take(10).ToList();
     }
 }

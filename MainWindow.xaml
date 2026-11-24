@@ -94,7 +94,20 @@
         <Path Data="{Binding IconGeometry}" Width="15" Height="15" Stretch="Uniform"
               Stroke="{DynamicResource FgMuted}" StrokeThickness="1.25" StrokeLineJoin="Round"
               Fill="Transparent" VerticalAlignment="Center" Margin="0,0,6,0" />
-        <TextBlock Text="{Binding Name}" FontSize="12.5" Foreground="{DynamicResource Fg}" MouseLeftButtonUp="FileNode_Click" />
+        <TextBlock Text="{Binding Name}" FontSize="12.5" MouseLeftButtonUp="FileNode_Click">
+          <TextBlock.Style>
+            <Style TargetType="TextBlock">
+              <Setter Property="Foreground" Value="{DynamicResource Fg}" />
+              <!-- 当前编辑的文件：加粗 + 强调色，比"选中底色"更容易一眼看到 -->
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding IsActive}" Value="True">
+                  <Setter Property="FontWeight" Value="SemiBold" />
+                  <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </TextBlock.Style>
+        </TextBlock>
       </StackPanel>
     </HierarchicalDataTemplate>
 
@@ -243,6 +256,7 @@
             <Grid.RowDefinitions>
               <RowDefinition Height="Auto" />
               <RowDefinition Height="*" />
+              <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
             <Grid Grid.Row="0" Margin="8,8,8,6">
@@ -273,6 +287,38 @@
                 <ItemsControl x:Name="LinkList" />
               </StackPanel>
             </ScrollViewer>
+
+            <!-- 侧栏底部小栏：当前目录 + 点击弹出目录操作（用 Button 包一层，
+                 鼠标命中比 Border 可靠，也能被读屏/自动化直接调用） -->
+            <Button Grid.Row="2" x:Name="FolderBar" Click="FolderBar_Click" Cursor="Hand"
+                    Background="{DynamicResource SubBg}" BorderThickness="0" Padding="9,5"
+                    HorizontalContentAlignment="Stretch"
+                    ToolTip="打开目录 / 最近使用的目录 / 在资源管理器中显示">
+              <Button.Template>
+                <ControlTemplate TargetType="Button">
+                  <Border Background="{TemplateBinding Background}"
+                          BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0"
+                          Padding="{TemplateBinding Padding}">
+                    <ContentPresenter VerticalAlignment="Center" />
+                  </Border>
+                </ControlTemplate>
+              </Button.Template>
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Path Grid.Column="0" Data="M2.5 5.5h5l1.6 1.8h8.4v9.2h-15z" Width="13" Height="13"
+                      Stretch="Uniform" Stroke="{DynamicResource FgMuted}" StrokeThickness="1.25"
+                      StrokeLineJoin="Round" Fill="Transparent" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" x:Name="FolderBarText" Text="未打开目录" FontSize="11.5"
+                           Foreground="{DynamicResource FgMuted}" Margin="6,0,0,0"
+                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="2" Text="⌄" FontSize="11" Foreground="{DynamicResource FgMuted}"
+                           VerticalAlignment="Center" Margin="4,0,0,0" />
+              </Grid>
+            </Button>
           </Grid>
         </Border>
 
