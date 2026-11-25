@@ -848,40 +848,7 @@ public partial class MainWindow : Window
 
     /// <summary>当前目录（或打开的文件夹）里，所有指向 name 的 [[name]] / [[name|别名]] / [[name#标题]]</summary>
     private static List<(string Path, string Title, int Line)> ScanBacklinks(string dir, string name)
-    {
-        var list = new List<(string Path, string Title, int Line)>();
-        if (string.IsNullOrEmpty(dir) || string.IsNullOrEmpty(name) || !Directory.Exists(dir)) return list;
-        var keys = new[]
-        {
-            "[[" + name + "]]",
-            "[[" + name + "|",
-            "[[" + name + "#",
-        };
-        try
-        {
-            foreach (var f in Directory.EnumerateFiles(dir, "*.md", SearchOption.AllDirectories))
-            {
-                if (f.Contains(Path.DirectorySeparatorChar + "assets" + Path.DirectorySeparatorChar)) continue;
-                string text;
-                try { text = File.ReadAllText(f); } catch { continue; }
-                if (!text.Contains("[[", StringComparison.Ordinal)) continue;
-                var lines = text.Split('\n');
-                for (int i = 0; i < lines.Length; i++)
-                {
-                    var hit = false;
-                    foreach (var k in keys)
-                    {
-                        if (lines[i].Contains(k, StringComparison.OrdinalIgnoreCase)) { hit = true; break; }
-                    }
-                    if (!hit) continue;
-                    list.Add((f, Path.GetFileNameWithoutExtension(f), i + 1));
-                    break;
-                }
-            }
-        }
-        catch { /* 目录读不了就算了 */ }
-        return list;
-    }
+        => WikiIndex.FindBacklinks(dir, name);
 
     /* ===================== 链接面板：正向 + 反向 ===================== */
 
