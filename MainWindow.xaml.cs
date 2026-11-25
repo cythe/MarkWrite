@@ -1277,11 +1277,83 @@ public partial class MainWindow : Window
         }
     }
 
+    /* ===================== 打开文件的大小 / 类型闸门 ===================== */
+
+    // 实测（见提交说明）：编辑器性能随文档线性变差 ——
+    //   1 MB → 打开 2.9s，单次输入 15ms，每次同步序列化 86ms
+    //   5 MB → 打开 11.5s，单次输入 77ms，序列化 387ms（已经明显卡）
+    //   10 MB → 打开 21s，单次输入 503ms（不可用）
+    // 所以：>10MB 直接拒绝，2~10MB 先问一句，二进制文件一律拒绝。
+    private const long RejectOverBytes = 10L * 1024 * 1024;
+    private const long WarnOverBytes = 2L * 1024 * 1024;
+
+    /// <summary>能不能打开这个文件（大小 / 二进制）；interactive=false 时不弹框，只返回原因</summary>
+    private bool TryAcceptFile(string path, bool interactive, out string reason)
+    {
+        reason = "";
+        try
+        {
+            var fi = new FileInfo(path);
+            if (!fi.Exists) { reason = "文件不存在"; return false; }
+
+            if (fi.Length > RejectOverBytes)
+            {
+                reason = $"文件太大（{FormatSize(fi.Length)}）。这里只放笔记类文本，" +
+                         "超过 10 MB 打开会很慢甚至假死，建议用别的工具打开。";
+                if (interactive) Toast("文件太大，没有打开：" + FormatSize(fi.Length));
+                return false;
+            }
+
+            // 二进制检测：前 8 KB 里出现 NUL 基本就不是文本
+            using (var fs = File.OpenRead(path))
+            {
+                var buf = new byte[8192];
+                var n = fs.Read(buf, 0, buf.Length);
+                for (int i = 0; i < n; i++)
+                {
+                    if (buf[i] == 0)
+                    {
+                        reason = "看起来是二进制文件（不是 Markdown / 文本），不打开。";
+                        if (interactive) Toast("这是二进制文件，没有打开");
+                        return false;
+                    }
+                }
+            }
+
+            if (fi.Length > WarnOverBytes && interactive)
+            {
+                var r = MessageBox.Show(
+                    "这个文件有 " + FormatSize(fi.Length) + "，打开和输入都会变慢（内部是全量渲染 + 全量序列化）。" + Environment.NewLine + Environment.NewLine +
+                    "建议拆成多个小文件（比如按章节）；坚持打开的话可能要等几秒。" + Environment.NewLine + Environment.NewLine + "继续打开？",
+                    "MarkWrite", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+                if (r != MessageBoxResult.Yes) { reason = "用户取消"; return false; }
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            reason = "读取失败：" + ex.Message;
+            return false;
+        }
+    }
+
+    private static string FormatSize(long bytes)
+        => bytes >= 1024 * 1024 ? (bytes / 1024.0 / 1024.0).ToString("0.0") + " MB"
+         : bytes >= 1024 ? (bytes / 1024.0).ToString("0") + " KB"
+         : bytes + " B";
+
     private async Task OpenPathAsync(string path, int? startupSeq = null)
     {
         // startupSeq：启动时那次打开，读文件期间如果用户已经自己切过标签，就不抢界面
         if (startupSeq.HasValue && _switchSeq != startupSeq.Value) return;
         try { path = Path.GetFullPath(path); } catch { /* 路径非法则保持原样 */ }
+        // 大小 / 二进制闸门：启动那次不弹框（免得一开机就顶个对话框），只记一句话
+        if (!TryAcceptFile(path, startupSeq == null, out var why))
+        {
+            MWLOG("OPEN 拒绝 " + path + " 原因=" + why);
+            if (startupSeq == null) Toast(why);
+            return;
+        }
         var existing = _tabs.FirstOrDefault(t => t.FilePath != null &&
             string.Equals(t.FilePath, path, StringComparison.OrdinalIgnoreCase));
         if (existing != null) { await SwitchToAsync(existing); return; }
