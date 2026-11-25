@@ -86,11 +86,8 @@ public partial class MainWindow
         var n = _ctxNode;
         // 注意：不能用 ItemContainerStyle —— 它会把 MenuItem 的样式套到 Separator
         // 上（类型不匹配直接抛异常，程序就退出了）。逐项设置 Style 才安全。
-        var cm = new ContextMenu
-        {
-            Style = (Style)FindResource("MenuStyle"),
-            Padding = new Thickness(0),
-        };
+        // 外框内边距跟主菜单保持一致（MenuStyle 默认 4）
+        var cm = new ContextMenu { Style = (Style)FindResource("MenuStyle") };
         var itemStyle = (Style)FindResource("TreeMenuItem");
         MenuItem Item(string header, Action act)
         {
