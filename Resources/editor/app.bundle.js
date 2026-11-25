@@ -23130,6 +23130,15 @@
         post2({ type: "shortcut", key: "w" });
         return true;
       },
+      // Ctrl+Tab / Ctrl+Shift+Tab 切标签（焦点在 WebView 里时宿主收不到，必须页面转发）
+      "Mod-Tab": () => {
+        post2({ type: "shortcut", key: "tabNext" });
+        return true;
+      },
+      "Mod-Shift-Tab": () => {
+        post2({ type: "shortcut", key: "tabPrev" });
+        return true;
+      },
       "Mod-f": () => {
         openFind(false);
         return true;
@@ -23712,6 +23721,21 @@
       if (next === langOf(current)) return;
       view2.dispatch(view2.state.tr.setNodeMarkup(pos, null, { ...n.attrs, params: next }));
     };
+    const ensureParagraphBelow = () => {
+      if (typeof getPos !== "function") return;
+      const pos = getPos();
+      const node2 = view2.state.doc.nodeAt(pos);
+      if (!node2) return;
+      const after = pos + node2.nodeSize;
+      const next = view2.state.doc.nodeAt(after);
+      if (next && next.type === schema2.nodes.paragraph && next.content.size === 0) {
+        view2.dispatch(view2.state.tr.setSelection(Selection.near(view2.state.doc.resolve(after + 1))).scrollIntoView());
+      } else {
+        const tr = view2.state.tr.insert(after, schema2.nodes.paragraph.create());
+        view2.dispatch(tr.setSelection(Selection.near(tr.doc.resolve(after + 1))).scrollIntoView());
+      }
+      view2.focus();
+    };
     let finish = () => {
     };
     const startLangEdit = () => {
@@ -23746,6 +23770,7 @@
         if (e.key === "Enter") {
           e.preventDefault();
           finish(true);
+          ensureParagraphBelow();
         } else if (e.key === "Escape") {
           e.preventDefault();
           finish(false);

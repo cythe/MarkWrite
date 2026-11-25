@@ -404,7 +404,19 @@ public partial class MainWindow : Window
             case "n": CreateNewTab(); break;
             case "w": _ = CloseTabAsync(_current); break;
             case "p": _ = ExportPdfAsync(); break;
+            case "tabNext": CycleTab(1); break;
+            case "tabPrev": CycleTab(-1); break;
         }
+    }
+
+    /// <summary>按顺序切换标签，首尾循环（Ctrl+Tab / Ctrl+Shift+Tab）</summary>
+    private void CycleTab(int delta)
+    {
+        if (_tabs.Count < 2) return;
+        var idx = _current == null ? -1 : _tabs.IndexOf(_current);
+        if (idx < 0) idx = 0;
+        var next = ((idx + delta) % _tabs.Count + _tabs.Count) % _tabs.Count;
+        _ = SwitchToAsync(_tabs[next]);
     }
 
     private void OpenExternal(string href)
@@ -1689,7 +1701,7 @@ public partial class MainWindow : Window
             MI("有序列表", null, () => InsertSnippet("1. 项目")),
             MI("任务列表", null, () => InsertSnippet("- [ ] 待办")),
             MI("代码块", null, () => InsertSnippet("```\n\n```")),
-            MI("表格", null, () => InsertSnippet("| 列一 | 列二 |\n| --- | --- |\n|  |  |")),
+            MI("表格…", null, () => Send(new { cmd = "insertTable" })),
             MI("公式块", null, () => InsertSnippet("$$\nE = mc^2\n$$")),
             MI("Mermaid 图", null, () => InsertSnippet("```mermaid\ngraph LR\n  A --> B\n```")),
             MI("分隔线", null, () => InsertSnippet("---"))));

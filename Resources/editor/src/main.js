@@ -266,6 +266,9 @@ function buildPlugins() {
     'Mod-Shift-s': () => { post({ type: 'shortcut', key: 'shift+s' }); return true; },
     'Mod-o': () => { post({ type: 'shortcut', key: 'o' }); return true; },
     'Mod-w': () => { post({ type: 'shortcut', key: 'w' }); return true; },
+    // Ctrl+Tab / Ctrl+Shift+Tab 切标签（焦点在 WebView 里时宿主收不到，必须页面转发）
+    'Mod-Tab': () => { post({ type: 'shortcut', key: 'tabNext' }); return true; },
+    'Mod-Shift-Tab': () => { post({ type: 'shortcut', key: 'tabPrev' }); return true; },
     'Mod-f': () => { openFind(false); return true; },
     'Mod-h': () => { openFind(true); return true; },
     'Mod-/': () => { toggleSource(); return true; },
@@ -858,6 +861,25 @@ function codeView(node, view, getPos) {
     view.dispatch(view.state.tr.setNodeMarkup(pos, null, { ...n.attrs, params: next }));
   };
 
+  /** 确认语言后，保证代码框下面有一段正文，光标直接落进去 ——
+      否则代码块在文档末尾时根本没地方继续写。 */
+  const ensureParagraphBelow = () => {
+    if (typeof getPos !== 'function') return;
+    const pos = getPos();
+    const node = view.state.doc.nodeAt(pos);
+    if (!node) return;
+    const after = pos + node.nodeSize;
+    const next = view.state.doc.nodeAt(after);
+    if (next && next.type === schema.nodes.paragraph && next.content.size === 0) {
+      // 下面已经是空段落了：只把光标移过去，别再造一个空行
+      view.dispatch(view.state.tr.setSelection(PMSelection.near(view.state.doc.resolve(after + 1))).scrollIntoView());
+    } else {
+      const tr = view.state.tr.insert(after, schema.nodes.paragraph.create());
+      view.dispatch(tr.setSelection(PMSelection.near(tr.doc.resolve(after + 1))).scrollIntoView());
+    }
+    view.focus();
+  };
+
   let finish = () => {};
   const startLangEdit = () => {
     if (wrap.querySelector('.code-lang-input')) return;
@@ -889,7 +911,7 @@ function codeView(node, view, getPos) {
     input.addEventListener('keydown', (e) => {
       // 别让编辑区的 keymap 接到（回车、退格、Ctrl+B...）
       e.stopPropagation();
-      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); ensureParagraphBelow(); }
       else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
       else if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
       else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
