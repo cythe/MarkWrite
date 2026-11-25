@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using MarkWrite.Models;
+using MarkWrite.Services;
 
 namespace MarkWrite;
 
@@ -266,6 +267,10 @@ public partial class MainWindow
             var target = Path.Combine(dir, name);
             if (File.Exists(target) || Directory.Exists(target)) { Toast("同名文件已存在"); return; }
 
+            var oldName = Path.GetFileNameWithoutExtension(p);
+            var newName = Path.GetFileNameWithoutExtension(target);
+            var wasFile = !n.IsDir;
+
             if (n.IsDir) Directory.Move(p!, target);
             else File.Move(p!, target);
 
@@ -274,8 +279,26 @@ public partial class MainWindow
                 if (string.Equals(tab.FilePath, p, StringComparison.OrdinalIgnoreCase))
                     tab.FilePath = target;
 
+            // 双链是「按名字」引用的：不改全库，别人笔记里的 [[旧名]] 立刻变死链
+            var upd = (Files: 0, Hits: 0, Skipped: new List<string>());
+            if (wasFile && !string.Equals(oldName, newName, StringComparison.OrdinalIgnoreCase))
+            {
+                var root = _folderRoot ?? Path.GetDirectoryName(target)!;
+                var openPaths = new HashSet<string>(
+                    _tabs.Where(t => t.FilePath != null).Select(t => Path.GetFullPath(t.FilePath!)),
+                    StringComparer.OrdinalIgnoreCase);
+                upd = LinkUpdater.RenameReferences(root, oldName, newName, (f) =>
+                {
+                    try { return openPaths.Contains(Path.GetFullPath(f)); } catch { return false; }
+                });
+            }
+
             ReloadTree();
-            Toast("已重命名");
+            if (upd.Hits > 0)
+                Toast($"已重命名，并更新了 {upd.Files} 个文件里的 {upd.Hits} 处 [[双链]]" +
+                      (upd.Skipped.Count > 0 ? $"（{upd.Skipped.Count} 个正在编辑的文件跳过，请手动改）" : ""));
+            else
+                Toast("已重命名");
         }
         catch (Exception ex) { Toast("重命名失败：" + ex.Message); }
     }
