@@ -38,6 +38,11 @@ public partial class MainWindow : Window
     private TaskCompletionSource<string>? _exportTcs;
     private bool _forceClose;
 
+    /* ---- 自动快照（崩溃恢复） ---- */
+    private readonly RecoveryStore _recovery = new();
+    // tabId → 上次写进快照的内容，避免同一份内容反复写盘
+    private readonly Dictionary<string, string> _snapshotted = new();
+
     private string EditorDir => Path.Combine(AppContext.BaseDirectory, "Resources", "editor");
 
     public MainWindow()
@@ -69,11 +74,253 @@ public partial class MainWindow : Window
         UpdateModeButton();
         BuildOutlinePanel();
         _ = InitWebAsync();
+        // 每 6 秒给脏文档拍一张快照（崩溃/断电后可恢复）
+        var autosave = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
+        autosave.Tick += (_, _) => AutoSnapshot();
+        autosave.Start();
+        // 上次是不是异常退出？是的话问用户要不要恢复
+        _ = CheckRecoveryAsync();
         // 启动时要打开的文档放到后台做；如果这期间用户已经自己打开了别的文件，
         // 就不要再把界面抢回启动文件（之前"选了另一个文件，打开的却是 try-now.md"
         // 就是这个竞态：启动的 OpenPathAsync 比用户的操作后完成）
         if (_startupFile != null) _ = OpenStartupFileAsync(_startupFile);
     }
+
+    /* ===================== 自动快照 / 崩溃恢复 ===================== */
+
+    /// <summary>把还在脏状态、且内容变过的标签写进快照目录</summary>
+    private void AutoSnapshot()
+    {
+        if (_tabs.Count == 0) return;
+        foreach (var t in _tabs.ToList())
+        {
+            if (!t.Dirty || string.IsNullOrEmpty(t.Content))
+            {
+                // 已经保存（或空文档）的标签没有恢复价值，顺手清掉旧快照
+                if (_snapshotted.Remove(t.Id)) _recovery.Remove(t.Id);
+                continue;
+            }
+            if (_snapshotted.TryGetValue(t.Id, out var last) && last == t.Content) continue;
+            _recovery.Save(new RecoveryEntry
+            {
+                TabId = t.Id,
+                FilePath = t.FilePath,
+                Title = t.SafeName,
+                Content = t.Content,
+                SavedAt = DateTime.Now,
+            });
+            _snapshotted[t.Id] = t.Content;
+        }
+    }
+
+    /// <summary>启动时检查快照：内容与磁盘不一致（或文件已没了）才提示恢复</summary>
+    private async Task CheckRecoveryAsync()
+    {
+        try { await CheckRecoveryCoreAsync(); }
+        catch (Exception ex) { MWLOG("RECOVERY 失败: " + ex); }
+    }
+
+    private async Task CheckRecoveryCoreAsync()
+    {
+        List<RecoveryEntry> all;
+        try { all = _recovery.List(); } catch { return; }
+        MWLOG("RECOVERY 快照数=" + all.Count);
+        if (all.Count == 0) return;
+
+        var candidates = all.Where(e =>
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(e.FilePath) || !File.Exists(e.FilePath)) return true;
+                return File.ReadAllText(e.FilePath, Encoding.UTF8) != e.Content;
+            }
+            catch { return true; }
+        }).ToList();
+
+        if (candidates.Count == 0) { _recovery.Clear(); return; }
+
+        if (!ShowRecoveryDialog(candidates))
+        {
+            _recovery.Clear();
+            return;
+        }
+
+        DocTab? first = null;
+        foreach (var e in candidates)
+        {
+            var path = !string.IsNullOrEmpty(e.FilePath) && File.Exists(e.FilePath!) ? e.FilePath : null;
+            var tab = new DocTab { FilePath = path, Content = e.Content, Dirty = true };
+            _tabs.Add(tab);
+            first ??= tab;
+        }
+        _recovery.Clear();
+        _snapshotted.Clear();
+        if (first != null) await SwitchToAsync(first);
+        Toast($"已恢复 {candidates.Count} 个未保存的文档");
+    }
+
+    /// <summary>恢复确认框（自绘，跟主题一致）</summary>
+    private bool ShowRecoveryDialog(List<RecoveryEntry> entries)
+    {
+        var panelBrush = (Brush)FindResource("PanelBg");
+        var lineBrush = (Brush)FindResource("Line");
+        var fgBrush = (Brush)FindResource("Fg");
+        var mutedBrush = (Brush)FindResource("FgMuted");
+
+        var win = new Window
+        {
+            Title = "恢复未保存的文档",
+            Owner = this,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Width = 560,
+            Height = 420,
+            MinWidth = 400,
+            MinHeight = 260,
+            ShowInTaskbar = false,
+            WindowStyle = WindowStyle.None,
+            ResizeMode = ResizeMode.CanResize,
+            Background = panelBrush,
+            Foreground = fgBrush,
+            FontFamily = FontFamily,
+        };
+        System.Windows.Shell.WindowChrome.SetWindowChrome(win, new System.Windows.Shell.WindowChrome
+        {
+            CaptionHeight = 44,
+            ResizeBorderThickness = new Thickness(6),
+            GlassFrameThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(0),
+            UseAeroCaptionButtons = false,
+        });
+
+        var root = new Grid();
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(44) });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var header = new Grid();
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.Children.Add(new TextBlock
+        {
+            Text = "恢复未保存的文档",
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = fgBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(14, 0, 0, 0),
+        });
+        var closeBtn = new Button
+        {
+            Content = "✕",
+            Width = 38,
+            Height = 28,
+            Margin = new Thickness(0, 0, 8, 0),
+            Style = (Style)FindResource("FlatBtn"),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(closeBtn, true);
+        Grid.SetColumn(closeBtn, 1);
+        header.Children.Add(closeBtn);
+        Grid.SetRow(header, 0);
+        root.Children.Add(header);
+
+        var hint = new TextBlock
+        {
+            Text = "上次退出时这些文档还有未保存的修改。恢复后会作为「未保存」的标签打开，不会动磁盘上的文件。",
+            Foreground = mutedBrush,
+            FontSize = 11.5,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(14, 2, 14, 8),
+        };
+
+        var list = new ListBox
+        {
+            Margin = new Thickness(14, 0, 14, 10),
+            Style = (Style)FindResource("PickerList"),   // 它是 ListBox 样式，兼带条目模板
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        };
+        // PickerList 自带的 ItemTemplate 是 {Binding}，会把我们塞进去的 StackPanel 显示成
+        // "System.Windows.Controls.StackPanel" —— 清掉本地覆盖，让条目内容原样显示
+        list.ItemTemplate = null;
+        foreach (var e in entries.OrderByDescending(x => x.SavedAt))
+        {
+            var row = new StackPanel { Margin = new Thickness(2, 3, 2, 3) };
+            row.Children.Add(new TextBlock
+            {
+                Text = e.Title,
+                Foreground = fgBrush,
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+            });
+            row.Children.Add(new TextBlock
+            {
+                Text = (string.IsNullOrEmpty(e.FilePath) ? "（未曾保存到文件）" : e.FilePath!)
+                       + "  ·  " + e.SavedAt.ToString("MM-dd HH:mm"),
+                Foreground = mutedBrush,
+                FontSize = 11,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            list.Items.Add(row);
+        }
+
+        var body = new Grid();
+        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        Grid.SetRow(hint, 0);
+        body.Children.Add(hint);
+        Grid.SetRow(list, 1);
+        body.Children.Add(list);
+        Grid.SetRow(body, 1);
+        root.Children.Add(body);
+
+        var footer = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 0, 14, 12),
+        };
+        var tabStyle = (Style)FindResource("SideTab");
+        var discard = new Button
+        {
+            Content = "丢弃",
+            Width = 76,
+            Height = 28,
+            IsCancel = true,
+            Margin = new Thickness(0, 0, 8, 0),
+            Style = tabStyle,
+        };
+        var restore = new Button
+        {
+            Content = "恢复",
+            Width = 76,
+            Height = 28,
+            IsDefault = true,
+            Style = tabStyle,
+            Foreground = (Brush)FindResource("Accent"),
+            FontWeight = FontWeights.SemiBold,
+        };
+        footer.Children.Add(discard);
+        footer.Children.Add(restore);
+        Grid.SetRow(footer, 2);
+        root.Children.Add(footer);
+
+        win.Content = new Border
+        {
+            BorderBrush = lineBrush,
+            BorderThickness = new Thickness(1),
+            Background = panelBrush,
+            Child = root,
+        };
+
+        var restoreIt = false;
+        closeBtn.Click += (_, _) => win.Close();
+        discard.Click += (_, _) => win.Close();
+        restore.Click += (_, _) => { restoreIt = true; win.Close(); };
+        win.ShowDialog();
+        return restoreIt;
+    }
+
 
     private void RestoreWindow()
     {
@@ -939,6 +1186,9 @@ public partial class MainWindow : Window
         {
             await File.WriteAllTextAsync(tab.FilePath!, tab.Content, new UTF8Encoding(false));
             tab.Dirty = false;
+            // 已经落盘，快照没用了
+            _recovery.Remove(tab.Id);
+            _snapshotted.Remove(tab.Id);
             _settings.PushRecent(tab.FilePath!);
             _settings.Save();
             RebuildTabStrip();
@@ -1010,6 +1260,8 @@ public partial class MainWindow : Window
         var idx = _tabs.IndexOf(tab);
         var wasCurrent = tab == _current;
         _tabs.Remove(tab);
+        _recovery.Remove(tab.Id);
+        _snapshotted.Remove(tab.Id);
 
         if (!wasCurrent) return;
 
@@ -1829,6 +2081,12 @@ public partial class MainWindow : Window
                 _forceClose = true;
                 Close();
                 return;
+            }
+            // 选择了「不保存」：这些内容用户不要了，快照一并清掉，别下次启动再弹
+            foreach (var t in dirty)
+            {
+                _recovery.Remove(t.Id);
+                _snapshotted.Remove(t.Id);
             }
         }
         SaveWindowState();

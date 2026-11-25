@@ -68,13 +68,22 @@ tests/
 - 宿主协议：ready / load / change / stats / content / exec / format / insert / insertImage /
   setPrefs / scroll / outlineNow / mode
 
-## 还没迁（按优先级）
+## 还没做（按优先级）
 
-1. 公式（KaTeX 行内 `$..$`、块级 `$$..$$`）与 Mermaid：现在按普通文本/代码块显示
-2. 查找替换（`find` / `findReplace`）
-3. 导出 HTML（`exportHtml`）、大纲点击跳转（`gotoBlock`）
-4. 粘贴图片（`imagePaste` → 宿主落盘 → `insertImage` 已通，剪贴板图片事件未接）
-5. 打印 / 导出 PDF 的样式细节
+1. 双链后续：`[[` 自动补全、未创建条目一键新建、反向链接缓存（现在每次切文档全量扫目录）
+2. HTML 原生支持：静态 HTML 原样节点 + 可选渲染预览，动态部分只保存不执行
+3. 真剪贴板图片粘贴（`imagePaste` → 宿主落盘 → `insertImage` 链路已通，没实机验过）
+4. 全目录搜索（现在只有文内查找替换）
+5. 导出 PDF 的样式细节 / 大文件（数 MB）性能
+
+## 自动快照 / 崩溃恢复
+
+- 有未保存修改的标签，每 6 秒把内容写一份到 `%LOCALAPPDATA%\MarkWriteecovery\<tabId>.json`
+  （先写 `.tmp` 再替换，断电不会留下半截文件）。
+- 正常保存、关闭标签、选择“不保存退出”时，对应快照立刻删除。
+- 启动时若发现「快照内容 ≠ 磁盘内容」或文件已不在，弹「恢复未保存的文档」：
+  恢复 = 作为**未保存**的标签打开（不动磁盘文件），丢弃 = 清空快照。
+- 所以异常退出（崩溃、断电、任务管理器结束进程）最多丢 6 秒的编辑量。
 
 ## 绿色版发布（portable）
 
