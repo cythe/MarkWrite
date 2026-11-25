@@ -84,13 +84,20 @@ public partial class MainWindow
             tvi.IsSelected = true;
 
         var n = _ctxNode;
-        // 用专用的 ItemContainerStyle：不带图标栏，也没有额外左边距
+        // 注意：不能用 ItemContainerStyle —— 它会把 MenuItem 的样式套到 Separator
+        // 上（类型不匹配直接抛异常，程序就退出了）。逐项设置 Style 才安全。
         var cm = new ContextMenu
         {
             Style = (Style)FindResource("MenuStyle"),
             Padding = new Thickness(0),
-            ItemContainerStyle = (Style)FindResource("TreeMenuItem"),
         };
+        var itemStyle = (Style)FindResource("TreeMenuItem");
+        MenuItem Item(string header, Action act)
+        {
+            var mi = MI(header, null, act);
+            mi.Style = itemStyle;
+            return mi;
+        }
 
         // 位置自己算成绝对屏幕坐标（DIP）：Placement=MousePoint 在这种
         // “在 Preview 里开菜单”的场景会被 WPF 重新按目标控件摆放（跑到根节点上）
@@ -102,25 +109,25 @@ public partial class MainWindow
 
         if (n.IsDir)
         {
-            cm.Items.Add(MI("新建文件", null,  () => NewFileIn(n)));
-            cm.Items.Add(MI("新建文件夹", null,  () => NewFolderIn(n)));
+            cm.Items.Add(Item("新建文件",  () => NewFileIn(n)));
+            cm.Items.Add(Item("新建文件夹",  () => NewFolderIn(n)));
             cm.Items.Add(new Separator());
         }
         else
         {
-            cm.Items.Add(MI("打开", null,  () => _ = OpenPathAsync(n.Path!)));
-            cm.Items.Add(MI("新窗口打开", null,  () => OpenInNewWindow(n.Path!)));
+            cm.Items.Add(Item("打开",  () => _ = OpenPathAsync(n.Path!)));
+            cm.Items.Add(Item("新窗口打开",  () => OpenInNewWindow(n.Path!)));
             cm.Items.Add(new Separator());
         }
 
-        cm.Items.Add(MI("重命名", null,  () => RenameNode(n)));
-        cm.Items.Add(MI("复制文件路径", null,  () => CopyPath(n)));
-        cm.Items.Add(MI("创建副本", null,  () => DuplicateNode(n)));
+        cm.Items.Add(Item("重命名",  () => RenameNode(n)));
+        cm.Items.Add(Item("复制文件路径",  () => CopyPath(n)));
+        cm.Items.Add(Item("创建副本",  () => DuplicateNode(n)));
         cm.Items.Add(new Separator());
-        cm.Items.Add(MI("属性", null,  () => ShowProperties(n)));
-        cm.Items.Add(MI("打开文件位置", null,  () => RevealInExplorer(n)));
+        cm.Items.Add(Item("属性",  () => ShowProperties(n)));
+        cm.Items.Add(Item("打开文件位置",  () => RevealInExplorer(n)));
         cm.Items.Add(new Separator());
-        cm.Items.Add(MI("删除", null,  () => DeleteNode(n)));
+        cm.Items.Add(Item("删除",  () => DeleteNode(n)));
 
         // 等这次右键事件走完再开，避免同一次点击把它摆回默认位置
         Dispatcher.BeginInvoke(new Action(() => cm.IsOpen = true), System.Windows.Threading.DispatcherPriority.Background);
