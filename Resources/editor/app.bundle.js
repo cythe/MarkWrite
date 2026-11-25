@@ -23546,6 +23546,7 @@
       tr = tr.insert(at, nodes2);
       insertPos = at;
     }
+    appendTailIfNeeded(tr);
     const sel = Selection.near(tr.doc.resolve(Math.min(insertPos + 1, tr.doc.content.size)));
     view.dispatch(tr.setSelection(sel).scrollIntoView());
     view.focus();
@@ -24050,9 +24051,23 @@
   function currentMarkdown() {
     return serializeMarkdown(view.state.doc, { trailingNewline: S.trailingNewline });
   }
+  var TAIL_ATOMIC = /* @__PURE__ */ new Set(["code_block", "table", "math_block", "horizontal_rule"]);
+  function withEditableTail(doc3) {
+    const last = doc3.lastChild;
+    if (!last || !TAIL_ATOMIC.has(last.type.name)) return doc3;
+    const nodes2 = [];
+    doc3.forEach((n) => nodes2.push(n));
+    nodes2.push(schema2.nodes.paragraph.create());
+    return doc3.type.create(doc3.attrs, nodes2, doc3.marks);
+  }
+  function appendTailIfNeeded(tr) {
+    const last = tr.doc.lastChild;
+    if (last && TAIL_ATOMIC.has(last.type.name)) tr.insert(tr.doc.content.size, schema2.nodes.paragraph.create());
+    return tr;
+  }
   function setDoc(md2) {
     S.trailingNewline = !md2 || md2.endsWith("\n");
-    const doc3 = parseMarkdown(md2 || "");
+    const doc3 = withEditableTail(parseMarkdown(md2 || ""));
     const state = EditorState.create({ doc: doc3, plugins: buildPlugins() });
     view.updateState(state);
     S.lastSent = view.state.doc.childCount ? currentMarkdown() : "";
@@ -24089,7 +24104,10 @@
     sourceEl.id = "source";
     sourceEl.spellcheck = false;
     sourceEl.addEventListener("keydown", (e) => {
-      if (e.key === "Tab") {
+      if (e.key === "Tab" && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        post2({ type: "shortcut", key: e.shiftKey ? "tabPrev" : "tabNext" });
+      } else if (e.key === "Tab") {
         e.preventDefault();
         const el = sourceEl;
         const p0 = el.selectionStart;

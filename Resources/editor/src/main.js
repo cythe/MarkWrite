@@ -708,6 +708,7 @@ function insertSnippet(text) {
     insertPos = at;
   }
 
+  appendTailIfNeeded(tr);
   const sel = PMSelection.near(tr.doc.resolve(Math.min(insertPos + 1, tr.doc.content.size)));
   view.dispatch(tr.setSelection(sel).scrollIntoView());
   view.focus();
@@ -1216,9 +1217,30 @@ function currentMarkdown() {
   return serializeMarkdown(view.state.doc, { trailingNewline: S.trailingNewline });
 }
 
+/* ---------------- 末尾可写性 ----------------
+   代码块 / 表格 / 公式块 / 分隔线是“原子块”，末尾停在它们上面时没法接着写。
+   解析后（以及插入后）补一个空段落；序列化时这个空段落本来就会被去掉，
+   所以文件内容不受影响。 */
+const TAIL_ATOMIC = new Set(['code_block', 'table', 'math_block', 'horizontal_rule']);
+
+function withEditableTail(doc) {
+  const last = doc.lastChild;
+  if (!last || !TAIL_ATOMIC.has(last.type.name)) return doc;
+  const nodes = [];
+  doc.forEach((n) => nodes.push(n));
+  nodes.push(schema.nodes.paragraph.create());
+  return doc.type.create(doc.attrs, nodes, doc.marks);
+}
+
+function appendTailIfNeeded(tr) {
+  const last = tr.doc.lastChild;
+  if (last && TAIL_ATOMIC.has(last.type.name)) tr.insert(tr.doc.content.size, schema.nodes.paragraph.create());
+  return tr;
+}
+
 function setDoc(md) {
   S.trailingNewline = !md || md.endsWith('\n');
-  const doc = parseMarkdown(md || '');
+  const doc = withEditableTail(parseMarkdown(md || ''));
   const state = EditorState.create({ doc, plugins: buildPlugins() });
   view.updateState(state);
   S.lastSent = view.state.doc.childCount ? currentMarkdown() : '';
@@ -1266,7 +1288,11 @@ function ensureSourceEl() {
   sourceEl.id = 'source';
   sourceEl.spellcheck = false;
   sourceEl.addEventListener('keydown', (e) => {
-    if (e.key === 'Tab') {
+    if (e.key === 'Tab' && (e.ctrlKey || e.metaKey)) {
+      // 源码模式里 Ctrl+Tab 也是切标签，不是缩进
+      e.preventDefault();
+      post({ type: 'shortcut', key: e.shiftKey ? 'tabPrev' : 'tabNext' });
+    } else if (e.key === 'Tab') {
       e.preventDefault();
       const el = sourceEl;
       const p0 = el.selectionStart;

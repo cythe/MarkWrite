@@ -394,7 +394,25 @@
       <!-- 标签栏 -->
       <Border Grid.Row="1" Background="{DynamicResource SubBg}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
         <Grid>
+          <!-- 标签多了会出横向滚动条；默认 ScrollViewer 模板把它的高度写死成系统高度（约 17px），
+               样式里的 Height=6 被本地值盖掉，所以这里自己给模板，只放一条细滚动条 -->
           <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Padding="6,0">
+            <ScrollViewer.Template>
+              <ControlTemplate TargetType="ScrollViewer">
+                <Grid>
+                  <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                  </Grid.RowDefinitions>
+                  <ScrollContentPresenter Grid.Row="0" Margin="6,0" />
+                  <ScrollBar Grid.Row="1" x:Name="PART_HorizontalScrollBar" Orientation="Horizontal"
+                             Minimum="0" Maximum="{TemplateBinding ScrollableWidth}"
+                             ViewportSize="{TemplateBinding ViewportWidth}"
+                             Value="{TemplateBinding HorizontalOffset}"
+                             Visibility="{TemplateBinding ComputedHorizontalScrollBarVisibility}" />
+                </Grid>
+              </ControlTemplate>
+            </ScrollViewer.Template>
             <StackPanel x:Name="TabPanel" Orientation="Horizontal" VerticalAlignment="Center" />
           </ScrollViewer>
           <Button x:Name="NewTabBtn" Content="+" Width="26" Height="22" HorizontalAlignment="Right" VerticalAlignment="Center"
