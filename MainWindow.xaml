@@ -305,19 +305,29 @@
       </Setter>
     </Style>
 
-    <!-- 菜单分隔线：左右留白与菜单项的文字内边距（12）对齐，
-         否则线会一边贴一边空，看着“不对称” -->
+    <!-- 菜单里的分隔线：WPF 的菜单会优先用 MenuItem.SeparatorStyleKey 这个资源，
+         而不是隐式的 Separator 样式 —— 之前改的一直是后者，所以永远不生效
+         （默认那条还带着图标栏宽度，看起来就是“差一截”）。 -->
+    <Style x:Key="{x:Static MenuItem.SeparatorStyleKey}" TargetType="Separator">
+      <Setter Property="Height" Value="9" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Separator">
+            <Border Height="1" Background="{DynamicResource Line}" Margin="0,4,0,4" />
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- 普通分隔线（非菜单场景） -->
     <Style TargetType="Separator">
       <Setter Property="Height" Value="9" />
       <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Separator">
-            <!-- 宽度直接绑到所在菜单的宽度：不依赖 StackPanel 的拉伸行为，
-                 保证分隔线真的贯穿（之前怎么调 Margin 都不够长） -->
-            <Border Height="1" Background="{DynamicResource Line}" Margin="0,4,0,4"
-                    HorizontalAlignment="Stretch"
-                    Width="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=StackPanel}}" />
+            <Border Height="1" Background="{DynamicResource Line}" Margin="0,4,0,4" />
           </ControlTemplate>
         </Setter.Value>
       </Setter>
