@@ -221,7 +221,7 @@
         <Setter.Value>
           <ControlTemplate TargetType="ContextMenu">
             <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                    BorderThickness="1" CornerRadius="8" Padding="4" Margin="0,4,2,4">
+                    BorderThickness="1" CornerRadius="8" Padding="2" Margin="0,4,2,4">
               <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle" />
             </Border>
           </ControlTemplate>
@@ -232,7 +232,7 @@
     <Style TargetType="MenuItem">
       <Setter Property="Foreground" Value="{DynamicResource Fg}" />
       <Setter Property="Background" Value="Transparent" />
-      <Setter Property="Padding" Value="8,5" />
+      <Setter Property="Padding" Value="6,5" />
       <Setter Property="FontSize" Value="12.5" />
       <Setter Property="Template">
         <Setter.Value>

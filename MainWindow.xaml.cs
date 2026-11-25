@@ -1115,12 +1115,15 @@ public partial class MainWindow : Window
         // 把活动和非活动两套键都指向同一个主题色。
         if (Application.Current != null)
         {
-            var selBg = new SolidColorBrush((Color)ColorConverter.ConvertFromString(p.AccentSoft));
-            var selFg = new SolidColorBrush((Color)ColorConverter.ConvertFromString(p.Fg));
-            Application.Current.Resources[SystemColors.HighlightBrushKey] = selBg;
-            Application.Current.Resources[SystemColors.InactiveSelectionHighlightBrushKey] = selBg;
-            Application.Current.Resources[SystemColors.HighlightTextBrushKey] = selFg;
-            Application.Current.Resources[SystemColors.InactiveSelectionHighlightTextBrushKey] = selFg;
+            // 有焦点：实心强调色 + 反色文字；失去焦点（弹菜单/切走）：淡一点
+            var activeBg = new SolidColorBrush((Color)ColorConverter.ConvertFromString(p.Accent));
+            var activeFg = new SolidColorBrush((Color)ColorConverter.ConvertFromString(p.IsDark ? "#101216" : "#FFFFFF"));
+            var idleBg = new SolidColorBrush((Color)ColorConverter.ConvertFromString(p.AccentSoft));
+            var idleFg = new SolidColorBrush((Color)ColorConverter.ConvertFromString(p.Fg));
+            Application.Current.Resources[SystemColors.HighlightBrushKey] = activeBg;
+            Application.Current.Resources[SystemColors.HighlightTextBrushKey] = activeFg;
+            Application.Current.Resources[SystemColors.InactiveSelectionHighlightBrushKey] = idleBg;
+            Application.Current.Resources[SystemColors.InactiveSelectionHighlightTextBrushKey] = idleFg;
         }
 
         StatTheme.Text = ThemePalette.DisplayName(theme);
