@@ -13,6 +13,10 @@ namespace MarkWrite;
 
 public partial class MainWindow
 {
+    // 搜索窗口是非模态的：点一条结果后它留着，方便接着点别的
+    private Window? _searchWindow;
+    private string _lastSearchQuery = "";
+
     /* ===================== 全目录搜索 ===================== */
 
     /// <summary>搜索根：优先侧栏打开的文件夹，其次当前文件所在目录</summary>
@@ -25,6 +29,7 @@ public partial class MainWindow
 
     private void ShowFolderSearch()
     {
+        if (_searchWindow != null) { _searchWindow.Activate(); return; }
         var root = SearchRoot();
         if (root == null) { Toast("先打开一个文件夹或文件，才知道去哪搜"); return; }
 
@@ -101,6 +106,7 @@ public partial class MainWindow
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var box = new TextBox
         {
+            Text = _lastSearchQuery,
             FontSize = 13,
             Padding = new Thickness(7, 6, 7, 6),
             BorderBrush = lineBrush,
@@ -233,20 +239,37 @@ public partial class MainWindow
                     Margin = new Thickness(0, 0, 0, 1),
                 };
                 var hit = h;
-                item.Click += (_, _) => { win.Close(); _ = OpenSearchHitAsync(hit, q); };
+                item.Click += (_, _) =>
+                {
+                    // 不关窗：点错了可以直接点下一条
+                    status.Text = "已打开 " + hit.Title + "（第 " + hit.Line + " 行）";
+                    _ = OpenSearchHitAsync(hit, q);
+                };
                 results.Items.Add(item);
             }
         }
 
         box.KeyDown += async (_, e) =>
         {
-            if (e.Key == Key.Enter) { e.Handled = true; await RunSearch(); }
+            if (e.Key == Key.Enter) { e.Handled = true; _lastSearchQuery = box.Text.Trim(); await RunSearch(); }
+        };
+        win.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape) { e.Handled = true; win.Close(); }
         };
         closeBtn.Click += (_, _) => win.Close();
         closeFooter.Click += (_, _) => win.Close();
+        win.Closed += (_, _) => _searchWindow = null;
 
-        win.Loaded += (_, _) => box.Focus();
-        win.ShowDialog();
+        win.Loaded += async (_, _) =>
+        {
+            box.Focus();
+            box.SelectAll();
+            if (box.Text.Trim().Length > 0) await RunSearch();   // 上次搜过就直接把结果摆出来
+        };
+
+        _searchWindow = win;
+        win.Show();
     }
 
     /// <summary>打开搜索命中的文件，并把光标落到命中的文字上</summary>
