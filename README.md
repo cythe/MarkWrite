@@ -78,7 +78,7 @@ tests/
 
 ## 自动快照 / 崩溃恢复
 
-- 有未保存修改的标签，每 6 秒把内容写一份到 `%LOCALAPPDATA%\MarkWriteecovery\<tabId>.json`
+- 有未保存修改的标签，每 6 秒把内容写一份到 `%LOCALAPPDATA%\MarkWrite\recovery\<tabId>.json`
   （先写 `.tmp` 再替换，断电不会留下半截文件）。
 - 正常保存、关闭标签、选择“不保存退出”时，对应快照立刻删除。
 - 启动时若发现「快照内容 ≠ 磁盘内容」或文件已不在，弹「恢复未保存的文档」：
