@@ -21,6 +21,7 @@ import { inputRules, wrappingInputRule, textblockTypeInputRule, InputRule } from
 import { schema, isTask } from './schema.js';
 import { parseMarkdown, serializeMarkdown, renderTableHTML, IND } from './md.js';
 import { installContextMenu, showTablePicker } from './contextmenu.js';
+import { installWikiAutocomplete, setWikiCandidates } from './wikiauto.js';
 
 const editorEl = document.getElementById('editor');
 const S = {
@@ -348,7 +349,9 @@ function buildPlugins() {
     },
   });
 
-  return [rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge, markSrcPlugin(), findDecoPlugin,
+  // installWikiAutocomplete 必须在最前面：候选面板打开时 Enter/Tab 要先被它吃掉，
+  // 排在 keymap 后面的话回车会先被"拆块"处理，双链插不进去
+  return [installWikiAutocomplete(), rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge, markSrcPlugin(), findDecoPlugin,
     tableArrowsPlugin, tableEditing()];
 }
 
@@ -1375,6 +1378,9 @@ function onHost(msg) {
       S.loadSeq = m.loadSeq;
       S.docDir = m.docDir || '';
       setDoc(m.md || '');
+      break;
+    case 'wikiCandidates':
+      setWikiCandidates(m.items || []);
       break;
     case 'getContent':
       post({ type: 'content', md: currentMarkdown() });

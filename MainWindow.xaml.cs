@@ -526,6 +526,7 @@ public partial class MainWindow : Window
                     _ready = true;
                     FlushPending();
                     SendPrefs();
+                    RefreshWikiCandidates();
                     // 启动文件可能已经在 SwitchToAsync 里加载过了，别重复发一次 load
                     if (_current != null && _editorTab == null) LoadTabIntoEditor(_current);
                     break;
@@ -793,6 +794,55 @@ public partial class MainWindow : Window
     }
 
     /* ===================== 双链（[[笔记]]）与反向链接 ===================== */
+
+    /// <summary>
+    /// 把当前目录里的笔记名发给页面，供 [[ 自动补全用。
+    /// 扫描放后台：笔记库上千篇时同步 EnumerateFiles 会把 UI 卡住。
+    /// </summary>
+    private async void RefreshWikiCandidates()
+    {
+        if (!_ready) return;
+        var root = _folderRoot ?? (_current?.FilePath is string p ? Path.GetDirectoryName(p) : null);
+        if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
+        {
+            Send(new { cmd = "wikiCandidates", items = Array.Empty<object>() });
+            return;
+        }
+        List<object> items;
+        try { items = await Task.Run(() => ScanNoteNames(root)); }
+        catch (Exception ex) { MWLOG("WIKI 扫描失败: " + ex.Message); return; }
+        Send(new { cmd = "wikiCandidates", items });
+    }
+
+    private static List<object> ScanNoteNames(string root)
+    {
+        var items = new List<object>();
+        try
+        {
+            var opts = new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                IgnoreInaccessible = true,
+                MaxRecursionDepth = 8,
+            };
+            foreach (var f in Directory.EnumerateFiles(root, "*.*", opts))
+            {
+                var ext = Path.GetExtension(f).ToLowerInvariant();
+                if (ext != ".md" && ext != ".markdown" && ext != ".mdown") continue;
+                var rel = Path.GetRelativePath(root, f);
+                if (rel.StartsWith("assets" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) continue;
+                var dir = Path.GetDirectoryName(rel);
+                items.Add(new
+                {
+                    name = Path.GetFileNameWithoutExtension(f),
+                    dir = string.IsNullOrEmpty(dir) ? "" : dir.Replace('\\', '/'),
+                });
+                if (items.Count >= 2000) break;
+            }
+        }
+        catch { }
+        return items;
+    }
 
     private List<(string Path, string Title, int Line)> _backlinks = new();
 
@@ -1145,6 +1195,8 @@ public partial class MainWindow : Window
             focus = true
         });
         UpdateModeButton();
+        // 换文档就刷新 [[ 补全的候选（根目录可能跟着变）
+        RefreshWikiCandidates();
         Dispatcher.BeginInvoke(new Action(() => Web.Focus()));
         RefreshLinks(tab);
     }
@@ -1220,6 +1272,7 @@ public partial class MainWindow : Window
             _tabs.Add(tab);
             await SwitchToAsync(tab);
             SyncSidebarToFile(path);
+            RefreshWikiCandidates();
             _settings.PushRecent(path);
             _settings.Save();
         }
@@ -1847,6 +1900,7 @@ public partial class MainWindow : Window
         var node = new FileNode { Name = Path.GetFileName(root.TrimEnd('\\', '/')), Path = root, IsDir = true, IsExpanded = true };
         FillNode(node, 0);
         FileTree.ItemsSource = new[] { node };
+        RefreshWikiCandidates();
     }
 
     private void FillNode(FileNode node, int depth)
