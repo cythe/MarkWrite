@@ -1378,15 +1378,19 @@ public partial class MainWindow : Window
             };
 
             var sp = new StackPanel { Orientation = Orientation.Horizontal };
-            sp.Children.Add(new TextBlock
+            // 绑 Title 而不是拷一份字符串：DocTab.Dirty 变化会触发 PropertyChanged，
+            // 标签文字（含 ● 未保存标记）立刻更新，不用等用户切一次标签重建标签栏
+            var titleText = new TextBlock
             {
-                Text = t.Title,
                 FontSize = 12.5,
                 VerticalAlignment = VerticalAlignment.Center,
                 Foreground = active ? (Brush)FindResource("Fg") : (Brush)FindResource("FgMuted"),
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = 190
-            });
+            };
+            titleText.SetBinding(TextBlock.TextProperty,
+                new System.Windows.Data.Binding(nameof(DocTab.Title)) { Source = t });
+            sp.Children.Add(titleText);
 
             var close = new Button
             {
