@@ -305,12 +305,16 @@
       </Setter>
     </Style>
 
+    <!-- 菜单分隔线：左右留白与菜单项的文字内边距（12）对齐，
+         否则线会一边贴一边空，看着“不对称” -->
     <Style TargetType="Separator">
       <Setter Property="Height" Value="9" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Separator">
-            <Border Height="1" Background="{DynamicResource Line}" Margin="10,4" />
+            <Border Height="1" Background="{DynamicResource Line}" Margin="12,4,12,4"
+                    HorizontalAlignment="Stretch" />
           </ControlTemplate>
         </Setter.Value>
       </Setter>
