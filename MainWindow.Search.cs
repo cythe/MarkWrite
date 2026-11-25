@@ -1,0 +1,259 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using MarkWrite.Services;
+
+namespace MarkWrite;
+
+public partial class MainWindow
+{
+    /* ===================== 全目录搜索 ===================== */
+
+    /// <summary>搜索根：优先侧栏打开的文件夹，其次当前文件所在目录</summary>
+    private string? SearchRoot()
+    {
+        if (!string.IsNullOrEmpty(_folderRoot) && Directory.Exists(_folderRoot)) return _folderRoot;
+        if (_current?.FilePath is string p && Path.GetDirectoryName(p) is string d && Directory.Exists(d)) return d;
+        return null;
+    }
+
+    private void ShowFolderSearch()
+    {
+        var root = SearchRoot();
+        if (root == null) { Toast("先打开一个文件夹或文件，才知道去哪搜"); return; }
+
+        var panelBrush = (Brush)FindResource("PanelBg");
+        var lineBrush = (Brush)FindResource("Line");
+        var fgBrush = (Brush)FindResource("Fg");
+        var mutedBrush = (Brush)FindResource("FgMuted");
+        var subBrush = (Brush)FindResource("SubBg");
+
+        var win = new Window
+        {
+            Title = "在目录中搜索",
+            Owner = this,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Width = 720,
+            Height = 520,
+            MinWidth = 480,
+            MinHeight = 300,
+            ShowInTaskbar = false,
+            WindowStyle = WindowStyle.None,
+            ResizeMode = ResizeMode.CanResize,
+            Background = panelBrush,
+            Foreground = fgBrush,
+            FontFamily = FontFamily,
+        };
+        System.Windows.Shell.WindowChrome.SetWindowChrome(win, new System.Windows.Shell.WindowChrome
+        {
+            CaptionHeight = 44,
+            ResizeBorderThickness = new Thickness(6),
+            GlassFrameThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(0),
+            UseAeroCaptionButtons = false,
+        });
+
+        var rootGrid = new Grid();
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(44) });
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        // ---- 标题栏 ----
+        var header = new Grid();
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.Children.Add(new TextBlock
+        {
+            Text = "在目录中搜索",
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = fgBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(14, 0, 0, 0),
+        });
+        var closeBtn = new Button
+        {
+            Content = "✕",
+            Width = 38,
+            Height = 28,
+            Margin = new Thickness(0, 0, 8, 0),
+            Style = (Style)FindResource("FlatBtn"),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(closeBtn, true);
+        Grid.SetColumn(closeBtn, 1);
+        header.Children.Add(closeBtn);
+        Grid.SetRow(header, 0);
+        rootGrid.Children.Add(header);
+
+        // ---- 搜索框 ----
+        var bar = new Grid { Margin = new Thickness(14, 0, 14, 8) };
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var box = new TextBox
+        {
+            FontSize = 13,
+            Padding = new Thickness(7, 6, 7, 6),
+            BorderBrush = lineBrush,
+            Background = subBrush,
+            Foreground = fgBrush,
+            CaretBrush = fgBrush,
+        };
+        Grid.SetColumn(box, 0);
+        bar.Children.Add(box);
+
+        var includeTxt = new CheckBox
+        {
+            Content = "含 .txt",
+            Foreground = mutedBrush,
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(10, 0, 0, 0),
+            IsChecked = false,
+        };
+        Grid.SetColumn(includeTxt, 1);
+        bar.Children.Add(includeTxt);
+        Grid.SetRow(bar, 1);
+        rootGrid.Children.Add(bar);
+
+        // ---- 状态行 ----
+        var status = new TextBlock
+        {
+            Text = "目录：" + root,
+            Foreground = mutedBrush,
+            FontSize = 11,
+            Margin = new Thickness(15, 0, 14, 8),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        Grid.SetRow(status, 2);
+        rootGrid.Children.Add(status);
+
+        // ---- 结果列表 ----
+        var results = new ListBox
+        {
+            Margin = new Thickness(14, 0, 14, 10),
+            Style = (Style)FindResource("PickerList"),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        };
+        results.ItemTemplate = null;   // PickerList 自带 {Binding} 模板，会把我们的行显示成类型名
+        Grid.SetRow(results, 3);
+        rootGrid.Children.Add(results);
+
+        // ---- 底部 ----
+        var footer = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 0, 14, 12),
+        };
+        var closeFooter = new Button
+        {
+            Content = "关闭",
+            Width = 76,
+            Height = 28,
+            IsCancel = true,
+            Style = (Style)FindResource("SideTab"),
+        };
+        footer.Children.Add(closeFooter);
+        Grid.SetRow(footer, 4);
+        rootGrid.Children.Add(footer);
+
+        win.Content = new Border
+        {
+            BorderBrush = lineBrush,
+            BorderThickness = new Thickness(1),
+            Background = panelBrush,
+            Child = rootGrid,
+        };
+
+        bool busy = false;
+        async Task RunSearch()
+        {
+            var q = box.Text.Trim();
+            if (q.Length == 0 || busy) return;
+            busy = true;
+            status.Text = "搜索中…";
+            results.Items.Clear();
+            List<SearchHit> hits;
+            try
+            {
+                var txt = includeTxt.IsChecked == true;
+                hits = await Task.Run(() => FolderSearch.Search(root, q, false, txt));
+            }
+            catch (Exception ex)
+            {
+                status.Text = "搜索失败：" + ex.Message;
+                busy = false;
+                return;
+            }
+            busy = false;
+            status.Text = $"目录：{root}   ·   命中 {hits.Count} 条" + (hits.Count >= 300 ? "（已截断，最多 300）" : "");
+
+            foreach (var h in hits)
+            {
+                var row = new StackPanel();
+                var top = new StackPanel { Orientation = Orientation.Horizontal };
+                top.Children.Add(new TextBlock
+                {
+                    Text = h.Title,
+                    FontSize = 12.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = fgBrush,
+                });
+                top.Children.Add(new TextBlock
+                {
+                    Text = "  第 " + h.Line + " 行",
+                    FontSize = 11,
+                    Foreground = mutedBrush,
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
+                row.Children.Add(top);
+                row.Children.Add(new TextBlock
+                {
+                    Text = h.Text,
+                    FontSize = 11.5,
+                    Foreground = mutedBrush,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                });
+
+                var item = new Button
+                {
+                    Content = row,
+                    Style = (Style)FindResource("LinkRowBtn"),
+                    ToolTip = h.Path,
+                    Margin = new Thickness(0, 0, 0, 1),
+                };
+                var hit = h;
+                item.Click += (_, _) => { win.Close(); _ = OpenSearchHitAsync(hit, q); };
+                results.Items.Add(item);
+            }
+        }
+
+        box.KeyDown += async (_, e) =>
+        {
+            if (e.Key == Key.Enter) { e.Handled = true; await RunSearch(); }
+        };
+        closeBtn.Click += (_, _) => win.Close();
+        closeFooter.Click += (_, _) => win.Close();
+
+        win.Loaded += (_, _) => box.Focus();
+        win.ShowDialog();
+    }
+
+    /// <summary>打开搜索命中的文件，并把光标落到命中的文字上</summary>
+    private async Task OpenSearchHitAsync(SearchHit hit, string query)
+    {
+        await OpenPathAsync(hit.Path);
+        await Task.Delay(250);
+        Send(new { cmd = "gotoText", text = query });
+    }
+}

@@ -270,6 +270,8 @@ function buildPlugins() {
     // Ctrl+Tab / Ctrl+Shift+Tab 切标签（焦点在 WebView 里时宿主收不到，必须页面转发）
     'Mod-Tab': () => { post({ type: 'shortcut', key: 'tabNext' }); return true; },
     'Mod-Shift-Tab': () => { post({ type: 'shortcut', key: 'tabPrev' }); return true; },
+    // Ctrl+Shift+F：全目录搜索（宿主实现）
+    'Mod-Shift-f': () => { post({ type: 'shortcut', key: 'shift+f' }); return true; },
     'Mod-f': () => { openFind(false); return true; },
     'Mod-h': () => { openFind(true); return true; },
     'Mod-/': () => { toggleSource(); return true; },
@@ -1442,6 +1444,30 @@ function onHost(msg) {
     case 'insert':
       if (m.text) insertSnippet(m.text);
       break;
+    case 'gotoText': {
+      // 目录搜索命中：找到第一处包含这段文字的文本块，选中并滚过去
+      const q = String(m.text || '').trim();
+      if (!q) break;
+      const needle = q.toLowerCase();
+      let found = -1;
+      view.state.doc.descendants((node, pos) => {
+        if (found >= 0) return false;
+        if (node.isTextblock) {
+          const idx = node.textContent.toLowerCase().indexOf(needle);
+          if (idx >= 0) { found = pos + 1 + idx; return false; }
+        }
+        return true;
+      });
+      if (found >= 0) {
+        view.dispatch(view.state.tr
+          .setSelection(TextSelection.create(view.state.doc, found, found + q.length))
+          .scrollIntoView());
+        view.focus();
+      } else {
+        post({ type: 'toast', text: '这个文件里没找到「' + q + '」' });
+      }
+      break;
+    }
     case 'insertTable':
       showTablePicker(view);
       break;

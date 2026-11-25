@@ -23293,6 +23293,11 @@
         post2({ type: "shortcut", key: "tabPrev" });
         return true;
       },
+      // Ctrl+Shift+F：全目录搜索（宿主实现）
+      "Mod-Shift-f": () => {
+        post2({ type: "shortcut", key: "shift+f" });
+        return true;
+      },
       "Mod-f": () => {
         openFind(false);
         return true;
@@ -24400,6 +24405,30 @@
       case "insert":
         if (m.text) insertSnippet(m.text);
         break;
+      case "gotoText": {
+        const q = String(m.text || "").trim();
+        if (!q) break;
+        const needle = q.toLowerCase();
+        let found2 = -1;
+        view.state.doc.descendants((node, pos) => {
+          if (found2 >= 0) return false;
+          if (node.isTextblock) {
+            const idx = node.textContent.toLowerCase().indexOf(needle);
+            if (idx >= 0) {
+              found2 = pos + 1 + idx;
+              return false;
+            }
+          }
+          return true;
+        });
+        if (found2 >= 0) {
+          view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, found2, found2 + q.length)).scrollIntoView());
+          view.focus();
+        } else {
+          post2({ type: "toast", text: "\u8FD9\u4E2A\u6587\u4EF6\u91CC\u6CA1\u627E\u5230\u300C" + q + "\u300D" });
+        }
+        break;
+      }
       case "insertTable":
         showTablePicker(view);
         break;

@@ -672,6 +672,7 @@ public partial class MainWindow : Window
             case "n": CreateNewTab(); break;
             case "w": _ = CloseTabAsync(_current); break;
             case "p": _ = ExportPdfAsync(); break;
+            case "shift+f": ShowFolderSearch(); break;
             case "tabNext": CycleTab(1); break;
             case "tabPrev": CycleTab(-1); break;
         }
@@ -2018,6 +2019,7 @@ public partial class MainWindow : Window
             new Separator(),
             MI("查找", "Ctrl+F", () => Send(new { cmd = "find" })),
             MI("替换", "Ctrl+H", () => Send(new { cmd = "findReplace" })),
+            MI("在目录中搜索…", "Ctrl+Shift+F", ShowFolderSearch),
             new Separator(),
             MI("全选", "Ctrl+A", () => Send(new { cmd = "exec", op = "selectAll" }))));
 
