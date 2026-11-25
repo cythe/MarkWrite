@@ -889,10 +889,11 @@ public partial class MainWindow : Window
             foreach (var target in _forwardLinks)
             {
                 var exists = ResolveWikiPath(target) != "";
+                var t = target;
                 LinkList.Items.Add(LinkRow(
-                    text: target + (exists ? "" : "   （未创建）"),
-                    tooltip: exists ? target : "还没有这个文件，点一下会提示找不到",
-                    onClick: () => _ = OpenWikiAsync(target, ""),
+                    text: t + (exists ? "" : "   ＋ 新建"),
+                    tooltip: exists ? t : "还没有这篇，点一下就在当前目录建一个同名 .md 并打开",
+                    onClick: () => { if (exists) _ = OpenWikiAsync(t, ""); else _ = CreateWikiNoteAsync(t); },
                     muted: !exists));
             }
         }
@@ -931,7 +932,7 @@ public partial class MainWindow : Window
         Margin = new Thickness(8, 2, 8, 6)
     };
 
-    private Border LinkRow(string text, string tooltip, Action onClick, bool muted)
+    private Button LinkRow(string text, string tooltip, Action onClick, bool muted)
     {
         var tb = new TextBlock
         {
@@ -940,21 +941,16 @@ public partial class MainWindow : Window
             Foreground = (Brush)FindResource(muted ? "FgMuted" : "Fg"),
             TextTrimming = TextTrimming.CharacterEllipsis,
             TextWrapping = TextWrapping.NoWrap,
-            ToolTip = tooltip
         };
-        var bd = new Border
+        var btn = new Button
         {
-            Padding = new Thickness(6, 4, 6, 4),
+            Content = tb,
+            Style = (Style)FindResource("LinkRowBtn"),
             Margin = new Thickness(0, 0, 0, 1),
-            CornerRadius = new CornerRadius(5),
-            Cursor = Cursors.Hand,
-            Background = Brushes.Transparent,
-            Child = tb
+            ToolTip = tooltip,
         };
-        bd.MouseLeftButtonUp += (_, _) => onClick();
-        bd.MouseEnter += (_, _) => bd.Background = (Brush)FindResource("HoverBg");
-        bd.MouseLeave += (_, _) => bd.Background = Brushes.Transparent;
-        return bd;
+        btn.Click += (_, _) => onClick();
+        return btn;
     }
 
     /// <summary>把 [[目标]] 解析成实际文件路径（找不到返回空串）</summary>
@@ -1062,6 +1058,44 @@ public partial class MainWindow : Window
             await Task.Delay(250);
             Send(new { cmd = "gotoBlock", id = anchor });
         }
+    }
+
+    /// <summary>
+    /// 正向链接里「未创建」的条目：在侧栏根目录（没有就用当前文件所在目录）建一个同名 .md 并打开。
+    /// 只给侧栏那行「＋ 新建」用 —— 正文里点一个没建过的 [[链接]] 不应该悄悄建文件。
+    /// </summary>
+    private async Task CreateWikiNoteAsync(string target)
+    {
+        if (string.IsNullOrWhiteSpace(target)) return;
+        var root = !string.IsNullOrEmpty(_folderRoot)
+            ? _folderRoot!
+            : (_current?.FilePath is string cur ? Path.GetDirectoryName(cur) : null);
+        if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
+        {
+            Toast("没有可用的目录，无法新建 [[ " + target + " ]]");
+            return;
+        }
+
+        var name = Path.GetFileNameWithoutExtension(target);
+        foreach (var bad in Path.GetInvalidFileNameChars()) name = name.Replace(bad, '_');
+        if (string.IsNullOrWhiteSpace(name)) { Toast("链接目标不能当文件名"); return; }
+
+        var path = Path.GetFullPath(Path.Combine(root, name + ".md"));
+        try
+        {
+            if (!File.Exists(path))
+                await File.WriteAllTextAsync(path, "# " + name + "\n", new UTF8Encoding(false));
+        }
+        catch (Exception ex)
+        {
+            Toast("新建失败：" + ex.Message);
+            return;
+        }
+
+        await OpenPathAsync(path);
+        // 新文件不在原来的树里：重建一次再选中，否则侧栏看不到它
+        if (_folderRoot != null) { LoadFolder(_folderRoot); SyncSidebarToFile(path); }
+        Toast("已新建 " + name + ".md");
     }
 
     /// <summary>当前文档里所有 [[...]] 目标（正向链接），给宿主做统计用</summary>
