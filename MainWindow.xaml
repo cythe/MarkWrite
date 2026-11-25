@@ -313,8 +313,11 @@
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Separator">
+            <!-- 宽度直接绑到所在菜单的宽度：不依赖 StackPanel 的拉伸行为，
+                 保证分隔线真的贯穿（之前怎么调 Margin 都不够长） -->
             <Border Height="1" Background="{DynamicResource Line}" Margin="0,4,0,4"
-                    HorizontalAlignment="Stretch" />
+                    HorizontalAlignment="Stretch"
+                    Width="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=StackPanel}}" />
           </ControlTemplate>
         </Setter.Value>
       </Setter>
