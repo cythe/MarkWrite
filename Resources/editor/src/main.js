@@ -1205,6 +1205,9 @@ const view = new EditorView(editorEl, {
     const next = view.state.apply(tr);
     view.updateState(next);
     if (tr.docChanged || tr.selectionSet) scheduleSync();
+    // 双链节点有增删才通知宿主重算正向链接：不要串到每次 change 上，
+    // 那样每敲一个字宿主都要全量扫一遍文档（用户明确问过这个性能问题）。
+    if (tr.docChanged && wikiTouchedBy(tr)) post({ type: 'forwardLinks', links: wikiTargets(next.doc) });
   },
   handleClickOn(_, __, node) {
     if (node.type.name === 'table_raw') {
@@ -1213,6 +1216,30 @@ const view = new EditorView(editorEl, {
     return false;
   },
 });
+
+/* ---------------- 正向链接（[[..]]）增量通知 ----------------
+   只在这笔事务真的插入/删除了 wikilink 节点时才扫一遍文档，平时零成本。 */
+function wikiTouchedBy(tr) {
+  let hit = false;
+  tr.steps.forEach((step) => {
+    const slice = step.slice;
+    if (!slice) return;
+    slice.content.descendants((n) => {
+      if (n.type.name === 'wikilink') { hit = true; return false; }
+      return true;
+    });
+  });
+  return hit;
+}
+
+function wikiTargets(doc) {
+  const out = [];
+  doc.descendants((n) => {
+    if (n.type.name === 'wikilink' && n.attrs.target) out.push(n.attrs.target);
+    return true;
+  });
+  return out;
+}
 
 /* ---------------- 同步给宿主 ---------------- */
 

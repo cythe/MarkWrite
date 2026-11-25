@@ -535,6 +535,26 @@ public partial class MainWindow : Window
                     HandleChange(root);
                     break;
 
+                case "forwardLinks":
+                    // 页面只在插入/删除 wikilink 节点时发这条，平时不会打扰
+                    if (root.TryGetProperty("loadSeq", out var flSeq) && flSeq.TryGetInt32(out var fs2) && fs2 != _loadSeq) break;
+                    if (_editorTab == null || !ReferenceEquals(_editorTab, _current)) break;
+                    if (root.TryGetProperty("links", out var flEl) && flEl.ValueKind == JsonValueKind.Array)
+                    {
+                        var next = new List<string>();
+                        foreach (var it in flEl.EnumerateArray())
+                        {
+                            var t = it.GetString();
+                            if (!string.IsNullOrWhiteSpace(t)) next.Add(t);
+                        }
+                        if (!next.SequenceEqual(_forwardLinks))
+                        {
+                            _forwardLinks = next;
+                            if (LinkList.Visibility == Visibility.Visible) BuildLinkPanel();
+                        }
+                    }
+                    break;
+
                 case "stats":
                     if (root.TryGetProperty("stats", out var st)) UpdateStats(st);
                     break;
@@ -605,16 +625,6 @@ public partial class MainWindow : Window
                 _editorTab.Content = md;
                 _editorTab.Dirty = true;
                 UpdateChrome();
-                // 正向链接实时更新：不然新敲的 [[笔记]] 要切一次标签，侧栏才冒出来
-                if (ReferenceEquals(_editorTab, _current))
-                {
-                    var links = ScanForwardLinks(md);
-                    if (!links.SequenceEqual(_forwardLinks))
-                    {
-                        _forwardLinks = links;
-                        if (LinkList.Visibility == Visibility.Visible) BuildLinkPanel();
-                    }
-                }
             }
         }
         if (root.TryGetProperty("stats", out var st)) UpdateStats(st);

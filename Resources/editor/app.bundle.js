@@ -24205,6 +24205,7 @@
       const next = view.state.apply(tr);
       view.updateState(next);
       if (tr.docChanged || tr.selectionSet) scheduleSync();
+      if (tr.docChanged && wikiTouchedBy(tr)) post2({ type: "forwardLinks", links: wikiTargets(next.doc) });
     },
     handleClickOn(_, __, node) {
       if (node.type.name === "table_raw") {
@@ -24213,6 +24214,29 @@
       return false;
     }
   });
+  function wikiTouchedBy(tr) {
+    let hit = false;
+    tr.steps.forEach((step) => {
+      const slice2 = step.slice;
+      if (!slice2) return;
+      slice2.content.descendants((n) => {
+        if (n.type.name === "wikilink") {
+          hit = true;
+          return false;
+        }
+        return true;
+      });
+    });
+    return hit;
+  }
+  function wikiTargets(doc3) {
+    const out = [];
+    doc3.descendants((n) => {
+      if (n.type.name === "wikilink" && n.attrs.target) out.push(n.attrs.target);
+      return true;
+    });
+    return out;
+  }
   var syncTimer = null;
   function scheduleSync() {
     if (syncTimer) return;
