@@ -41,8 +41,9 @@ public static class FolderSearch
             if (!NoteExts.Contains(ext) && !(includeTxt && ext == ".txt")) continue;
             if (f.Contains(Path.DirectorySeparatorChar + "assets" + Path.DirectorySeparatorChar)) continue;
 
-            string[] lines;
-            try { lines = File.ReadAllLines(f); } catch { continue; }
+            // 走缓存（mtime+长度失效）：同一目录反复搜、或者刚预热过，就不再读盘
+            var lines = TextCache.Get(f);
+            if (lines == null) continue;
 
             for (int i = 0; i < lines.Length; i++)
             {

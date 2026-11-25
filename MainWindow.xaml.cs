@@ -1927,6 +1927,27 @@ public partial class MainWindow : Window
         FillNode(node, 0);
         FileTree.ItemsSource = new[] { node };
         RefreshWikiCandidates();
+        PrewarmSearchCache(root);
+    }
+
+    /// <summary>后台把目录里的笔记读进 TextCache：这样第一次搜也不用等冷盘</summary>
+    private static void PrewarmSearchCache(string root)
+    {
+        try
+        {
+            var files = Directory.EnumerateFiles(root, "*.*", new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                IgnoreInaccessible = true,
+                MaxRecursionDepth = 8,
+            }).Where(f =>
+            {
+                var ext = Path.GetExtension(f).ToLowerInvariant();
+                return ext is ".md" or ".markdown" or ".mdown" or ".txt";
+            });
+            _ = TextCache.PrewarmAsync(files);
+        }
+        catch { }
     }
 
     private void FillNode(FileNode node, int depth)

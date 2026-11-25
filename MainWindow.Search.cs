@@ -190,10 +190,12 @@ public partial class MainWindow
             status.Text = "搜索中…";
             results.Items.Clear();
             List<SearchHit> hits;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             try
             {
                 var txt = includeTxt.IsChecked == true;
                 hits = await Task.Run(() => FolderSearch.Search(root, q, false, txt));
+                sw.Stop();
             }
             catch (Exception ex)
             {
@@ -202,7 +204,9 @@ public partial class MainWindow
                 return;
             }
             busy = false;
-            status.Text = $"目录：{root}   ·   命中 {hits.Count} 条" + (hits.Count >= 300 ? "（已截断，最多 300）" : "");
+            status.Text = $"目录：{root}   ·   命中 {hits.Count} 条" +
+                          (hits.Count >= 300 ? "（已截断，最多 300）" : "") +
+                          $"   ·   {sw.ElapsedMilliseconds} ms";
 
             foreach (var h in hits)
             {
