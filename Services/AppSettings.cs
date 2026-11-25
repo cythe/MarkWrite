@@ -25,6 +25,11 @@ public class AppSettings
     /// <summary>最近打开过的目录（侧栏底部小栏里的"最近使用的目录"）</summary>
     public List<string> RecentFolders { get; set; } = new();
 
+    /// <summary>上次退出时开着哪些文件（按标签顺序），启动时恢复</summary>
+    public List<string> LastOpenFiles { get; set; } = new();
+    /// <summary>上次退出时激活的是第几个标签</summary>
+    public int LastActiveIndex { get; set; }
+
     private static string Dir => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MarkWrite");
     private static string FilePath => Path.Combine(Dir, "settings.json");

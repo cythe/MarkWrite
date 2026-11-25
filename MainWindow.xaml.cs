@@ -84,6 +84,7 @@ public partial class MainWindow : Window
         // 就不要再把界面抢回启动文件（之前"选了另一个文件，打开的却是 try-now.md"
         // 就是这个竞态：启动的 OpenPathAsync 比用户的操作后完成）
         if (_startupFile != null) _ = OpenStartupFileAsync(_startupFile);
+        else _ = RestoreSessionAsync();
     }
 
     /* ===================== 自动快照 / 崩溃恢复 ===================== */
@@ -1191,6 +1192,23 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>恢复上次打开的标签（文件已经不存在的就不恢复）</summary>
+    private async Task RestoreSessionAsync()
+    {
+        List<string> files;
+        try { files = (_settings.LastOpenFiles ?? new List<string>()).Where(File.Exists).Take(20).ToList(); }
+        catch { return; }
+        if (files.Count == 0) return;
+
+        foreach (var f in files)
+        {
+            try { await OpenPathAsync(f); } catch (Exception ex) { MWLOG("RESTORE 打开失败 " + f + " " + ex.Message); }
+        }
+        if (_tabs.Count == 0) return;
+        var idx = Math.Clamp(_settings.LastActiveIndex, 0, _tabs.Count - 1);
+        if (idx > 0) await SwitchToAsync(_tabs[idx]);
+    }
+
     private async Task OpenStartupFileAsync(string path)
     {
         var seq = _switchSeq;
@@ -2266,10 +2284,30 @@ public partial class MainWindow : Window
         SaveWindowState();
     }
 
+    /// <summary>记下这次开着哪些文件，下次启动恢复（未命名 / 没路径的标签不记）</summary>
+    private void SaveSession()
+    {
+        try
+        {
+            var files = new List<string>();
+            var activeIdx = 0;
+            foreach (var t in _tabs)
+            {
+                if (string.IsNullOrEmpty(t.FilePath)) continue;
+                if (ReferenceEquals(t, _current)) activeIdx = files.Count;
+                files.Add(t.FilePath!);
+            }
+            _settings.LastOpenFiles = files.Take(20).ToList();
+            _settings.LastActiveIndex = Math.Min(activeIdx, Math.Max(0, files.Count - 1));
+        }
+        catch { }
+    }
+
     private void SaveWindowState()
     {
         try
         {
+            SaveSession();
             _settings.WindowWidth = RestoreBounds.Width;
             _settings.WindowHeight = RestoreBounds.Height;
             _settings.WindowLeft = RestoreBounds.Left;
