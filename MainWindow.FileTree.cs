@@ -89,6 +89,8 @@ public partial class MainWindow
         // 外框内边距跟主菜单保持一致（MenuStyle 默认 4）
         var cm = new ContextMenu { Style = (Style)FindResource("MenuStyle") };
         var itemStyle = (Style)FindResource("TreeMenuItem");
+        var sepStyle = (Style)FindResource("MenuSepItem");
+        MenuItem Sep() => new MenuItem { Style = sepStyle };
         MenuItem Item(string header, Action act)
         {
             var mi = MI(header, null, act);
@@ -108,22 +110,22 @@ public partial class MainWindow
         {
             cm.Items.Add(Item("新建文件",  () => NewFileIn(n)));
             cm.Items.Add(Item("新建文件夹",  () => NewFolderIn(n)));
-            cm.Items.Add(new Separator());
+            cm.Items.Add(Sep());
         }
         else
         {
             cm.Items.Add(Item("打开",  () => _ = OpenPathAsync(n.Path!)));
             cm.Items.Add(Item("新窗口打开",  () => OpenInNewWindow(n.Path!)));
-            cm.Items.Add(new Separator());
+            cm.Items.Add(Sep());
         }
 
         cm.Items.Add(Item("重命名",  () => RenameNode(n)));
         cm.Items.Add(Item("复制文件路径",  () => CopyPath(n)));
         cm.Items.Add(Item("创建副本",  () => DuplicateNode(n)));
-        cm.Items.Add(new Separator());
+        cm.Items.Add(Sep());
         cm.Items.Add(Item("属性",  () => ShowProperties(n)));
         cm.Items.Add(Item("打开文件位置",  () => RevealInExplorer(n)));
-        cm.Items.Add(new Separator());
+        cm.Items.Add(Sep());
         cm.Items.Add(Item("删除",  () => DeleteNode(n)));
 
         // 等这次右键事件走完再开，避免同一次点击把它摆回默认位置

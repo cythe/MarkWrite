@@ -231,6 +231,21 @@
     </Style>
 
     <!-- 文件树右键菜单专用：不带图标栏，文字直接贴左边框 -->
+    <!-- 右键菜单里的分隔线：用 MenuItem 画（ContextMenu 顶层的 Separator 不走
+         MenuItem.SeparatorStyleKey，宽度不受控），这样的一条一定能贯穿 -->
+    <Style x:Key="MenuSepItem" TargetType="MenuItem">
+      <Setter Property="IsEnabled" Value="False" />
+      <Setter Property="IsHitTestVisible" Value="False" />
+      <Setter Property="Height" Value="9" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="MenuItem">
+            <Border Height="1" Background="{DynamicResource Line}" Margin="0,4,0,4" />
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <Style x:Key="TreeMenuItem" TargetType="MenuItem">
       <Setter Property="Foreground" Value="{DynamicResource Fg}" />
       <Setter Property="Background" Value="Transparent" />
