@@ -201,10 +201,34 @@
               <Setter Property="Foreground" Value="{DynamicResource Fg}" />
               <!-- 当前编辑的文件：加粗 + 强调色，比"选中底色"更容易一眼看到 -->
               <Style.Triggers>
+                <!-- 当前编辑的文件：一定加粗；但选中（蓝底）时不能再用强调色，
+                     否则蓝字压蓝底看不见，改用选中态的高对比前景 -->
                 <DataTrigger Binding="{Binding IsActive}" Value="True">
                   <Setter Property="FontWeight" Value="SemiBold" />
-                  <Setter Property="Foreground" Value="{DynamicResource Accent}" />
                 </DataTrigger>
+                <MultiDataTrigger>
+                  <MultiDataTrigger.Conditions>
+                    <Condition Binding="{Binding IsActive}" Value="True" />
+                    <Condition Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=TreeViewItem}}" Value="False" />
+                  </MultiDataTrigger.Conditions>
+                  <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+                </MultiDataTrigger>
+                <!-- 选中态：窗口在前台时用亮色（配深蓝底），窗口失活时 WPF 把选中底
+                     换成浅色，这时必须回到深色文字，否则白字压浅底看不见 -->
+                <MultiDataTrigger>
+                  <MultiDataTrigger.Conditions>
+                    <Condition Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=TreeViewItem}}" Value="True" />
+                    <Condition Binding="{Binding IsActive, RelativeSource={RelativeSource AncestorType=Window}}" Value="True" />
+                  </MultiDataTrigger.Conditions>
+                  <Setter Property="Foreground" Value="White" />
+                </MultiDataTrigger>
+                <MultiDataTrigger>
+                  <MultiDataTrigger.Conditions>
+                    <Condition Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=TreeViewItem}}" Value="True" />
+                    <Condition Binding="{Binding IsActive, RelativeSource={RelativeSource AncestorType=Window}}" Value="False" />
+                  </MultiDataTrigger.Conditions>
+                  <Setter Property="Foreground" Value="{DynamicResource Fg}" />
+                </MultiDataTrigger>
               </Style.Triggers>
             </Style>
           </TextBlock.Style>
@@ -404,12 +428,44 @@
                     <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
                   </Grid.RowDefinitions>
-                  <ScrollContentPresenter Grid.Row="0" Margin="6,0" />
+                  <!-- 名字必须叫 PART_ScrollContentPresenter，否则 ScrollViewer 连不上内容区 -->
+                  <ScrollContentPresenter x:Name="PART_ScrollContentPresenter" Grid.Row="0" Margin="6,0"
+                                          Content="{TemplateBinding Content}"
+                                          ContentTemplate="{TemplateBinding ContentTemplate}" />
+                  <!-- Height 直接写死在这里：系统模板给横向滚动条设的是本地高度，
+                       样式里的 Height 压不住，只有本地值能压回去 -->
                   <ScrollBar Grid.Row="1" x:Name="PART_HorizontalScrollBar" Orientation="Horizontal"
+                             Height="6"
                              Minimum="0" Maximum="{TemplateBinding ScrollableWidth}"
                              ViewportSize="{TemplateBinding ViewportWidth}"
                              Value="{TemplateBinding HorizontalOffset}"
-                             Visibility="{TemplateBinding ComputedHorizontalScrollBarVisibility}" />
+                             Visibility="{TemplateBinding ComputedHorizontalScrollBarVisibility}">
+                    <ScrollBar.Template>
+                      <ControlTemplate TargetType="ScrollBar">
+                        <Grid Background="Transparent" Margin="4,2,4,2">
+                          <Track x:Name="PART_Track" Orientation="Horizontal">
+                            <Track.DecreaseRepeatButton>
+                              <RepeatButton Command="ScrollBar.PageLeftCommand" Opacity="0" Focusable="False" />
+                            </Track.DecreaseRepeatButton>
+                            <Track.Thumb>
+                              <Thumb>
+                                <Thumb.Template>
+                                  <ControlTemplate TargetType="Thumb">
+                                    <!-- 滚动条本体被系统模板撑到 17px 上下，这里只把“看得见的那条线”压到 4px 并居中 -->
+                                    <Border Background="{DynamicResource ScrollThumb}" CornerRadius="2"
+                                            Height="4" VerticalAlignment="Center" />
+                                  </ControlTemplate>
+                                </Thumb.Template>
+                              </Thumb>
+                            </Track.Thumb>
+                            <Track.IncreaseRepeatButton>
+                              <RepeatButton Command="ScrollBar.PageRightCommand" Opacity="0" Focusable="False" />
+                            </Track.IncreaseRepeatButton>
+                          </Track>
+                        </Grid>
+                      </ControlTemplate>
+                    </ScrollBar.Template>
+                  </ScrollBar>
                 </Grid>
               </ControlTemplate>
             </ScrollViewer.Template>

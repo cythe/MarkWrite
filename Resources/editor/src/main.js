@@ -1341,6 +1341,30 @@ function toggleSource() {
   }
 }
 
+/* ---------------- 点空白处 → 光标落到最近的编辑点 ----------------
+   原来点在文档末尾下方的留白上，ProseMirror 不处理，浏览器就把焦点给了 body，
+   看起来像“失焦”。这里手动把光标放到离点击点最近的位置（下方就是最后一个可写点）。 */
+function blankClickToCaret() {
+  document.addEventListener('mousedown', (e) => {
+    if (inSourceMode()) return;
+    const t = e.target;
+    if (!(t instanceof Element)) return;
+    if (t.closest('#editor') || t.closest('.cm') || t.closest('.code-lang') ||
+        t.closest('input, textarea, button, select, a, .mw-tip')) return;
+    // 只处理“页面留白”：body / html / 外层容器
+    const blank = t === document.body || t === document.documentElement ||
+      t.id === 'wrap' || t.id === 'app' || t.id === 'page' ||
+      t.classList.contains('page') || t.classList.contains('editor-wrap');
+    if (!blank) return;
+    const hit = view.posAtCoords({ left: e.clientX, top: e.clientY });
+    const pos = hit ? hit.pos : view.state.doc.content.size;
+    const sel = PMSelection.near(view.state.doc.resolve(pos));
+    view.dispatch(view.state.tr.setSelection(sel));
+    view.focus();
+    e.preventDefault();
+  }, true);
+}
+
 /* ---------------- 宿主 → 页面 ---------------- */
 
 function onHost(msg) {
@@ -1618,6 +1642,7 @@ window.addEventListener('blur', () => {
 });
 
 installContextMenu(view);
+blankClickToCaret();
 
 window.MW = {
   nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),

@@ -24151,6 +24151,22 @@
       post2({ type: "change", md: currentMarkdown(), dirty: true });
     }
   }
+  function blankClickToCaret() {
+    document.addEventListener("mousedown", (e) => {
+      if (inSourceMode()) return;
+      const t = e.target;
+      if (!(t instanceof Element)) return;
+      if (t.closest("#editor") || t.closest(".cm") || t.closest(".code-lang") || t.closest("input, textarea, button, select, a, .mw-tip")) return;
+      const blank = t === document.body || t === document.documentElement || t.id === "wrap" || t.id === "app" || t.id === "page" || t.classList.contains("page") || t.classList.contains("editor-wrap");
+      if (!blank) return;
+      const hit = view.posAtCoords({ left: e.clientX, top: e.clientY });
+      const pos = hit ? hit.pos : view.state.doc.content.size;
+      const sel = Selection.near(view.state.doc.resolve(pos));
+      view.dispatch(view.state.tr.setSelection(sel));
+      view.focus();
+      e.preventDefault();
+    }, true);
+  }
   function onHost(msg) {
     const m = typeof msg === "string" ? JSON.parse(msg) : msg;
     if (!m || !m.cmd) return;
@@ -24396,6 +24412,7 @@
     if (lastTextblockPos != null) normalizeMarksInBlock(lastTextblockPos);
   });
   installContextMenu(view);
+  blankClickToCaret();
   window.MW = {
     nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
     // 排查用：暴露 prosemirror-tables 的几个定位工具
