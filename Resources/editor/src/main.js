@@ -292,6 +292,20 @@ function buildPlugins() {
       markRule(/(~~)([^~]+)(?:~~)$/, schema.marks.strike),
       markRule(/(`)([^`]+)(?:`)$/, schema.marks.code),
       markRule(/(==)([^=]+)(?:==)$/, schema.marks.highlight),
+      // 手打 [[笔记]] 收尾就转成双链节点；否则要切一次标签/模式才被解析成链接
+      new InputRule(/\[\[([^\[\]\n]+)\]\]$/, (state, match, start, end) => {
+        const body = match[1];
+        let target = body;
+        let alias = '';
+        let anchor = '';
+        const bar = body.indexOf('|');
+        if (bar >= 0) { target = body.slice(0, bar); alias = body.slice(bar + 1); }
+        const hash = target.indexOf('#');
+        if (hash >= 0) { anchor = target.slice(hash + 1).trim(); target = target.slice(0, hash); }
+        if (!target.trim()) return null;
+        return state.tr.replaceWith(start, end,
+          schema.nodes.wikilink.create({ target: target.trim(), alias: alias.trim(), anchor }));
+      }),
       wrappingInputRule(/^\s*([-+*])\s$/, schema.nodes.bullet_list),
       wrappingInputRule(/^(\d+)\.\s$/, schema.nodes.ordered_list, (m) => ({ order: +m[1] })),
       wrappingInputRule(/^\s*>\s$/, schema.nodes.blockquote),

@@ -605,6 +605,16 @@ public partial class MainWindow : Window
                 _editorTab.Content = md;
                 _editorTab.Dirty = true;
                 UpdateChrome();
+                // 正向链接实时更新：不然新敲的 [[笔记]] 要切一次标签，侧栏才冒出来
+                if (ReferenceEquals(_editorTab, _current))
+                {
+                    var links = ScanForwardLinks(md);
+                    if (!links.SequenceEqual(_forwardLinks))
+                    {
+                        _forwardLinks = links;
+                        if (LinkList.Visibility == Visibility.Visible) BuildLinkPanel();
+                    }
+                }
             }
         }
         if (root.TryGetProperty("stats", out var st)) UpdateStats(st);
