@@ -445,3 +445,34 @@ async function pasteFromClipboard(view) {
     post({ type: 'toast', text: '浏览器不允许直接读剪贴板，请用 Ctrl+V' });
   }
 }
+
+/**
+ * 在光标处弹出“插入表格”的行列选择面板（宿主菜单「段落 → 表格」用）。
+ * 和右键菜单里那套完全同一个面板，只是没有外围菜单。
+ */
+export function showTablePicker(view) {
+  let panel = null;
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    if (panel) panel.remove();
+    document.removeEventListener('mousedown', outside, true);
+  };
+  function outside(e) { if (panel && !panel.contains(e.target)) close(); }
+
+  panel = openTablePicker(view, close);
+  document.body.appendChild(panel);
+
+  const anchor = (() => {
+    try { return view.coordsAtPos(view.state.selection.from); } catch (e) { return null; }
+  })();
+  const r = panel.getBoundingClientRect();
+  const x = anchor ? anchor.left : window.innerWidth / 2 - r.width / 2;
+  const y = anchor ? anchor.bottom + 6 : window.innerHeight / 2 - r.height / 2;
+  panel.style.left = Math.max(8, Math.min(x, window.innerWidth - r.width - 8)) + 'px';
+  panel.style.top = Math.max(8, Math.min(y, window.innerHeight - r.height - 8)) + 'px';
+
+  setTimeout(() => document.addEventListener('mousedown', outside, true), 0);
+  return panel;
+}

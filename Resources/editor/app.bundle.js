@@ -22864,6 +22864,35 @@
       post({ type: "toast", text: "\u6D4F\u89C8\u5668\u4E0D\u5141\u8BB8\u76F4\u63A5\u8BFB\u526A\u8D34\u677F\uFF0C\u8BF7\u7528 Ctrl+V" });
     }
   }
+  function showTablePicker(view2) {
+    let panel = null;
+    let closed = false;
+    const close2 = () => {
+      if (closed) return;
+      closed = true;
+      if (panel) panel.remove();
+      document.removeEventListener("mousedown", outside, true);
+    };
+    function outside(e) {
+      if (panel && !panel.contains(e.target)) close2();
+    }
+    panel = openTablePicker(view2, close2);
+    document.body.appendChild(panel);
+    const anchor = (() => {
+      try {
+        return view2.coordsAtPos(view2.state.selection.from);
+      } catch (e) {
+        return null;
+      }
+    })();
+    const r = panel.getBoundingClientRect();
+    const x = anchor ? anchor.left : window.innerWidth / 2 - r.width / 2;
+    const y = anchor ? anchor.bottom + 6 : window.innerHeight / 2 - r.height / 2;
+    panel.style.left = Math.max(8, Math.min(x, window.innerWidth - r.width - 8)) + "px";
+    panel.style.top = Math.max(8, Math.min(y, window.innerHeight - r.height - 8)) + "px";
+    setTimeout(() => document.addEventListener("mousedown", outside, true), 0);
+    return panel;
+  }
 
   // Resources/editor/src/main.js
   var editorEl = document.getElementById("editor");
@@ -23483,6 +23512,35 @@
       return tr;
     });
   }
+  function insertSnippet(text2) {
+    let doc3;
+    try {
+      doc3 = parseMarkdown(text2);
+    } catch (e) {
+      return;
+    }
+    const nodes2 = [];
+    doc3.forEach((n) => nodes2.push(n));
+    if (!nodes2.length) return;
+    const { state } = view;
+    const { $from } = state.selection;
+    let tr = state.tr;
+    let insertPos = $from.pos;
+    const para = $from.parent;
+    const emptyPara = para.isTextblock && para.content.size === 0 && $from.depth >= 1;
+    if (emptyPara) {
+      const start = $from.before($from.depth);
+      tr = tr.replaceWith(start, $from.after($from.depth), nodes2);
+      insertPos = start;
+    } else {
+      const at = $from.depth >= 1 ? $from.after(1) : $from.pos;
+      tr = tr.insert(at, nodes2);
+      insertPos = at;
+    }
+    const sel = Selection.near(tr.doc.resolve(Math.min(insertPos + 1, tr.doc.content.size)));
+    view.dispatch(tr.setSelection(sel).scrollIntoView());
+    view.focus();
+  }
   function codeView(node, view2, getPos) {
     const wrap2 = document.createElement("div");
     wrap2.className = "code-block";
@@ -24076,10 +24134,10 @@
         break;
       }
       case "insert":
-        if (m.text) {
-          view.dispatch(view.state.tr.insertText(m.text));
-          view.focus();
-        }
+        if (m.text) insertSnippet(m.text);
+        break;
+      case "insertTable":
+        showTablePicker(view);
         break;
       case "insertImage": {
         if (m.docDir) S.docDir = m.docDir;

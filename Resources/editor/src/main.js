@@ -20,7 +20,7 @@ import { history, undo, redo } from 'prosemirror-history';
 import { inputRules, wrappingInputRule, textblockTypeInputRule, InputRule } from 'prosemirror-inputrules';
 import { schema, isTask } from './schema.js';
 import { parseMarkdown, serializeMarkdown, renderTableHTML, IND } from './md.js';
-import { installContextMenu } from './contextmenu.js';
+import { installContextMenu, showTablePicker } from './contextmenu.js';
 
 const editorEl = document.getElementById('editor');
 const S = {
@@ -677,6 +677,39 @@ function markRule(regexp, markType, getAttrs) {
   });
 }
 
+/* ---------------- 宿主菜单插入片段 ----------------
+   以前是 tr.insertText("# 标题")，结果是纯文本，必须切源码再切回来才渲染。
+   现在按 markdown 解析成真块再插入。 */
+function insertSnippet(text) {
+  let doc;
+  try { doc = parseMarkdown(text); } catch (e) { return; }
+  const nodes = [];
+  doc.forEach((n) => nodes.push(n));
+  if (!nodes.length) return;
+
+  const { state } = view;
+  const { $from } = state.selection;
+  let tr = state.tr;
+  let insertPos = $from.pos;
+
+  const para = $from.parent;
+  const emptyPara = para.isTextblock && para.content.size === 0 && $from.depth >= 1;
+  if (emptyPara) {
+    // 空段落直接替换掉，别在它后面再堆一个空行
+    const start = $from.before($from.depth);
+    tr = tr.replaceWith(start, $from.after($from.depth), nodes);
+    insertPos = start;
+  } else {
+    const at = $from.depth >= 1 ? $from.after(1) : $from.pos;
+    tr = tr.insert(at, nodes);
+    insertPos = at;
+  }
+
+  const sel = PMSelection.near(tr.doc.resolve(Math.min(insertPos + 1, tr.doc.content.size)));
+  view.dispatch(tr.setSelection(sel).scrollIntoView());
+  view.focus();
+}
+
 /* ---------------- 代码块高亮（node view） ---------------- */
 
 function codeView(node, view, getPos) {
@@ -1288,10 +1321,10 @@ function onHost(msg) {
       break;
     }
     case 'insert':
-      if (m.text) {
-        view.dispatch(view.state.tr.insertText(m.text));
-        view.focus();
-      }
+      if (m.text) insertSnippet(m.text);
+      break;
+    case 'insertTable':
+      showTablePicker(view);
       break;
     case 'insertImage': {
       if (m.docDir) S.docDir = m.docDir;
