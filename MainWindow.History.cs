@@ -96,16 +96,16 @@ public partial class MainWindow
         Grid.SetRow(header, 0);
         root.Children.Add(header);
 
-        var hint = new TextBlock
+        var status = new TextBlock
         {
-            Text = "每次保存前自动留一份（最多 30 份）。点一条把它载入编辑器，确认后再 Ctrl+S 保存。",
+            Text = "每次保存前自动留一份（最多 30 份）。点一条载入编辑器，确认后再 Ctrl+S 保存。",
             Foreground = mutedBrush,
             FontSize = 11.5,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(14, 0, 14, 8),
         };
-        Grid.SetRow(hint, 1);
-        root.Children.Add(hint);
+        Grid.SetRow(status, 1);
+        root.Children.Add(status);
 
         var list = new ListBox
         {
@@ -152,40 +152,64 @@ public partial class MainWindow
             Child = root,
         };
 
-        foreach (var h in items)
+        // 列表可以重建：载入某个版本后，顶部会多出「载入前」那一份
+        void FillList()
         {
-            var row = new StackPanel();
-            row.Children.Add(new TextBlock
+            list.Items.Clear();
+            var now = HistoryStore.ListSnapshots(tab.FilePath!, _folderRoot);
+            for (int i = 0; i < now.Count; i++)
             {
-                Text = h.At.ToString("yyyy-MM-dd HH:mm:ss"),
-                FontSize = 12.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = fgBrush,
-            });
-            row.Children.Add(new TextBlock
-            {
-                Text = (h.Size >= 1024 ? (h.Size / 1024.0).ToString("0.0") + " KB" : h.Size + " B")
-                       + "   ·   " + Path.GetFileName(h.Path),
-                FontSize = 11,
-                Foreground = mutedBrush,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            });
+                var h = now[i];
+                var row = new StackPanel();
+                var top = new StackPanel { Orientation = Orientation.Horizontal };
+                top.Children.Add(new TextBlock
+                {
+                    Text = h.At.ToString("yyyy-MM-dd HH:mm:ss"),
+                    FontSize = 12.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = fgBrush,
+                });
+                if (i == 0)
+                {
+                    top.Children.Add(new TextBlock
+                    {
+                        Text = "    最新",
+                        FontSize = 10.5,
+                        Foreground = mutedBrush,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    });
+                }
+                row.Children.Add(top);
+                row.Children.Add(new TextBlock
+                {
+                    Text = (h.Size >= 1024 ? (h.Size / 1024.0).ToString("0.0") + " KB" : h.Size + " B")
+                           + "   ·   " + Path.GetFileName(h.Path),
+                    FontSize = 11,
+                    Foreground = mutedBrush,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                });
 
-            var item = new Button
-            {
-                Content = row,
-                Style = (Style)FindResource("LinkRowBtn"),
-                ToolTip = "载入这个版本到编辑器（不会立刻写盘）",
-                Margin = new Thickness(0, 0, 0, 1),
-            };
-            var hit = h;
-            item.Click += (_, _) =>
-            {
-                LoadHistoryIntoEditor(hit);
-                win.Close();
-            };
-            list.Items.Add(item);
+                var item = new Button
+                {
+                    Content = row,
+                    Style = (Style)FindResource("LinkRowBtn"),
+                    ToolTip = "载入这个版本到编辑器（不会立刻写盘）",
+                    Margin = new Thickness(0, 0, 0, 1),
+                };
+                var hit = h;
+                item.Click += (_, _) =>
+                {
+                    LoadHistoryIntoEditor(hit, () =>
+                    {
+                        FillList();
+                        status.Text = "已载入 " + hit.At.ToString("MM-dd HH:mm:ss") +
+                                      " 的版本。列表第一条就是载入前的内容，点它可以回到原来的版本。";
+                    });
+                };
+                list.Items.Add(item);
+            }
         }
+        FillList();
 
         closeBtn.Click += (_, _) => win.Close();
         closeFooter.Click += (_, _) => win.Close();
@@ -207,20 +231,22 @@ public partial class MainWindow
     }
 
     /// <summary>把某个历史版本载入编辑器（当作未保存改动，用户确认后再存）</summary>
-    private void LoadHistoryIntoEditor(HistoryItem item)
+    private void LoadHistoryIntoEditor(HistoryItem item, Action? afterLoad = null)
     {
         var tab = _current;
         if (tab == null) return;
         var text = HistoryStore.Read(item);
         if (text == null) { Toast("这个历史版本读不出来"); return; }
 
-        if (tab.Dirty)
+        // 不再弹「会覆盖未保存改动」的确认框：下面会先把当前内容强制存一份历史，
+        // 想反悔点列表第一条就回去了，多一个弹框只是碍事。
+        // 关键：先给「当前状态」留一份历史，这样随时能点第一条回到这里
+        try
         {
-            var r = MessageBox.Show(
-                "当前文档还有未保存的改动，载入历史版本会覆盖它。继续？",
-                "MarkWrite", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
-            if (r != MessageBoxResult.Yes) return;
+            if (!string.IsNullOrEmpty(tab.FilePath) && !string.IsNullOrEmpty(tab.Content))
+                HistoryStore.SaveSnapshot(tab.FilePath!, tab.Content, _folderRoot, force: true);
         }
+        catch { }
 
         tab.Content = text;
         tab.Dirty = true;
@@ -228,6 +254,7 @@ public partial class MainWindow
         RefreshLinks(tab);
         UpdateChrome();
         RebuildTabStrip();
-        Toast("已载入 " + item.At.ToString("MM-dd HH:mm") + " 的版本，确认后 Ctrl+S 保存");
+        Toast("已载入 " + item.At.ToString("MM-dd HH:mm") + " 的版本（列表第一条是载入前的内容）");
+        afterLoad?.Invoke();
     }
 }

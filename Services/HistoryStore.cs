@@ -40,7 +40,7 @@ public static class HistoryStore
     }
 
     /// <summary>保存前调用：content 是即将被覆盖的旧内容</summary>
-    public static void SaveSnapshot(string notePath, string content, string? folderRoot)
+    public static void SaveSnapshot(string notePath, string content, string? folderRoot, bool force = false)
     {
         try
         {
@@ -54,7 +54,7 @@ public static class HistoryStore
 
             // 和最近一份一模一样就不再存（重复保存同一内容不产生垃圾）
             var existing = ListSnapshots(notePath, folderRoot);
-            if (existing.Count > 0)
+            if (!force && existing.Count > 0)
             {
                 var last = existing[0];
                 try
