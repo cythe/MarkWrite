@@ -538,6 +538,14 @@ public partial class MainWindow : Window
                     HandleChange(root);
                     break;
 
+                case "replaceDone": {
+                    var n = 0;
+                    try { n = root.GetProperty("count").GetInt32(); } catch { }
+                    _replaceDone?.Invoke(n);
+                    _replaceDone = null;
+                    break;
+                }
+
                 case "forwardLinks":
                     // 页面只在插入/删除 wikilink 节点时发这条，平时不会打扰
                     if (root.TryGetProperty("loadSeq", out var flSeq) && flSeq.TryGetInt32(out var fs2) && fs2 != _loadSeq) break;

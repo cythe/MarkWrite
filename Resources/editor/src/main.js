@@ -1444,6 +1444,11 @@ function onHost(msg) {
     case 'insert':
       if (m.text) insertSnippet(m.text);
       break;
+    case 'replaceInDoc': {
+      const n = replaceInDoc(String(m.find || ''), String(m.replace == null ? '' : m.replace));
+      post({ type: 'replaceDone', count: n });
+      break;
+    }
     case 'gotoText': {
       // 目录搜索命中：找到第一处包含这段文字的文本块，选中并滚过去
       const q = String(m.text || '').trim();
@@ -1521,6 +1526,38 @@ function onHost(msg) {
 }
 
 if (host && host.addEventListener) host.addEventListener('message', (e) => onHost(e.data));
+
+/* ---------------- 本文件批量替换 ---------------- */
+
+/**
+ * 把当前文档里所有 find 换成 replace（大小写不敏感），一次事务完成 —— Ctrl+Z 可整体撤销。
+ * 返回替换处数。
+ */
+function replaceInDoc(find, repl) {
+  if (!find) return 0;
+  const needle = find.toLowerCase();
+  const hits = [];
+  view.state.doc.descendants((node, pos) => {
+    if (!node.isText) return true;
+    const text = node.text || '';
+    const lower = text.toLowerCase();
+    let i = 0;
+    while ((i = lower.indexOf(needle, i)) >= 0) {
+      hits.push({ from: pos + i, to: pos + i + find.length, marks: node.marks });
+      i += find.length;
+    }
+    return true;
+  });
+  if (hits.length === 0) return 0;
+  let tr = view.state.tr;
+  for (let k = hits.length - 1; k >= 0; k--) {
+    const h = hits[k];
+    tr = tr.replaceWith(h.from, h.to, repl.length ? schema.text(repl, h.marks) : []);
+  }
+  view.dispatch(tr);
+  view.focus();
+  return hits.length;
+}
 
 /* ---------------- 滚动比例（多标签恢复位置用） ---------------- */
 
@@ -1718,6 +1755,7 @@ installContextMenu(view);
 blankClickToCaret();
 
 window.MW = {
+  replaceInDoc,
   nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
   // 排查用：暴露 prosemirror-tables 的几个定位工具
   tables: { findTable, TableMap, isInTable, goToNextCell },

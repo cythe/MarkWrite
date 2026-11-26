@@ -24405,6 +24405,11 @@
       case "insert":
         if (m.text) insertSnippet(m.text);
         break;
+      case "replaceInDoc": {
+        const n = replaceInDoc(String(m.find || ""), String(m.replace == null ? "" : m.replace));
+        post2({ type: "replaceDone", count: n });
+        break;
+      }
       case "gotoText": {
         const q = String(m.text || "").trim();
         if (!q) break;
@@ -24480,6 +24485,31 @@
     }
   }
   if (host && host.addEventListener) host.addEventListener("message", (e) => onHost(e.data));
+  function replaceInDoc(find, repl) {
+    if (!find) return 0;
+    const needle = find.toLowerCase();
+    const hits = [];
+    view.state.doc.descendants((node, pos) => {
+      if (!node.isText) return true;
+      const text2 = node.text || "";
+      const lower = text2.toLowerCase();
+      let i = 0;
+      while ((i = lower.indexOf(needle, i)) >= 0) {
+        hits.push({ from: pos + i, to: pos + i + find.length, marks: node.marks });
+        i += find.length;
+      }
+      return true;
+    });
+    if (hits.length === 0) return 0;
+    let tr = view.state.tr;
+    for (let k = hits.length - 1; k >= 0; k--) {
+      const h = hits[k];
+      tr = tr.replaceWith(h.from, h.to, repl.length ? schema2.text(repl, h.marks) : []);
+    }
+    view.dispatch(tr);
+    view.focus();
+    return hits.length;
+  }
   var scroller = document.scrollingElement || document.documentElement;
   var scrollTimer = null;
   window.addEventListener("scroll", () => {
@@ -24648,6 +24678,7 @@
   installContextMenu(view);
   blankClickToCaret();
   window.MW = {
+    replaceInDoc,
     nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
     // 排查用：暴露 prosemirror-tables 的几个定位工具
     tables: { findTable, TableMap, isInTable, goToNextCell },
