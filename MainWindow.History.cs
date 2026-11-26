@@ -16,8 +16,6 @@ public partial class MainWindow
     /* ===================== 历史版本 ===================== */
 
     private Window? _historyWindow;
-    // 本窗口会话里「载入历史之前的内容」——只放内存，不产生 .history 文件
-    private readonly List<(DateTime At, string Text)> _historySession = new();
 
     private void ShowHistory()
     {
@@ -209,17 +207,7 @@ public partial class MainWindow
                     status.Text = "已回到磁盘上的最新版本。";
                 });
 
-            // ② 本次会话里「载入历史前」的内容，只存在内存里，关窗即消失
-            for (int i = _historySession.Count - 1; i >= 0; i--)
-            {
-                var ent = _historySession[i];
-                Row("临时 · " + ent.At.ToString("HH:mm:ss") + "（载入前）",
-                    ent.Text.Length + " 字符   ·   只在本次会话里",
-                    "回到载入历史之前的内容（不会写入 .history）",
-                    () => { ApplyHistoryText(ent.Text, "临时版本"); FillList(); });
-            }
-
-            // ③ 磁盘上的历史快照
+            // ② 磁盘上的历史快照（每次保存前自动留的那些）
             foreach (var h in HistoryStore.ListSnapshots(tab.FilePath!, _folderRoot))
             {
                 var hit = h;
@@ -269,8 +257,13 @@ public partial class MainWindow
         var tab = _current;
         if (tab == null) return;
 
-        if (!string.IsNullOrEmpty(tab.Content) && tab.Content != text)
-            _historySession.Add((DateTime.Now, tab.Content));
+        if (tab.Dirty && tab.Content != text)
+        {
+            var r = MessageBox.Show(
+                "当前文档还有未保存的改动，载入历史版本会丢弃它们。继续？",
+                "MarkWrite", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+            if (r != MessageBoxResult.Yes) return;
+        }
 
         tab.Content = text;
         tab.Dirty = true;
@@ -278,7 +271,7 @@ public partial class MainWindow
         RefreshLinks(tab);
         UpdateChrome();
         RebuildTabStrip();
-        Toast("已载入 " + label + "（点「当前版本」可回到磁盘最新）");
+        Toast("已载入 " + label + "；点列表第一条「当前版本」可回到磁盘上的最新内容");
         afterLoad?.Invoke();
     }
 }
