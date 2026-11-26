@@ -16,6 +16,8 @@ public partial class MainWindow
     /* ===================== 历史版本 ===================== */
 
     private Window? _historyWindow;
+    // 本窗口会话里「载入历史之前的内容」——只放内存，不产生 .history 文件
+    private readonly List<(DateTime At, string Text)> _historySession = new();
 
     private void ShowHistory()
     {
@@ -152,61 +154,88 @@ public partial class MainWindow
             Child = root,
         };
 
-        // 列表可以重建：载入某个版本后，顶部会多出「载入前」那一份
+        // 列表：① 当前版本（磁盘） ② 本次会话里载入前的内容（只在内存） ③ 磁盘上的历史快照
         void FillList()
         {
             list.Items.Clear();
-            var now = HistoryStore.ListSnapshots(tab.FilePath!, _folderRoot);
-            for (int i = 0; i < now.Count; i++)
+
+            void Row(string title, string sub, string tip, Action onClick)
             {
-                var h = now[i];
                 var row = new StackPanel();
-                var top = new StackPanel { Orientation = Orientation.Horizontal };
-                top.Children.Add(new TextBlock
+                row.Children.Add(new TextBlock
                 {
-                    Text = h.At.ToString("yyyy-MM-dd HH:mm:ss"),
+                    Text = title,
                     FontSize = 12.5,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = fgBrush,
                 });
-                if (i == 0)
-                {
-                    top.Children.Add(new TextBlock
-                    {
-                        Text = "    最新",
-                        FontSize = 10.5,
-                        Foreground = mutedBrush,
-                        VerticalAlignment = VerticalAlignment.Center,
-                    });
-                }
-                row.Children.Add(top);
                 row.Children.Add(new TextBlock
                 {
-                    Text = (h.Size >= 1024 ? (h.Size / 1024.0).ToString("0.0") + " KB" : h.Size + " B")
-                           + "   ·   " + Path.GetFileName(h.Path),
+                    Text = sub,
                     FontSize = 11,
                     Foreground = mutedBrush,
                     TextTrimming = TextTrimming.CharacterEllipsis,
                 });
-
-                var item = new Button
+                var btn = new Button
                 {
                     Content = row,
                     Style = (Style)FindResource("LinkRowBtn"),
-                    ToolTip = "载入这个版本到编辑器（不会立刻写盘）",
+                    ToolTip = tip,
                     Margin = new Thickness(0, 0, 0, 1),
                 };
-                var hit = h;
-                item.Click += (_, _) =>
+                btn.Click += (_, _) => onClick();
+                list.Items.Add(btn);
+            }
+
+            // ① 当前版本（磁盘上的内容，也就是最近一次保存的结果）
+            var savedAt = "—";
+            var sizeText = "";
+            try
+            {
+                var fi = new FileInfo(tab.FilePath!);
+                if (fi.Exists)
                 {
-                    LoadHistoryIntoEditor(hit, () =>
+                    savedAt = fi.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss");
+                    sizeText = fi.Length >= 1024 ? (fi.Length / 1024.0).ToString("0.0") + " KB" : fi.Length + " B";
+                }
+            }
+            catch { }
+            Row("当前版本（磁盘上）", savedAt + "   ·   " + sizeText + "   ·   点这里回到最新",
+                "重新从磁盘载入，放弃编辑器里未保存的改动",
+                () =>
+                {
+                    _ = ReloadCurrentAsync();
+                    FillList();
+                    status.Text = "已回到磁盘上的最新版本。";
+                });
+
+            // ② 本次会话里「载入历史前」的内容，只存在内存里，关窗即消失
+            for (int i = _historySession.Count - 1; i >= 0; i--)
+            {
+                var ent = _historySession[i];
+                Row("临时 · " + ent.At.ToString("HH:mm:ss") + "（载入前）",
+                    ent.Text.Length + " 字符   ·   只在本次会话里",
+                    "回到载入历史之前的内容（不会写入 .history）",
+                    () => { ApplyHistoryText(ent.Text, "临时版本"); FillList(); });
+            }
+
+            // ③ 磁盘上的历史快照
+            foreach (var h in HistoryStore.ListSnapshots(tab.FilePath!, _folderRoot))
+            {
+                var hit = h;
+                Row(h.At.ToString("yyyy-MM-dd HH:mm:ss"),
+                    (h.Size >= 1024 ? (h.Size / 1024.0).ToString("0.0") + " KB" : h.Size + " B")
+                    + "   ·   " + Path.GetFileName(h.Path),
+                    "载入这个版本到编辑器（不会立刻写盘）",
+                    () =>
                     {
+                        var text = HistoryStore.Read(hit);
+                        if (text == null) { Toast("这个历史版本读不出来"); return; }
+                        ApplyHistoryText(text, hit.At.ToString("MM-dd HH:mm:ss"));
                         FillList();
                         status.Text = "已载入 " + hit.At.ToString("MM-dd HH:mm:ss") +
-                                      " 的版本。列表第一条就是载入前的内容，点它可以回到原来的版本。";
+                                      " 的版本；点最上面的「当前版本」可以回到磁盘上的最新内容。";
                     });
-                };
-                list.Items.Add(item);
             }
         }
         FillList();
@@ -230,23 +259,18 @@ public partial class MainWindow
         win.Show();
     }
 
-    /// <summary>把某个历史版本载入编辑器（当作未保存改动，用户确认后再存）</summary>
-    private void LoadHistoryIntoEditor(HistoryItem item, Action? afterLoad = null)
+    /// <summary>
+    /// 把一段历史内容放进编辑器（当作未保存改动）。
+    /// 替换之前把「编辑器当前内容」记进 _historySession（只放内存）——
+    /// 这样能随时点回去，又不会每点一次就在 .history 里多一个文件。
+    /// </summary>
+    private void ApplyHistoryText(string text, string label, Action? afterLoad = null)
     {
         var tab = _current;
         if (tab == null) return;
-        var text = HistoryStore.Read(item);
-        if (text == null) { Toast("这个历史版本读不出来"); return; }
 
-        // 不再弹「会覆盖未保存改动」的确认框：下面会先把当前内容强制存一份历史，
-        // 想反悔点列表第一条就回去了，多一个弹框只是碍事。
-        // 关键：先给「当前状态」留一份历史，这样随时能点第一条回到这里
-        try
-        {
-            if (!string.IsNullOrEmpty(tab.FilePath) && !string.IsNullOrEmpty(tab.Content))
-                HistoryStore.SaveSnapshot(tab.FilePath!, tab.Content, _folderRoot, force: true);
-        }
-        catch { }
+        if (!string.IsNullOrEmpty(tab.Content) && tab.Content != text)
+            _historySession.Add((DateTime.Now, tab.Content));
 
         tab.Content = text;
         tab.Dirty = true;
@@ -254,7 +278,7 @@ public partial class MainWindow
         RefreshLinks(tab);
         UpdateChrome();
         RebuildTabStrip();
-        Toast("已载入 " + item.At.ToString("MM-dd HH:mm") + " 的版本（列表第一条是载入前的内容）");
+        Toast("已载入 " + label + "（点「当前版本」可回到磁盘最新）");
         afterLoad?.Invoke();
     }
 }
