@@ -29,12 +29,9 @@ public partial class MainWindow
         // 内容都来自磁盘，没必要每次再问（预览产生的「脏」是我们自己造的）
         if (tab.Dirty && !_historyPreview)
         {
-            var r = MessageBox.Show(
-                "这篇文档还有未保存的改动。" + Environment.NewLine + Environment.NewLine + "是：先保存再浏览历史" + Environment.NewLine + Environment.NewLine + "否：不保存，直接浏览（未保存的内容会丢）" + Environment.NewLine + Environment.NewLine + "取消：先不看了",
-                "MarkWrite — 有未保存的改动", MessageBoxButton.YesNoCancel,
-                MessageBoxImage.Question, MessageBoxResult.Yes);
-            if (r == MessageBoxResult.Cancel) return;
-            if (r == MessageBoxResult.Yes && !await SaveTabAsync(tab, false)) return;
+            var decision = AskSaveBeforeHistory(tab.SafeName);
+            if (decision == HistoryEnterDecision.Cancel) return;
+            if (decision == HistoryEnterDecision.SaveFirst && !await SaveTabAsync(tab, false)) return;
         }
 
         var items = HistoryStore.ListSnapshots(tab.FilePath!, _folderRoot);
@@ -281,5 +278,128 @@ public partial class MainWindow
         RebuildTabStrip();
         Toast("已载入 " + label + "；点列表第一条「当前版本」可回到磁盘上的最新内容");
         afterLoad?.Invoke();
+    }
+
+    private enum HistoryEnterDecision { SaveFirst, Discard, Cancel }
+
+    /// <summary>
+    /// 「进入历史版本前先保存？」——自绘窗口，跟主题一致（不用系统 MessageBox，
+    /// 那个是浅色 Windows 风格，和四套主题都不搭）。
+    /// </summary>
+    private HistoryEnterDecision AskSaveBeforeHistory(string name)
+    {
+        var panelBrush = (Brush)FindResource("PanelBg");
+        var lineBrush = (Brush)FindResource("Line");
+        var fgBrush = (Brush)FindResource("Fg");
+        var mutedBrush = (Brush)FindResource("FgMuted");
+
+        var win = new Window
+        {
+            Title = "历史版本",
+            Owner = this,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Width = 460,
+            SizeToContent = SizeToContent.Height,
+            ResizeMode = ResizeMode.NoResize,
+            ShowInTaskbar = false,
+            WindowStyle = WindowStyle.None,
+            Background = panelBrush,
+            Foreground = fgBrush,
+            FontFamily = FontFamily,
+        };
+        System.Windows.Shell.WindowChrome.SetWindowChrome(win, new System.Windows.Shell.WindowChrome
+        {
+            CaptionHeight = 40,
+            ResizeBorderThickness = new Thickness(0),
+            GlassFrameThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(0),
+            UseAeroCaptionButtons = false,
+        });
+
+        var root = new Grid { Margin = new Thickness(16) };
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+        var head = new TextBlock
+        {
+            Text = "这篇文档还有未保存的改动",
+            FontSize = 13.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = fgBrush,
+            Margin = new Thickness(0, 0, 0, 8),
+        };
+        Grid.SetRow(head, 0);
+        root.Children.Add(head);
+
+        var body = new TextBlock
+        {
+            Text = "「" + name + "」进入历史版本后会载入旧内容。" + Environment.NewLine +
+                   "先保存的话，当前内容会成为最新的一份历史；不保存就直接浏览，未保存的部分会丢。",
+            Foreground = mutedBrush,
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            LineHeight = 19,
+            Margin = new Thickness(0, 0, 0, 18),
+        };
+        Grid.SetRow(body, 1);
+        root.Children.Add(body);
+
+        var bar = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+        var tabStyle = (Style)FindResource("SideTab");
+        var cancel = new Button { Content = "取消", Width = 76, Height = 28, IsCancel = true, Style = tabStyle };
+        var discard = new Button
+        {
+            Content = "不保存",
+            Height = 28,
+            Padding = new Thickness(12, 0, 12, 0),
+            Margin = new Thickness(8, 0, 0, 0),
+            Style = tabStyle,
+        };
+        var save = new Button
+        {
+            Content = "保存并浏览",
+            Height = 28,
+            Padding = new Thickness(12, 0, 12, 0),
+            Margin = new Thickness(8, 0, 0, 0),
+            IsDefault = true,
+            Style = tabStyle,
+            Foreground = (Brush)FindResource("Accent"),
+            FontWeight = FontWeights.SemiBold,
+        };
+        bar.Children.Add(cancel);
+        bar.Children.Add(discard);
+        bar.Children.Add(save);
+        Grid.SetRow(bar, 2);
+        root.Children.Add(bar);
+
+        win.Content = new Border
+        {
+            BorderBrush = lineBrush,
+            BorderThickness = new Thickness(1),
+            Background = panelBrush,
+            Child = root,
+            // 和页面同色时 1px 边框几乎看不见，加一层柔和投影让它浮起来
+            Effect = new System.Windows.Media.Effects.DropShadowEffect
+            {
+                BlurRadius = 22,
+                ShadowDepth = 3,
+                Opacity = 0.20,
+                Color = Colors.Black,
+            },
+        };
+
+        var result = HistoryEnterDecision.Cancel;
+        cancel.Click += (_, _) => { result = HistoryEnterDecision.Cancel; win.Close(); };
+        discard.Click += (_, _) => { result = HistoryEnterDecision.Discard; win.Close(); };
+        save.Click += (_, _) => { result = HistoryEnterDecision.SaveFirst; win.Close(); };
+        win.KeyDown += (_, e) => { if (e.Key == Key.Escape) win.Close(); };
+
+        win.ShowDialog();
+        return result;
     }
 }
