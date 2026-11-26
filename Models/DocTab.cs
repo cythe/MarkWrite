@@ -10,6 +10,9 @@ public class DocTab : INotifyPropertyChanged
     public string Content { get; set; } = "";
     public string Mode { get; set; } = "wysiwyg";
     public double ScrollRatio { get; set; }
+    /// <summary>我们读到/写到磁盘那一刻的 mtime 和大小，用来发现「别处改过这个文件」</summary>
+    public DateTime? DiskMtime { get; set; }
+    public long DiskSize { get; set; }
 
     private bool _dirty;
     public bool Dirty

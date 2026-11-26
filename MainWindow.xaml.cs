@@ -1274,9 +1274,25 @@ public partial class MainWindow : Window
             tab.FilePath = dlg.FileName;
         }
 
+        // 保存前先看磁盘有没有被别人（另一个编辑器、脚本、同步盘）改过
+        if (File.Exists(tab.FilePath) && HasDiskConflict(tab) && !saveAs)
+        {
+            var r = MessageBox.Show(
+                "这个文件在磁盘上已经被别的地方修改过了：" + Environment.NewLine + Environment.NewLine + tab.FilePath + Environment.NewLine + Environment.NewLine + "可能是另一个编辑器（Typora / VS Code / 记事本）或同步工具改的。" + Environment.NewLine + Environment.NewLine + "选「是」用编辑器里的内容覆盖磁盘版本；选「否」取消保存（建议先用「另存为」保住你这份）。",
+                "MarkWrite — 文件已被外部修改", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+            if (r != MessageBoxResult.Yes) { Toast("已取消保存：文件在别处被改过"); return false; }
+        }
+
         try
         {
             await File.WriteAllTextAsync(tab.FilePath!, tab.Content, new UTF8Encoding(false));
+            try
+            {
+                var fi2 = new FileInfo(tab.FilePath!);
+                tab.DiskMtime = fi2.LastWriteTimeUtc;
+                tab.DiskSize = fi2.Length;
+            }
+            catch { }
             tab.Dirty = false;
             // 已经落盘，快照没用了
             _recovery.Remove(tab.Id);
@@ -1360,6 +1376,60 @@ public partial class MainWindow : Window
          : bytes >= 1024 ? (bytes / 1024.0).ToString("0") + " KB"
          : bytes + " B";
 
+    /// <summary>
+    /// 磁盘上的文件是不是在我们读取/保存之后又被改过（mtime 或大小变了）。
+    /// 只用于「保存前提醒」，不做自动合并 —— 文本合并交给用户决定。
+    /// </summary>
+    private static bool HasDiskConflict(DocTab tab)
+    {
+        if (string.IsNullOrEmpty(tab.FilePath) || tab.DiskMtime == null) return false;
+        try
+        {
+            var fi = new FileInfo(tab.FilePath);
+            if (!fi.Exists) return true;
+            return fi.LastWriteTimeUtc != tab.DiskMtime.Value || fi.Length != tab.DiskSize;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>从磁盘重新载入当前文档（丢弃编辑器里的改动）</summary>
+    /// <summary>用系统默认程序（另一个编辑器）打开当前文件 —— 方便对照/大文件</summary>
+    private void OpenExternally()
+    {
+        var path = _current?.FilePath;
+        if (string.IsNullOrEmpty(path) || !File.Exists(path)) { Toast("没有可打开的文件"); return; }
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = path,
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex) { Toast("打开失败：" + ex.Message); }
+    }
+
+    private async Task ReloadCurrentAsync()
+    {
+        var tab = _current;
+        if (tab?.FilePath == null) { Toast("这个标签还没有对应文件"); return; }
+        try
+        {
+            var text = await File.ReadAllTextAsync(tab.FilePath, Encoding.UTF8);
+            var fi = new FileInfo(tab.FilePath);
+            tab.Content = text;
+            tab.DiskMtime = fi.Exists ? fi.LastWriteTimeUtc : null;
+            tab.DiskSize = fi.Exists ? fi.Length : 0;
+            tab.Dirty = false;
+            if (ReferenceEquals(tab, _editorTab)) LoadTabIntoEditor(tab);
+            RefreshLinks(tab);
+            UpdateChrome();
+            RebuildTabStrip();
+            Toast("已从磁盘重新载入");
+        }
+        catch (Exception ex) { Toast("重新载入失败：" + ex.Message); }
+    }
+
     private async Task OpenPathAsync(string path, int? startupSeq = null)
     {
         // startupSeq：启动时那次打开，读文件期间如果用户已经自己切过标签，就不抢界面
@@ -1380,7 +1450,14 @@ public partial class MainWindow : Window
         {
             var content = await File.ReadAllTextAsync(path, Encoding.UTF8);
             if (startupSeq.HasValue && _switchSeq != startupSeq.Value) return;
-            var tab = new DocTab { FilePath = path, Content = content };
+            var fi = new FileInfo(path);
+            var tab = new DocTab
+            {
+                FilePath = path,
+                Content = content,
+                DiskMtime = fi.Exists ? fi.LastWriteTimeUtc : null,
+                DiskSize = fi.Exists ? fi.Length : 0,
+            };
             _tabs.Add(tab);
             await SwitchToAsync(tab);
             SyncSidebarToFile(path);
@@ -2108,6 +2185,8 @@ public partial class MainWindow : Window
             new Separator(),
             MI("保存", "Ctrl+S", () => _ = SaveCurrentAsync(false)),
             MI("另存为…", "Ctrl+Shift+S", () => _ = SaveCurrentAsync(true)),
+            MI("重新载入（丢弃本地修改）", null, () => _ = ReloadCurrentAsync()),
+            MI("在外部程序中打开…", null, () => OpenExternally()),
             new Separator(),
             Group("导出",
                 MI("导出 HTML…", null, () => _ = ExportHtmlAsync()),
