@@ -1306,6 +1306,7 @@ public partial class MainWindow : Window
             }
             catch { }
             tab.Dirty = false;
+            _historyPreview = false;
             // 已经落盘，快照没用了
             _recovery.Remove(tab.Id);
             _snapshotted.Remove(tab.Id);

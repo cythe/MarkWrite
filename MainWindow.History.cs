@@ -16,12 +16,26 @@ public partial class MainWindow
     /* ===================== 历史版本 ===================== */
 
     private Window? _historyWindow;
+    // 当前文档里的「脏」是不是由浏览历史造成的：这种变化不需要再提示保存
+    private bool _historyPreview;
 
-    private void ShowHistory()
+    private async void ShowHistory()
     {
         var tab = _current;
         if (tab?.FilePath == null) { Toast("这个标签还没有对应文件"); return; }
         if (_historyWindow != null) { _historyWindow.Activate(); return; }
+
+        // 进入历史浏览之前问一次就够了：之后在版本之间来回翻，
+        // 内容都来自磁盘，没必要每次再问（预览产生的「脏」是我们自己造的）
+        if (tab.Dirty && !_historyPreview)
+        {
+            var r = MessageBox.Show(
+                "这篇文档还有未保存的改动。" + Environment.NewLine + Environment.NewLine + "是：先保存再浏览历史" + Environment.NewLine + Environment.NewLine + "否：不保存，直接浏览（未保存的内容会丢）" + Environment.NewLine + Environment.NewLine + "取消：先不看了",
+                "MarkWrite — 有未保存的改动", MessageBoxButton.YesNoCancel,
+                MessageBoxImage.Question, MessageBoxResult.Yes);
+            if (r == MessageBoxResult.Cancel) return;
+            if (r == MessageBoxResult.Yes && !await SaveTabAsync(tab, false)) return;
+        }
 
         var items = HistoryStore.ListSnapshots(tab.FilePath!, _folderRoot);
         if (items.Count == 0)
@@ -202,6 +216,7 @@ public partial class MainWindow
                 "重新从磁盘载入，放弃编辑器里未保存的改动",
                 () =>
                 {
+                    _historyPreview = false;
                     _ = ReloadCurrentAsync();
                     FillList();
                     status.Text = "已回到磁盘上的最新版本。";
@@ -257,15 +272,8 @@ public partial class MainWindow
         var tab = _current;
         if (tab == null) return;
 
-        if (tab.Dirty && tab.Content != text)
-        {
-            var r = MessageBox.Show(
-                "当前文档还有未保存的改动，载入历史版本会丢弃它们。继续？",
-                "MarkWrite", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
-            if (r != MessageBoxResult.Yes) return;
-        }
-
         tab.Content = text;
+        _historyPreview = true;
         tab.Dirty = true;
         if (ReferenceEquals(tab, _editorTab)) LoadTabIntoEditor(tab);
         RefreshLinks(tab);
