@@ -31,8 +31,8 @@ public partial class MainWindow
             Title = "设置",
             Owner = this,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Width = 520,
-            Height = 520,
+            Width = 540,
+            Height = 660,
             MinWidth = 460,
             MinHeight = 420,
             ShowInTaskbar = false,
@@ -95,6 +95,12 @@ public partial class MainWindow
         };
         Grid.SetRow(scroll, 1);
         root.Children.Add(scroll);
+        // StackPanel 会给子元素无限宽度，带星号的 Grid（图片那一行）会把「浏览…」推出窗口外；
+        // 跟着可视宽度给 form 一个确定宽度。
+        scroll.SizeChanged += (_, _) =>
+        {
+            if (scroll.ActualWidth > 60) form.Width = scroll.ActualWidth - 28;
+        };
 
         TextBlock Label(string text) => new()
         {
@@ -156,6 +162,67 @@ public partial class MainWindow
             ToolTip = tip,
             HorizontalAlignment = HorizontalAlignment.Left,
         };
+
+        // ---- 字体 ----
+        form.Children.Add(Label("字体"));
+        var bookName = new TextBlock
+        {
+            Text = string.IsNullOrEmpty(_settings.BookFont) ? "默认（跟随主题）" : _settings.BookFont!,
+            FontSize = 12.5,
+            Foreground = fgBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        var codeName = new TextBlock
+        {
+            Text = string.IsNullOrEmpty(_settings.CodeFont) ? "默认（跟随主题）" : _settings.CodeFont!,
+            FontSize = 12.5,
+            Foreground = fgBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+
+        Grid FontRow(string caption, TextBlock value, string which)
+        {
+            var g = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(78) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var cap = new TextBlock
+            {
+                Text = caption,
+                FontSize = 12,
+                Foreground = mutedBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            var pick = new Button
+            {
+                Content = "选择…",
+                Height = 26,
+                Padding = new Thickness(10, 0, 10, 0),
+                Style = (Style)FindResource("SideTab"),
+            };
+            pick.Click += (_, _) =>
+            {
+                var chosen = PickFont(which == "book" ? "正文字体" : "代码字体",
+                    which == "book" ? BookFontChoices : CodeFontChoices,
+                    which == "book" ? _settings.BookFont : _settings.CodeFont);
+                if (chosen == null) return;   // 用户取消
+                ApplyFont(which, chosen == "" ? null : chosen);
+                if (which == "book") value.Text = string.IsNullOrEmpty(_settings.BookFont) ? "默认（跟随主题）" : _settings.BookFont!;
+                else value.Text = string.IsNullOrEmpty(_settings.CodeFont) ? "默认（跟随主题）" : _settings.CodeFont!;
+            };
+            Grid.SetColumn(cap, 0);
+            Grid.SetColumn(value, 1);
+            Grid.SetColumn(pick, 2);
+            g.Children.Add(cap);
+            g.Children.Add(value);
+            g.Children.Add(pick);
+            return g;
+        }
+
+        form.Children.Add(FontRow("正文", bookName, "book"));
+        form.Children.Add(FontRow("代码", codeName, "code"));
 
         // ---- 字号 ----
         form.Children.Add(Label("正文字号（12–26）"));
@@ -303,5 +370,116 @@ public partial class MainWindow
 
         _settingsWindow = win;
         win.Show();
+    }
+
+    /// <summary>主题化字体列表：返回选中的族名；空串表示「默认」；null 表示取消</summary>
+    private string? PickFont(string title, string[] choices, string? current)
+    {
+        var panelBrush = (Brush)FindResource("PanelBg");
+        var lineBrush = (Brush)FindResource("Line");
+        var fgBrush = (Brush)FindResource("Fg");
+
+        var win = new Window
+        {
+            Title = title,
+            Owner = this,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Width = 380,
+            Height = 420,
+            ShowInTaskbar = false,
+            WindowStyle = WindowStyle.None,
+            ResizeMode = ResizeMode.CanResize,
+            Background = panelBrush,
+            Foreground = fgBrush,
+            FontFamily = FontFamily,
+        };
+        System.Windows.Shell.WindowChrome.SetWindowChrome(win, new System.Windows.Shell.WindowChrome
+        {
+            CaptionHeight = 40,
+            ResizeBorderThickness = new Thickness(4),
+            GlassFrameThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(0),
+            UseAeroCaptionButtons = false,
+        });
+
+        var root = new Grid { Margin = new Thickness(12) };
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var head = new TextBlock
+        {
+            Text = title,
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = fgBrush,
+            Margin = new Thickness(2, 0, 0, 8),
+        };
+        Grid.SetRow(head, 0);
+        root.Children.Add(head);
+
+        var list = new ListBox
+        {
+            Style = (Style)FindResource("PickerList"),
+            ItemsSource = new[] { "默认（跟随主题）" }
+                .Concat(choices.Where(InstalledFonts.Contains).Distinct()).ToArray(),
+        };
+        if (string.IsNullOrEmpty(current)) list.SelectedIndex = 0;
+        Grid.SetRow(list, 1);
+        root.Children.Add(list);
+
+        var bar = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 10, 0, 0),
+        };
+        var tabStyle = (Style)FindResource("SideTab");
+        var cancel = new Button { Content = "取消", Width = 76, Height = 28, IsCancel = true, Style = tabStyle };
+        var ok = new Button
+        {
+            Content = "使用",
+            Width = 76,
+            Height = 28,
+            IsDefault = true,
+            Margin = new Thickness(8, 0, 0, 0),
+            Style = tabStyle,
+            Foreground = (Brush)FindResource("Accent"),
+            FontWeight = FontWeights.SemiBold,
+        };
+        bar.Children.Add(cancel);
+        bar.Children.Add(ok);
+        Grid.SetRow(bar, 2);
+        root.Children.Add(bar);
+
+        win.Content = new Border
+        {
+            BorderBrush = lineBrush,
+            BorderThickness = new Thickness(1),
+            Background = panelBrush,
+            Child = root,
+            Effect = new System.Windows.Media.Effects.DropShadowEffect
+            {
+                BlurRadius = 20,
+                ShadowDepth = 3,
+                Opacity = 0.18,
+                Color = Colors.Black,
+            },
+        };
+
+        string? result = null;
+        cancel.Click += (_, _) => win.Close();
+        ok.Click += (_, _) =>
+        {
+            result = list.SelectedIndex <= 0 ? "" : (string)list.SelectedItem;
+            win.Close();
+        };
+        list.MouseDoubleClick += (_, _) =>
+        {
+            result = list.SelectedIndex <= 0 ? "" : (string)list.SelectedItem;
+            win.Close();
+        };
+        win.ShowDialog();
+        return result;
     }
 }

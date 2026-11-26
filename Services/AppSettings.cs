@@ -28,6 +28,9 @@ public class AppSettings
     /// <summary>每个文件保留多少份历史版本（&lt;=0 表示不限）</summary>
     public int HistoryKeep { get; set; } = 30;
 
+    /// <summary>首次启动的引导（选图片存放位置）是否已经走过</summary>
+    public bool FirstRunDone { get; set; } = false;
+
     /// <summary>图片存放方式：assets（默认）/ doc-assets（文件名.assets）/ fixed（固定目录）</summary>
     public string ImageStoreMode { get; set; } = "assets";
     /// <summary>固定图片目录（ImageStoreMode == "fixed" 时用）</summary>

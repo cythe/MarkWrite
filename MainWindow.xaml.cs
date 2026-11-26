@@ -80,6 +80,8 @@ public partial class MainWindow : Window
         autosave.Start();
         // 上次是不是异常退出？是的话问用户要不要恢复
         _ = CheckRecoveryAsync();
+        // 第一次用：先把图片存哪儿定下来（后面基本不会动）
+        if (!_settings.FirstRunDone) ShowImageStorageFirstRun();
         // 启动时要打开的文档放到后台做；如果这期间用户已经自己打开了别的文件，
         // 就不要再把界面抢回启动文件（之前"选了另一个文件，打开的却是 try-now.md"
         // 就是这个竞态：启动的 OpenPathAsync 比用户的操作后完成）
@@ -2280,13 +2282,8 @@ public partial class MainWindow : Window
         }
         cm.Items.Add(themeMenu);
 
-        var fontMenu = new MenuItem { Header = "字体" };
-        fontMenu.Items.Add(BuildFontMenu("book", BookFontChoices, _settings.BookFont));
-        fontMenu.Items.Add(BuildFontMenu("code", CodeFontChoices, _settings.CodeFont));
-        cm.Items.Add(fontMenu);
-
         cm.Items.Add(Group("设置",
-            MI("设置…（主题 / 字号 / 历史 / 图片位置）", null, ShowSettings)));
+            MI("设置…（主题 / 字体 / 字号 / 历史 / 图片）", null, ShowSettings)));
 
         cm.Items.Add(Group("帮助",
             MI("关于 MarkWrite", null, () => InfoDialog("关于 MarkWrite",
