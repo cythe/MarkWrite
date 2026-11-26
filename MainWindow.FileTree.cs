@@ -256,51 +256,81 @@ public partial class MainWindow
         if (name.Length == 0 || name == n.Name) return;
 
         // 只改名字，不允许输入路径分隔符
-        if (name.IndexOfAny(new[] { '\\', '/', ':', '*', '?', '"', '<', '>', '|' }) >= 0)
+        if (name.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0)
         {
-            Toast("名字里不能包含 \\ / : * ? \" < > |");
+            Toast("名字里不能包含 \\ / : * ? 双引号 < > |");
             return;
         }
+
+        var msg = ApplyRename(p, n.IsDir, name);
+        Toast(msg);
+    }
+
+    /// <summary>
+    /// 执行重命名（不含对话框，方便别的入口复用/测试）。
+    /// 除了改磁盘文件名和全库 [[双链]]，还要同步「编辑器里打开着的文档」——
+    /// 只改磁盘的话，当前标签内容还是旧名字，正向链接面板就会显示「＋ 新建」。
+    /// </summary>
+    private string ApplyRename(string p, bool isDir, string name)
+    {
         try
         {
             var dir = Path.GetDirectoryName(p)!;
             var target = Path.Combine(dir, name);
-            if (File.Exists(target) || Directory.Exists(target)) { Toast("同名文件已存在"); return; }
+            if (File.Exists(target) || Directory.Exists(target)) return "同名文件已存在";
 
             var oldName = Path.GetFileNameWithoutExtension(p);
             var newName = Path.GetFileNameWithoutExtension(target);
-            var wasFile = !n.IsDir;
 
-            if (n.IsDir) Directory.Move(p!, target);
-            else File.Move(p!, target);
+            if (isDir) Directory.Move(p, target);
+            else File.Move(p, target);
 
             // 开着的标签跟着改路径，否则保存会写回旧位置
             foreach (var tab in _tabs)
                 if (string.Equals(tab.FilePath, p, StringComparison.OrdinalIgnoreCase))
                     tab.FilePath = target;
 
-            // 双链是「按名字」引用的：不改全库，别人笔记里的 [[旧名]] 立刻变死链
-            var upd = (Files: 0, Hits: 0, Skipped: new List<string>());
-            if (wasFile && !string.Equals(oldName, newName, StringComparison.OrdinalIgnoreCase))
+            var files = 0;
+            var hits = 0;
+            if (!isDir && !string.Equals(oldName, newName, StringComparison.OrdinalIgnoreCase))
             {
-                var root = _folderRoot ?? Path.GetDirectoryName(target)!;
-                var openPaths = new HashSet<string>(
-                    _tabs.Where(t => t.FilePath != null).Select(t => Path.GetFullPath(t.FilePath!)),
-                    StringComparer.OrdinalIgnoreCase);
-                upd = LinkUpdater.RenameReferences(root, oldName, newName, (f) =>
+                var root = _folderRoot ?? dir;
+                var upd = LinkUpdater.RenameReferences(root, oldName, newName);
+                files = upd.Files;
+                hits = upd.Hits;
+
+                // 内存里的文档同样替换（保持脏标记不变：用户没动过就还是干净的）
+                var needReload = false;
+                foreach (var tab in _tabs)
                 {
-                    try { return openPaths.Contains(Path.GetFullPath(f)); } catch { return false; }
-                });
+                    if (string.IsNullOrEmpty(tab.Content)) continue;
+                    var next = LinkUpdater.ReplaceLinks(tab.Content, oldName, newName, out var local);
+                    if (local == 0) continue;
+                    tab.Content = next;
+                    if (ReferenceEquals(tab, _current)) needReload = true;
+                }
+                if (needReload && _current != null)
+                {
+                    var dirty = _current.Dirty;
+                    var ratio = _current.ScrollRatio;
+                    LoadTabIntoEditor(_current);
+                    _current.Dirty = dirty;
+                    _current.ScrollRatio = ratio;
+                    RefreshLinks(_current);
+                }
             }
 
+            RebuildTabStrip();
+            UpdateChrome();
             ReloadTree();
-            if (upd.Hits > 0)
-                Toast($"已重命名，并更新了 {upd.Files} 个文件里的 {upd.Hits} 处 [[双链]]" +
-                      (upd.Skipped.Count > 0 ? $"（{upd.Skipped.Count} 个正在编辑的文件跳过，请手动改）" : ""));
-            else
-                Toast("已重命名");
+
+            if (hits > 0) return $"已重命名，并更新了 {files} 个文件里的 {hits} 处 [[双链]]";
+            return "已重命名";
         }
-        catch (Exception ex) { Toast("重命名失败：" + ex.Message); }
+        catch (Exception ex)
+        {
+            return "重命名失败：" + ex.Message;
+        }
     }
 
     private void NewFileIn(FileNode dirNode)
