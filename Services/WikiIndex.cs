@@ -56,6 +56,7 @@ public static class WikiIndex
         {
             if (!Exts.Contains(Path.GetExtension(f).ToLowerInvariant())) continue;
             if (f.Contains(Path.DirectorySeparatorChar + "assets" + Path.DirectorySeparatorChar)) continue;
+            if (f.Contains(Path.DirectorySeparatorChar + HistoryStore.DirName + Path.DirectorySeparatorChar)) continue;
 
             var lines = LinesOf(f);
             if (lines == null) continue;

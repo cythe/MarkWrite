@@ -69,6 +69,7 @@ public static class LinkUpdater
             var ext = Path.GetExtension(f).ToLowerInvariant();
             if (ext != ".md" && ext != ".markdown" && ext != ".mdown") continue;
             if (f.Contains(Path.DirectorySeparatorChar + "assets" + Path.DirectorySeparatorChar)) continue;
+            if (f.Contains(Path.DirectorySeparatorChar + HistoryStore.DirName + Path.DirectorySeparatorChar)) continue;
 
             string text;
             try { text = File.ReadAllText(f); } catch { continue; }

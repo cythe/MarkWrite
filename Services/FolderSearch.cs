@@ -40,6 +40,7 @@ public static class FolderSearch
             var ext = Path.GetExtension(f).ToLowerInvariant();
             if (!NoteExts.Contains(ext) && !(includeTxt && ext == ".txt")) continue;
             if (f.Contains(Path.DirectorySeparatorChar + "assets" + Path.DirectorySeparatorChar)) continue;
+            if (f.Contains(Path.DirectorySeparatorChar + HistoryStore.DirName + Path.DirectorySeparatorChar)) continue;
 
             // 走缓存（mtime+长度失效）：同一目录反复搜、或者刚预热过，就不再读盘
             var lines = TextCache.Get(f);

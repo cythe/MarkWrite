@@ -853,6 +853,7 @@ public partial class MainWindow : Window
                 if (ext != ".md" && ext != ".markdown" && ext != ".mdown") continue;
                 var rel = Path.GetRelativePath(root, f);
                 if (rel.StartsWith("assets" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) continue;
+                if (rel.StartsWith(HistoryStore.DirName + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) continue;
                 var dir = Path.GetDirectoryName(rel);
                 items.Add(new
                 {
@@ -1281,6 +1282,17 @@ public partial class MainWindow : Window
                 "这个文件在磁盘上已经被别的地方修改过了：" + Environment.NewLine + Environment.NewLine + tab.FilePath + Environment.NewLine + Environment.NewLine + "可能是另一个编辑器（Typora / VS Code / 记事本）或同步工具改的。" + Environment.NewLine + Environment.NewLine + "选「是」用编辑器里的内容覆盖磁盘版本；选「否」取消保存（建议先用「另存为」保住你这份）。",
                 "MarkWrite — 文件已被外部修改", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
             if (r != MessageBoxResult.Yes) { Toast("已取消保存：文件在别处被改过"); return false; }
+        }
+
+        // 覆盖之前先把磁盘上的旧内容存一份历史（内容没变就不存）
+        if (!saveAs)
+        {
+            try
+            {
+                var old = await File.ReadAllTextAsync(tab.FilePath!, Encoding.UTF8);
+                if (old != tab.Content) HistoryStore.SaveSnapshot(tab.FilePath!, old, _folderRoot);
+            }
+            catch { }
         }
 
         try
@@ -2109,6 +2121,7 @@ public partial class MainWindow : Window
                 MaxRecursionDepth = 8,
             }).Where(f =>
             {
+                if (f.Contains(Path.DirectorySeparatorChar + HistoryStore.DirName + Path.DirectorySeparatorChar)) return false;
                 var ext = Path.GetExtension(f).ToLowerInvariant();
                 return ext is ".md" or ".markdown" or ".mdown" or ".txt";
             });
@@ -2186,6 +2199,7 @@ public partial class MainWindow : Window
             MI("保存", "Ctrl+S", () => _ = SaveCurrentAsync(false)),
             MI("另存为…", "Ctrl+Shift+S", () => _ = SaveCurrentAsync(true)),
             MI("重新载入（丢弃本地修改）", null, () => _ = ReloadCurrentAsync()),
+            MI("历史版本…", null, ShowHistory),
             MI("在外部程序中打开…", null, () => OpenExternally()),
             new Separator(),
             Group("导出",
