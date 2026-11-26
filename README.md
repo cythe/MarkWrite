@@ -105,6 +105,23 @@ tests/
   2. 笔记旁的 `<笔记名>.assets/`（一篇一个目录，便于整体搬走）
   3. 固定目录（可浏览选择；链接优先写成相对文档目录的路径，跨盘才用绝对路径）
 
+## 界面约定（改 UI 前先看）
+
+主题统一、风格统一、操作习惯统一 —— 新增任何界面都按下面这套来，不要各写一套：
+
+1. **窗口**：`WindowStyle=None` + `WindowChrome(CaptionHeight=44)` 自绘标题栏（标题 + 右上角 ✕，
+   ✕ 要 `WindowChrome.SetIsHitTestVisibleInChrome(btn, true)`）；外框 1px `Line` 色，
+   和页面同色时加一层 `DropShadowEffect`。
+2. **弹框**：一律 `AskDialog(标题, 说明, 按钮[], 默认按钮, 取消按钮)` / `InfoDialog(标题, 说明)`，
+   **禁止 `MessageBox`**（浅色 Windows 风格和四套主题不搭）。按钮固定用 `SideTab` 样式，
+   主按钮加 `Foreground=Accent` + `SemiBold`；Esc = 取消，Enter = 默认按钮。
+3. **列表行**：一律 `LinkRowBtn` 样式的 `Button`（`Border + MouseLeftButtonUp` 命中不稳、
+   UIA/读屏点不到）。列表容器用 `PickerList`，自定义行内容时记得 `list.ItemTemplate = null;`。
+4. **按钮**：普通操作用 `SideTab`（高 28、横向 padding 12），图标/关闭用 `FlatBtn`。
+5. **滚动条**：样式定义在 `App.xaml`（Application 级），独立窗口自动继承；
+   不要把 `ThinScrollBar` 往 `MainWindow.Resources` 里放 —— 那样历史/设置/搜索窗口会退回系统粗滚动条。
+6. **文案**：按钮写「点了会做什么」（显示源码 / 隐藏源码），不写状态名。
+
 ## 绿色版发布（portable）
 
 不做 installer，直接发一个文件夹：

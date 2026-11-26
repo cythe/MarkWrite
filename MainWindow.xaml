@@ -57,58 +57,7 @@
 
     <!-- 细滚动条（隐式应用到全窗口）：透明轨道 + 圆角滑块，
          避免出现系统默认的白底白边；横竖两种方向都支持 -->
-    <Style x:Key="ThinScrollBar" TargetType="ScrollBar">
-      <Setter Property="Width" Value="6" />
-      <Setter Property="MaxWidth" Value="6" />
-      <Setter Property="MinWidth" Value="6" />
-      <Setter Property="Height" Value="Auto" />
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="ScrollBar">
-            <Grid Background="Transparent" Margin="1,2">
-              <Track x:Name="PART_Track" Orientation="{TemplateBinding Orientation}" IsDirectionReversed="True">
-                <Track.DecreaseRepeatButton>
-                  <RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0" Focusable="False" />
-                </Track.DecreaseRepeatButton>
-                <Track.Thumb>
-                  <Thumb>
-                    <Thumb.Template>
-                      <ControlTemplate TargetType="Thumb">
-                        <Border x:Name="th" Background="{DynamicResource ScrollThumb}" CornerRadius="3" />
-                        <ControlTemplate.Triggers>
-                          <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="th" Property="Background" Value="{DynamicResource ScrollThumbHover}" />
-                          </Trigger>
-                        </ControlTemplate.Triggers>
-                      </ControlTemplate>
-                    </Thumb.Template>
-                  </Thumb>
-                </Track.Thumb>
-                <Track.IncreaseRepeatButton>
-                  <RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0" Focusable="False" />
-                </Track.IncreaseRepeatButton>
-              </Track>
-            </Grid>
-            <ControlTemplate.Triggers>
-              <Trigger Property="Orientation" Value="Horizontal">
-                <Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="False" />
-              </Trigger>
-            </ControlTemplate.Triggers>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-      <Style.Triggers>
-        <Trigger Property="Orientation" Value="Horizontal">
-          <Setter Property="Width" Value="Auto" />
-          <Setter Property="MaxWidth" Value="Infinity" />
-          <Setter Property="MinWidth" Value="0" />
-          <Setter Property="Height" Value="6" />
-        </Trigger>
-      </Style.Triggers>
-    </Style>
 
-    <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScrollBar}" />
 
     <!-- "最近使用的目录"选择窗口里的列表 -->
     <!-- 侧栏「链接」页的行：用 Button 而不是 Border —— Border 的命中不稳，

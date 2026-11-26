@@ -43,6 +43,66 @@ public static class LinkUpdater
         return next;
     }
 
+    /// <summary>把文本里的图片目录前缀（如 a.assets/）换成新的</summary>
+    public static string ReplaceAssetPrefix(string text, string oldPrefix, string newPrefix, out int hits)
+    {
+        hits = 0;
+        if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(oldPrefix) || oldPrefix == newPrefix) return text;
+        if (!text.Contains(oldPrefix, StringComparison.Ordinal)) return text;
+        var idx = 0;
+        var next = text;
+        while ((idx = next.IndexOf(oldPrefix, idx, StringComparison.Ordinal)) >= 0)
+        {
+            next = next.Substring(0, idx) + newPrefix + next.Substring(idx + oldPrefix.Length);
+            idx += newPrefix.Length;
+            hits++;
+        }
+        return next;
+    }
+
+    /// <summary>笔记改名后，把全库里 oldPrefix 的图片目录引用换成 newPrefix</summary>
+    public static (int Files, int Hits) RenameAssetFolder(string root, string oldPrefix, string newPrefix)
+    {
+        var files = 0;
+        var hits = 0;
+        if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) return (0, 0);
+
+        IEnumerable<string> all;
+        try
+        {
+            all = Directory.EnumerateFiles(root, "*.*", new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                IgnoreInaccessible = true,
+                MaxRecursionDepth = 8,
+            });
+        }
+        catch { return (0, 0); }
+
+        foreach (var f in all)
+        {
+            var ext = Path.GetExtension(f).ToLowerInvariant();
+            if (ext != ".md" && ext != ".markdown" && ext != ".mdown") continue;
+            if (f.Contains(Path.DirectorySeparatorChar + HistoryStore.DirName + Path.DirectorySeparatorChar)) continue;
+
+            string text;
+            try { text = File.ReadAllText(f); } catch { continue; }
+
+            var next = ReplaceAssetPrefix(text, oldPrefix, newPrefix, out var local);
+            if (local == 0) continue;
+            try
+            {
+                File.WriteAllText(f, next, new UTF8Encoding(false));
+                files++;
+                hits += local;
+                TextCache.Invalidate(f);
+                WikiIndex.Invalidate(f);
+            }
+            catch { }
+        }
+        return (files, hits);
+    }
+
     /// <summary>扫目录，把所有文件里的引用改掉（打开着的文件也改，内存那份由调用方同步）</summary>
     public static (int Files, int Hits, int Failed) RenameReferences(string root, string oldName, string newName)
     {

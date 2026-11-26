@@ -311,12 +311,33 @@ public partial class MainWindow
                 hits = upd.Hits;
                 failedWrites = upd.Failed;
 
+                // doc-assets 模式：<旧名>.assets/ 目录跟着改名，并把引用一起改掉
+                var assetsRenamed = false;
+                var oldAssets = Path.Combine(dir, oldName + ".assets");
+                var newAssets = Path.Combine(dir, newName + ".assets");
+                if (Directory.Exists(oldAssets) && !Directory.Exists(newAssets))
+                {
+                    try
+                    {
+                        Directory.Move(oldAssets, newAssets);
+                        assetsRenamed = true;
+                        var assetHits = LinkUpdater.RenameAssetFolder(root, oldName + ".assets/", newName + ".assets/");
+                        hits += assetHits.Hits;
+                    }
+                    catch (Exception ex) { Toast("图片目录改名失败：" + ex.Message); }
+                }
+
                 // 内存里的文档同样替换（保持脏标记不变：用户没动过就还是干净的）
                 var needReload = false;
                 foreach (var tab in _tabs)
                 {
                     if (string.IsNullOrEmpty(tab.Content)) continue;
                     var next = LinkUpdater.ReplaceLinks(tab.Content, oldName, newName, out var local);
+                    if (assetsRenamed)
+                    {
+                        next = LinkUpdater.ReplaceAssetPrefix(next, oldName + ".assets/", newName + ".assets/", out var ah);
+                        local += ah;
+                    }
                     if (local == 0) continue;
                     tab.Content = next;
                     if (ReferenceEquals(tab, _current)) needReload = true;
