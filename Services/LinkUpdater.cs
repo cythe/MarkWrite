@@ -44,12 +44,13 @@ public static class LinkUpdater
     }
 
     /// <summary>扫目录，把所有文件里的引用改掉（打开着的文件也改，内存那份由调用方同步）</summary>
-    public static (int Files, int Hits) RenameReferences(string root, string oldName, string newName)
+    public static (int Files, int Hits, int Failed) RenameReferences(string root, string oldName, string newName)
     {
         var files = 0;
         var hits = 0;
-        if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) return (0, 0);
-        if (string.IsNullOrWhiteSpace(oldName) || string.IsNullOrWhiteSpace(newName)) return (0, 0);
+        var failed = 0;
+        if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) return (0, 0, 0);
+        if (string.IsNullOrWhiteSpace(oldName) || string.IsNullOrWhiteSpace(newName)) return (0, 0, 0);
 
         IEnumerable<string> all;
         try
@@ -61,7 +62,7 @@ public static class LinkUpdater
                 MaxRecursionDepth = 8,
             });
         }
-        catch { return (0, 0); }
+        catch { return (0, 0, 0); }
 
         foreach (var f in all)
         {
@@ -84,8 +85,8 @@ public static class LinkUpdater
                 TextCache.Invalidate(f);
                 WikiIndex.Invalidate(f);
             }
-            catch { }
+            catch { failed++; }
         }
-        return (files, hits);
+        return (files, hits, failed);
     }
 }

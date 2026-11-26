@@ -247,7 +247,7 @@ public partial class MainWindow
         return candidate;
     }
 
-    private void RenameNode(FileNode n)
+    private async void RenameNode(FileNode n)
     {
         var p = n.Path;
         if (string.IsNullOrEmpty(p)) return;
@@ -262,7 +262,7 @@ public partial class MainWindow
             return;
         }
 
-        var msg = ApplyRename(p, n.IsDir, name);
+        var msg = await ApplyRenameAsync(p, n.IsDir, name);
         Toast(msg);
     }
 
@@ -271,8 +271,15 @@ public partial class MainWindow
     /// 除了改磁盘文件名和全库 [[双链]]，还要同步「编辑器里打开着的文档」——
     /// 只改磁盘的话，当前标签内容还是旧名字，正向链接面板就会显示「＋ 新建」。
     /// </summary>
-    private string ApplyRename(string p, bool isDir, string name)
+    private async Task<string> ApplyRenameAsync(string p, bool isDir, string name)
     {
+        // 先把编辑器里还没同步过来的内容取回来：scheduleSync 有 160ms 节流，
+        // 不等这一下就重载，最后几十毫秒敲的字会丢。
+        if (_editorTab != null && _current != null && ReferenceEquals(_editorTab, _current))
+        {
+            try { _current.Content = await GetContentAsync(); } catch { }
+        }
+
         try
         {
             var dir = Path.GetDirectoryName(p)!;
@@ -292,12 +299,14 @@ public partial class MainWindow
 
             var files = 0;
             var hits = 0;
+            var failedWrites = 0;
             if (!isDir && !string.Equals(oldName, newName, StringComparison.OrdinalIgnoreCase))
             {
                 var root = _folderRoot ?? dir;
                 var upd = LinkUpdater.RenameReferences(root, oldName, newName);
                 files = upd.Files;
                 hits = upd.Hits;
+                failedWrites = upd.Failed;
 
                 // 内存里的文档同样替换（保持脏标记不变：用户没动过就还是干净的）
                 var needReload = false;
@@ -324,7 +333,9 @@ public partial class MainWindow
             UpdateChrome();
             ReloadTree();
 
-            if (hits > 0) return $"已重命名，并更新了 {files} 个文件里的 {hits} 处 [[双链]]";
+            if (hits > 0)
+                return $"已重命名，并更新了 {files} 个文件里的 {hits} 处 [[双链]]" +
+                       (failedWrites > 0 ? $"（{failedWrites} 个文件写入失败，可能只读）" : "");
             return "已重命名";
         }
         catch (Exception ex)
