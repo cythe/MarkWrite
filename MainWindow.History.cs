@@ -288,11 +288,11 @@ public partial class MainWindow
         var pick = AskDialog("有未保存的修改",
             "「" + name + "」还有没保存的改动。" + Environment.NewLine + Environment.NewLine +
             "保存的话，当前内容会成为最新的一份历史；不保存就直接浏览，未保存的部分会丢掉。",
-            new[] { "取消", "不保存", "保存并浏览" }, defaultIndex: 2, cancelIndex: 0);
+            new[] { "保存并浏览", "不保存", "取消" }, defaultIndex: 0, cancelIndex: 2);
         return pick switch
         {
+            0 => HistoryEnterDecision.SaveFirst,
             1 => HistoryEnterDecision.Discard,
-            2 => HistoryEnterDecision.SaveFirst,
             _ => HistoryEnterDecision.Cancel,
         };
     }
