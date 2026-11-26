@@ -25,6 +25,14 @@ public class AppSettings
     /// <summary>最近打开过的目录（侧栏底部小栏里的"最近使用的目录"）</summary>
     public List<string> RecentFolders { get; set; } = new();
 
+    /// <summary>每个文件保留多少份历史版本（&lt;=0 表示不限）</summary>
+    public int HistoryKeep { get; set; } = 30;
+
+    /// <summary>图片存放方式：assets（默认）/ doc-assets（文件名.assets）/ fixed（固定目录）</summary>
+    public string ImageStoreMode { get; set; } = "assets";
+    /// <summary>固定图片目录（ImageStoreMode == "fixed" 时用）</summary>
+    public string? ImageFixedPath { get; set; }
+
     /// <summary>上次退出时开着哪些文件（按标签顺序），启动时恢复</summary>
     public List<string> LastOpenFiles { get; set; } = new();
     /// <summary>上次退出时激活的是第几个标签</summary>

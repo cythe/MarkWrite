@@ -719,17 +719,20 @@ public partial class MainWindow : Window
             if (comma < 0) return;
             var bytes = Convert.FromBase64String(dataUrl[(comma + 1)..]);
 
-            var dir = _current?.FilePath != null
+            var docDir = _current?.FilePath != null
                 ? (Path.GetDirectoryName(_current.FilePath) ?? "")
-                : _folderRoot ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "MarkWrite");
-            if (string.IsNullOrEmpty(dir)) dir = Path.GetTempPath();
+                : (_folderRoot ?? "");
+            var noteName = _current?.FilePath != null
+                ? Path.GetFileNameWithoutExtension(_current.FilePath)
+                : "未命名";
+            var (imgDir, prefix) = ImageStore.Resolve(_current?.FilePath, docDir,
+                _settings.ImageStoreMode, _settings.ImageFixedPath, noteName);
+            Directory.CreateDirectory(imgDir);
 
-            Directory.CreateDirectory(Path.Combine(dir, "assets"));
             var name = "img_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + ".png";
-            var full = Path.Combine(dir, "assets", name);
-            await File.WriteAllBytesAsync(full, bytes);
+            await File.WriteAllBytesAsync(Path.Combine(imgDir, name), bytes);
 
-            Send(new { cmd = "insertImage", path = "assets/" + name, docDir = dir });
+            Send(new { cmd = "insertImage", path = prefix + name, docDir = docDir });
             Toast("已插入图片 " + name);
         }
         catch (Exception ex)
@@ -749,19 +752,23 @@ public partial class MainWindow : Window
         };
         if (dlg.ShowDialog() != true) return;
 
-        var dir = _current?.FilePath != null
+        var docDir = _current?.FilePath != null
             ? (Path.GetDirectoryName(_current.FilePath) ?? "")
-            : (_folderRoot ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "MarkWrite"));
-        if (string.IsNullOrEmpty(dir)) dir = Path.GetTempPath();
-        Directory.CreateDirectory(Path.Combine(dir, "assets"));
+            : (_folderRoot ?? "");
+        var noteName = _current?.FilePath != null
+            ? Path.GetFileNameWithoutExtension(_current.FilePath)
+            : "未命名";
+        var (imgDir, prefix) = ImageStore.Resolve(_current?.FilePath, docDir,
+            _settings.ImageStoreMode, _settings.ImageFixedPath, noteName);
+        Directory.CreateDirectory(imgDir);
 
         foreach (var f in dlg.FileNames)
         {
             try
             {
                 var name = "img_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + Path.GetExtension(f);
-                File.Copy(f, Path.Combine(dir, "assets", name), true);
-                Send(new { cmd = "insertImage", path = "assets/" + name, docDir = dir });
+                File.Copy(f, Path.Combine(imgDir, name), true);
+                Send(new { cmd = "insertImage", path = prefix + name, docDir = docDir });
                 await Task.Delay(150);
             }
             catch (Exception ex)
@@ -1290,7 +1297,7 @@ public partial class MainWindow : Window
             try
             {
                 var old = await File.ReadAllTextAsync(tab.FilePath!, Encoding.UTF8);
-                if (old != tab.Content) HistoryStore.SaveSnapshot(tab.FilePath!, old, _folderRoot);
+                if (old != tab.Content) HistoryStore.SaveSnapshot(tab.FilePath!, old, _settings.HistoryKeep);
             }
             catch { }
         }
@@ -2273,6 +2280,9 @@ public partial class MainWindow : Window
         fontMenu.Items.Add(BuildFontMenu("book", BookFontChoices, _settings.BookFont));
         fontMenu.Items.Add(BuildFontMenu("code", CodeFontChoices, _settings.CodeFont));
         cm.Items.Add(fontMenu);
+
+        cm.Items.Add(Group("设置",
+            MI("设置…（主题 / 字号 / 历史 / 图片位置）", null, ShowSettings)));
 
         cm.Items.Add(Group("帮助",
             MI("关于 MarkWrite", null, () => MessageBox.Show(

@@ -9,114 +9,128 @@ namespace MarkWrite.Services;
 public sealed record HistoryItem(DateTime At, string Path, long Size);
 
 /// <summary>
-/// 本地版本历史：每次保存前，把「磁盘上的旧内容」存一份到笔记库根目录的 .history/ 下，
-/// 目录结构跟笔记一样（.history/sub/note.md.20261125-163000.md），方便按文件找。
-/// 每个文件最多留 30 份，超了删最旧的。
-/// 为什么不放 %LOCALAPPDATA%：历史跟着笔记库走，换机器/搬目录都还在。
+/// 本地版本历史：每次保存前，把「磁盘上的旧内容」存一份到笔记所在目录的 .history/ 下
+/// （.history/note.md.20261126-163000.md）。
+///
+/// 为什么固定在笔记所在目录，而不是「打开的文件夹根目录」：以前按根目录算，
+/// 同一个文件在「打开文件夹」和「单独打开文件」两种情形下会落到两个不同的 .history，
+/// 用户重启后看到历史全丢（其实是在另一个目录里）—— 位置必须只由文件自身决定。
+/// 老版本写在 &lt;文件夹根&gt;/.history/&lt;相对路径&gt;/ 下的快照仍然会被列出（只读兼容）。
+/// 每个文件最多留 N 份（可配置），内容没变不重复存。
 /// </summary>
 public static class HistoryStore
 {
     public const string DirName = ".history";
-    private const int KeepPerFile = 30;
+    public const int DefaultKeep = 30;
     private const long MaxFileBytes = 8 * 1024 * 1024;
 
-    /// <summary>历史根目录：优先用打开的文件夹，否则用笔记所在目录</summary>
-    public static string RootFor(string notePath, string? folderRoot)
+    private static string DirOf(string notePath) => Path.GetDirectoryName(notePath) ?? "";
+
+    /// <summary>新快照写这里：笔记旁边</summary>
+    private static string RootFor(string notePath)
+        => Path.Combine(DirOf(notePath), DirName);
+
+    /// <summary>老版本的位置（只在读取时兼容）</summary>
+    private static string LegacyRootFor(string notePath, string? folderRoot)
     {
-        var root = !string.IsNullOrEmpty(folderRoot) && Directory.Exists(folderRoot)
-            ? folderRoot
-            : (Path.GetDirectoryName(notePath) ?? "");
-        return Path.Combine(root, DirName);
+        if (string.IsNullOrEmpty(folderRoot) || !Directory.Exists(folderRoot)) return "";
+        var dir = DirOf(notePath);
+        try
+        {
+            var rel = Path.GetRelativePath(folderRoot, dir);
+            if (rel.StartsWith("..", StringComparison.Ordinal)) return "";
+            return Path.Combine(folderRoot, DirName, rel == "." ? "" : rel);
+        }
+        catch { return ""; }
     }
 
-    private static string PrefixFor(string notePath, string rootDir)
-    {
-        var dir = Path.GetDirectoryName(notePath) ?? "";
-        var rel = "";
-        try { rel = Path.GetRelativePath(Path.GetDirectoryName(rootDir) ?? rootDir, dir); } catch { }
-        if (rel == ".") rel = "";
-        var name = Path.GetFileName(notePath);
-        return string.IsNullOrEmpty(rel) ? name : Path.Combine(rel, name);
-    }
-
-    /// <summary>保存前调用：content 是即将被覆盖的旧内容</summary>
-    public static void SaveSnapshot(string notePath, string content, string? folderRoot, bool force = false)
+    public static void SaveSnapshot(string notePath, string content, int keep = DefaultKeep)
     {
         try
         {
             if (string.IsNullOrEmpty(notePath) || content == null) return;
             if (content.Length == 0 || content.Length > MaxFileBytes) return;
 
-            var rootDir = RootFor(notePath, folderRoot);
-            var prefix = PrefixFor(notePath, rootDir);           // 相对路径 + 文件名
-            var dir = Path.Combine(rootDir, Path.GetDirectoryName(prefix) ?? "");
+            var dir = RootFor(notePath);
             Directory.CreateDirectory(dir);
 
-            // 和最近一份一模一样就不再存（重复保存同一内容不产生垃圾）
-            var existing = ListSnapshots(notePath, folderRoot);
-            if (!force && existing.Count > 0)
+            var prefix = Path.GetFileName(notePath);
+            var existing = ListSnapshots(notePath, null);
+            if (existing.Count > 0)
             {
-                var last = existing[0];
                 try
                 {
-                    if (File.ReadAllText(last.Path, Encoding.UTF8) == content) return;
+                    if (File.ReadAllText(existing[0].Path, Encoding.UTF8) == content) return;
                 }
                 catch { }
             }
 
             var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
-            var target = Path.Combine(rootDir, prefix + "." + stamp + ".md");
+            var target = Path.Combine(dir, prefix + "." + stamp + ".md");
             var n = 2;
-            while (File.Exists(target)) target = Path.Combine(rootDir, prefix + "." + stamp + "-" + (n++) + ".md");
+            while (File.Exists(target)) target = Path.Combine(dir, prefix + "." + stamp + "-" + (n++) + ".md");
             File.WriteAllText(target, content, new UTF8Encoding(false));
 
-            // 只留最近 30 份
-            var all = ListSnapshots(notePath, folderRoot);
-            foreach (var old in all.Skip(KeepPerFile))
+            // 只留最近 keep 份（<=0 表示不限）
+            if (keep > 0)
             {
-                try { File.Delete(old.Path); } catch { }
+                foreach (var old in ListSnapshots(notePath, null).Skip(Math.Max(1, keep)))
+                {
+                    try { File.Delete(old.Path); } catch { }
+                }
             }
         }
         catch { /* 历史失败不能挡住保存 */ }
     }
 
-    /// <summary>该笔记的历史版本，按时间倒序</summary>
+    /// <summary>该笔记的历史版本（新目录 + 老目录合并），按时间倒序</summary>
     public static List<HistoryItem> ListSnapshots(string notePath, string? folderRoot)
     {
         var list = new List<HistoryItem>();
+        if (string.IsNullOrEmpty(notePath)) return list;
+
+        Collect(RootFor(notePath), list);
+        var legacy = LegacyRootFor(notePath, folderRoot);
+        if (!string.IsNullOrEmpty(legacy)) Collect(legacy, list);
+
+        return list
+            .GroupBy(x => x.Path, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First())
+            .OrderByDescending(x => x.At)
+            .ThenByDescending(x => x.Path)
+            .ToList();
+    }
+
+    private static void Collect(string dir, List<HistoryItem> into)
+    {
         try
         {
-            if (string.IsNullOrEmpty(notePath)) return list;
-            var rootDir = RootFor(notePath, folderRoot);
-            if (!Directory.Exists(rootDir)) return list;
-
-            var prefix = Path.GetFileName(notePath);
-            var dir = Path.Combine(rootDir, Path.GetDirectoryName(PrefixFor(notePath, rootDir)) ?? "");
-            if (!Directory.Exists(dir)) return list;
-
-            foreach (var f in Directory.GetFiles(dir, prefix + ".*.md"))
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
+            foreach (var f in Directory.GetFiles(dir, "*.md"))
             {
-                try
+                var fi = new FileInfo(f);
+                // 文件名 = <笔记名>.<yyyyMMdd-HHmmss>[-n].md
+                var name = fi.Name;
+                if (name.Length < 4 + 16) continue;
+                var parts = name.Split('.');
+                if (parts.Length < 3) continue;
+                var stamp = parts[^2];
+                var at = DateTime.MinValue;
+                var ok = DateTime.TryParseExact(stamp, "yyyyMMdd-HHmmss",
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out at);
+                if (!ok)
                 {
-                    var fi = new FileInfo(f);
-                    // 文件名格式：<名字>.<yyyyMMdd-HHmmss>[-n].md
-                    var inner = Path.GetFileName(f).Substring(prefix.Length + 1);
-                    inner = inner.Substring(0, inner.Length - 3); // 去掉 .md
-                    var dash = inner.IndexOf('-');
-                    var datePart = dash > 0 ? inner.Substring(0, dash) : inner;
-                    var timePart = dash > 0 && inner.Length >= dash + 7 ? inner.Substring(dash + 1, 6) : "000000";
-                    var at = DateTime.MinValue;
-                    var ok = DateTime.TryParseExact(datePart + timePart, "yyyyMMddHHmmss",
-                        System.Globalization.CultureInfo.InvariantCulture,
-                        System.Globalization.DateTimeStyles.None, out at);
-                    if (!ok || at == default) at = fi.LastWriteTime;
-                    list.Add(new HistoryItem(at, f, fi.Length));
+                    var shortStamp = stamp.Length > 15 ? stamp.Substring(0, 15) : stamp;
+                    if (!DateTime.TryParseExact(shortStamp, "yyyyMMdd-HHmmss",
+                            System.Globalization.CultureInfo.InvariantCulture,
+                            System.Globalization.DateTimeStyles.None, out at))
+                        at = fi.LastWriteTime;
                 }
-                catch { }
+                into.Add(new HistoryItem(at, f, fi.Length));
             }
         }
         catch { }
-        return list.OrderByDescending(x => x.At).ThenByDescending(x => x.Path).ToList();
     }
 
     public static string? Read(HistoryItem item)
