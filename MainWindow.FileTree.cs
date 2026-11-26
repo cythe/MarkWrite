@@ -190,8 +190,11 @@ public partial class MainWindow
         var p = n.Path;
         if (string.IsNullOrEmpty(p)) return;
         var kind = n.IsDir ? "文件夹" : "文件";
-        if (MessageBox.Show($"确定删除这个{kind}？\n\n{n.Name}\n\n（删除后不进回收站，无法恢复）",
-                "删除", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
+        var pick = AskDialog("删除" + kind,
+            $"确定删除这个{kind}？" + Environment.NewLine + Environment.NewLine + n.Name +
+            Environment.NewLine + Environment.NewLine + "（删除后不进回收站，无法恢复）",
+            new[] { "取消", "删除" }, defaultIndex: 0, cancelIndex: 0);
+        if (pick != 1) return;
         try
         {
             if (n.IsDir) Directory.Delete(p!, true);

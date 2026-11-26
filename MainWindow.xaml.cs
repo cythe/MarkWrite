@@ -1285,10 +1285,12 @@ public partial class MainWindow : Window
         // 保存前先看磁盘有没有被别人（另一个编辑器、脚本、同步盘）改过
         if (File.Exists(tab.FilePath) && HasDiskConflict(tab) && !saveAs)
         {
-            var r = MessageBox.Show(
-                "这个文件在磁盘上已经被别的地方修改过了：" + Environment.NewLine + Environment.NewLine + tab.FilePath + Environment.NewLine + Environment.NewLine + "可能是另一个编辑器（Typora / VS Code / 记事本）或同步工具改的。" + Environment.NewLine + Environment.NewLine + "选「是」用编辑器里的内容覆盖磁盘版本；选「否」取消保存（建议先用「另存为」保住你这份）。",
-                "MarkWrite — 文件已被外部修改", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
-            if (r != MessageBoxResult.Yes) { Toast("已取消保存：文件在别处被改过"); return false; }
+            var pick = AskDialog("文件已被外部修改",
+                "这个文件在磁盘上已经被别的地方修改过了：" + Environment.NewLine + tab.FilePath + Environment.NewLine + Environment.NewLine +
+                "可能是另一个编辑器（Typora / VS Code / 记事本）或同步工具改的。" + Environment.NewLine + Environment.NewLine +
+                "覆盖会用编辑器里的内容替换磁盘版本；取消的话，建议先「另存为」保住你这份。",
+                new[] { "取消", "覆盖磁盘" }, defaultIndex: 1, cancelIndex: 0);
+            if (pick != 1) { Toast("已取消保存：文件在别处被改过"); return false; }
         }
 
         // 覆盖之前先把磁盘上的旧内容存一份历史（内容没变就不存）
@@ -1326,7 +1328,8 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show("保存失败：" + ex.Message, "MarkWrite", MessageBoxButton.OK, MessageBoxImage.Error);
+            InfoDialog("保存失败", "没能写入文件：" + Environment.NewLine + ex.Message + Environment.NewLine + Environment.NewLine +
+                       "可以试试「另存为」到别的位置。");
             return false;
         }
     }
@@ -1376,11 +1379,11 @@ public partial class MainWindow : Window
 
             if (fi.Length > WarnOverBytes && interactive)
             {
-                var r = MessageBox.Show(
+                var pick = AskDialog("文件比较大",
                     "这个文件有 " + FormatSize(fi.Length) + "，打开和输入都会变慢（内部是全量渲染 + 全量序列化）。" + Environment.NewLine + Environment.NewLine +
-                    "建议拆成多个小文件（比如按章节）；坚持打开的话可能要等几秒。" + Environment.NewLine + Environment.NewLine + "继续打开？",
-                    "MarkWrite", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
-                if (r != MessageBoxResult.Yes) { reason = "用户取消"; return false; }
+                    "建议拆成多个小文件（比如按章节）；坚持打开的话可能要等几秒。",
+                    new[] { "取消", "继续打开" }, defaultIndex: 0, cancelIndex: 0);
+                if (pick != 1) { reason = "用户取消"; return false; }
             }
             return true;
         }
@@ -1487,7 +1490,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show("打开失败：" + ex.Message, "MarkWrite", MessageBoxButton.OK, MessageBoxImage.Error);
+            InfoDialog("打开失败", ex.Message);
         }
     }
 
@@ -1513,10 +1516,11 @@ public partial class MainWindow : Window
         if (tab == null) return;
         if (tab.Dirty)
         {
-            var r = MessageBox.Show($"「{tab.SafeName}」有未保存的修改，是否保存？", "MarkWrite",
-                MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
-            if (r == MessageBoxResult.Cancel) return;
-            if (r == MessageBoxResult.Yes && !await SaveTabAsync(tab, false)) return;
+            var pick = AskDialog("有未保存的修改",
+                $"「{tab.SafeName}」还有没保存的改动。",
+                new[] { "取消", "不保存", "保存" }, defaultIndex: 2, cancelIndex: 0);
+            if (pick == 0) return;
+            if (pick == 2 && !await SaveTabAsync(tab, false)) return;
         }
 
         var idx = _tabs.IndexOf(tab);
@@ -2285,11 +2289,11 @@ public partial class MainWindow : Window
             MI("设置…（主题 / 字号 / 历史 / 图片位置）", null, ShowSettings)));
 
         cm.Items.Add(Group("帮助",
-            MI("关于 MarkWrite", null, () => MessageBox.Show(
-                "MarkWrite 1.0\n\n所见即所得 Markdown 编辑器\nWPF + WebView2 + 自研块级渲染引擎\n\n" +
-                "支持：标题 / 列表 / 表格 / 代码高亮 / 公式 / Mermaid 图表 / 图片粘贴 / 大纲 / 多标签\n" +
-                "导出：HTML / PDF / Word",
-                "关于 MarkWrite", MessageBoxButton.OK, MessageBoxImage.Information))));
+            MI("关于 MarkWrite", null, () => InfoDialog("关于 MarkWrite",
+                "MarkWrite 1.0" + Environment.NewLine + Environment.NewLine +
+                "所见即所得 Markdown 编辑器：WPF + WebView2 + ProseMirror" + Environment.NewLine + Environment.NewLine +
+                "支持：标题 / 列表 / 表格 / 代码高亮 / 公式 / Mermaid / 双链 / 图片 / 大纲 / 多标签 / 版本历史" + Environment.NewLine +
+                "导出：HTML / PDF / Word"))));
 
         cm.IsOpen = true;
     }
@@ -2364,10 +2368,11 @@ public partial class MainWindow : Window
         var dirty = _tabs.Where(t => t.Dirty).ToList();
         if (dirty.Count > 0)
         {
-            var r = MessageBox.Show($"有 {dirty.Count} 个文档尚未保存，是否保存后退出？", "MarkWrite",
-                MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
-            if (r == MessageBoxResult.Cancel) { e.Cancel = true; return; }
-            if (r == MessageBoxResult.Yes)
+            var pick = AskDialog("有未保存的文档",
+                $"还有 {dirty.Count} 个文档没保存。",
+                new[] { "取消", "不保存退出", "全部保存" }, defaultIndex: 2, cancelIndex: 0);
+            if (pick == 0) { e.Cancel = true; return; }
+            if (pick == 2)
             {
                 e.Cancel = true;
                 foreach (var t in dirty)
@@ -2453,7 +2458,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show("导出 HTML 失败：" + ex.Message, "MarkWrite", MessageBoxButton.OK, MessageBoxImage.Error);
+            InfoDialog("导出 HTML 失败", ex.Message);
         }
     }
 
@@ -2480,7 +2485,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             Send(new { cmd = "printMode", on = false });
-            MessageBox.Show("导出 PDF 失败：" + ex.Message, "MarkWrite", MessageBoxButton.OK, MessageBoxImage.Error);
+            InfoDialog("导出 PDF 失败", ex.Message);
         }
     }
 
@@ -2502,7 +2507,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show("导出 Word 失败：" + ex.Message, "MarkWrite", MessageBoxButton.OK, MessageBoxImage.Error);
+            InfoDialog("导出 Word 失败", ex.Message);
         }
     }
 
