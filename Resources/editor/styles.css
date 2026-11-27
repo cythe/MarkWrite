@@ -738,12 +738,16 @@ html[data-theme="night"] { color-scheme: dark; }
 }
 
 /* ---------- 多光标（Ctrl+左键加的额外插入点） ---------- */
+.mc-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+}
+
 .mc-caret {
-  display: inline-block;
+  position: absolute;
   width: 2px;
-  height: 1.15em;
-  margin: 0 -1px;
-  vertical-align: text-bottom;
   background: var(--accent);
   pointer-events: none;
   animation: mc-blink 1.05s step-end infinite;

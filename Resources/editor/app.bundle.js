@@ -23050,7 +23050,6 @@
 
   // Resources/editor/src/multicursor.js
   init_dist4();
-  init_dist5();
   init_schema();
   var mcKey = new PluginKey("multicursor");
   var composing = null;
@@ -23109,25 +23108,6 @@
       return tr2.split(t.from, 1);
     });
   }
-  function buildDecorations(state) {
-    const extras = extraRanges(state);
-    if (extras.length === 0) return DecorationSet.empty;
-    const decos = [];
-    for (const r of extras) {
-      if (r.from !== r.to) {
-        decos.push(Decoration.inline(r.from, r.to, { class: "mc-selection" }));
-        decos.push(Decoration.widget(r.to, caretNode(), { side: 1 }));
-      } else {
-        decos.push(Decoration.widget(r.from, caretNode(), { side: 1 }));
-      }
-    }
-    return DecorationSet.create(state.doc, decos);
-  }
-  function caretNode() {
-    const el = document.createElement("span");
-    el.className = "mc-caret";
-    return el;
-  }
   function toggleCursor(view2, pos) {
     const extras = extraRanges(view2.state).slice();
     const idx = extras.findIndex((r) => r.from === pos && r.to === pos);
@@ -23165,30 +23145,67 @@
       },
       // 中文输入法：必须用 capture 阶段的原生监听，否则上屏文字会走 handleTextInput 跑到每个光标上
       view(view2) {
-        const blockText = () => {
-          try {
-            return view2.state.selection.$from.parent.textContent;
-          } catch {
-            return "";
-          }
-        };
         const onStart = () => {
           composing = { pos: view2.state.selection.from };
         };
         const onEnd = () => {
           composing = null;
+          schedule();
         };
         view2.dom.addEventListener("compositionstart", onStart, true);
         view2.dom.addEventListener("compositionend", onEnd, true);
+        const layer = document.createElement("div");
+        layer.className = "mc-layer";
+        document.body.appendChild(layer);
+        let raf = 0;
+        const draw = () => {
+          raf = 0;
+          layer.textContent = "";
+          if (composing) return;
+          const extras = extraRanges(view2.state);
+          if (extras.length === 0) return;
+          let top = Infinity, bottom = -Infinity;
+          for (const r of extras) {
+            let c;
+            try {
+              c = view2.coordsAtPos(r.from);
+            } catch {
+              continue;
+            }
+            const el = document.createElement("span");
+            el.className = "mc-caret";
+            el.style.left = c.left + "px";
+            el.style.top = c.top + "px";
+            el.style.height = Math.max(12, c.bottom - c.top) + "px";
+            layer.appendChild(el);
+            top = Math.min(top, c.top);
+            bottom = Math.max(bottom, c.bottom);
+          }
+        };
+        const schedule = () => {
+          if (!raf) raf = requestAnimationFrame(draw);
+        };
+        const onScroll = () => schedule();
+        window.addEventListener("scroll", onScroll, true);
+        window.addEventListener("resize", onScroll);
+        const timer = setInterval(schedule, 400);
+        schedule();
         return {
+          update() {
+            schedule();
+          },
           destroy() {
+            clearInterval(timer);
+            window.removeEventListener("scroll", onScroll, true);
+            window.removeEventListener("resize", onScroll);
             view2.dom.removeEventListener("compositionstart", onStart, true);
             view2.dom.removeEventListener("compositionend", onEnd, true);
+            if (raf) cancelAnimationFrame(raf);
+            layer.remove();
           }
         };
       },
       props: {
-        decorations: (state) => buildDecorations(state),
         handleDOMEvents: {
           // Ctrl/Cmd + 左键加光标（普通点击交给 PM 自己，换选区时多余光标会自动收掉）
           mousedown(view2, e) {

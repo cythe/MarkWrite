@@ -1,5 +1,4 @@
 import { Plugin, PluginKey, TextSelection } from 'prosemirror-state';
-import { Decoration, DecorationSet } from 'prosemirror-view';
 import { schema } from './schema.js';
 
 /*
@@ -92,28 +91,6 @@ export function enterAll(view) {
   });
 }
 
-/** 额外光标用 decoration 画（主光标由 PM 自己渲染） */
-function buildDecorations(state) {
-  const extras = extraRanges(state);
-  if (extras.length === 0) return DecorationSet.empty;
-  const decos = [];
-  for (const r of extras) {
-    if (r.from !== r.to) {
-      decos.push(Decoration.inline(r.from, r.to, { class: 'mc-selection' }));
-      decos.push(Decoration.widget(r.to, caretNode(), { side: 1 }));
-    } else {
-      decos.push(Decoration.widget(r.from, caretNode(), { side: 1 }));
-    }
-  }
-  return DecorationSet.create(state.doc, decos);
-}
-
-function caretNode() {
-  const el = document.createElement('span');
-  el.className = 'mc-caret';
-  return el;
-}
-
 /** Ctrl+左键：加一个光标点（点在已有光标上则取消） */
 function toggleCursor(view, pos) {
   const extras = extraRanges(view.state).slice();
@@ -161,28 +138,63 @@ export function multiCursorPlugin() {
 
     // 中文输入法：必须用 capture 阶段的原生监听，否则上屏文字会走 handleTextInput 跑到每个光标上
     view(view) {
-      const blockText = () => {
-        try { return view.state.selection.$from.parent.textContent; } catch { return ''; }
-      };
       const onStart = () => { composing = { pos: view.state.selection.from }; };
-      // 上屏后不做任何回放：把上屏文字补到其它光标很容易重复（不同输入法的 composition 事件
-      // 次数和时序都不一样，补一次就可能变成「women我们」）。这版只保证「不污染」，
-      // 中文输入时文字只落在主光标，其它光标原地不动。
-      const onEnd = () => { composing = null; };
+      const onEnd = () => { composing = null; schedule(); };
       view.dom.addEventListener('compositionstart', onStart, true);
       view.dom.addEventListener('compositionend', onEnd, true);
+
+      /* 额外光标画在文档之外的浮层里（position:fixed + coordsAtPos）：
+         用 decoration 画的话，每敲一个字 positions 都会变、decoration 重建，
+         PM 就会重排正在组词的那段 DOM，输入法把拼音再插一遍 —— 「wo'men我们」就是这么来的。 */
+      const layer = document.createElement('div');
+      layer.className = 'mc-layer';
+      document.body.appendChild(layer);
+
+      let raf = 0;
+      const draw = () => {
+        raf = 0;
+        layer.textContent = '';
+        if (composing) return;                       // 组词期间不画，避免任何视觉抖动
+        const extras = extraRanges(view.state);
+        if (extras.length === 0) return;
+        let top = Infinity, bottom = -Infinity;
+        for (const r of extras) {
+          let c;
+          try { c = view.coordsAtPos(r.from); } catch { continue; }
+          const el = document.createElement('span');
+          el.className = 'mc-caret';
+          el.style.left = c.left + 'px';
+          el.style.top = c.top + 'px';
+          el.style.height = Math.max(12, c.bottom - c.top) + 'px';
+          layer.appendChild(el);
+          top = Math.min(top, c.top);
+          bottom = Math.max(bottom, c.bottom);
+        }
+      };
+      const schedule = () => { if (!raf) raf = requestAnimationFrame(draw); };
+
+      const onScroll = () => schedule();
+      window.addEventListener('scroll', onScroll, true);
+      window.addEventListener('resize', onScroll);
+      // coordsAtPos 依赖布局，没有事件时也慢速校准一下
+      const timer = setInterval(schedule, 400);
+      schedule();
+
       return {
+        update() { schedule(); },
         destroy() {
+          clearInterval(timer);
+          window.removeEventListener('scroll', onScroll, true);
+          window.removeEventListener('resize', onScroll);
           view.dom.removeEventListener('compositionstart', onStart, true);
           view.dom.removeEventListener('compositionend', onEnd, true);
+          if (raf) cancelAnimationFrame(raf);
+          layer.remove();
         },
       };
     },
 
     props: {
-      // composition 期间不挂任何装饰：往里插 widget/inline decoration 会让浏览器重排正在
-      // 组词的那段 DOM，输入法就会把拼音当正文再插一遍（表现成「wo'men我们」）。
-      decorations: (state) => (composing ? DecorationSet.empty : buildDecorations(state)),
 
       handleDOMEvents: {
         // Ctrl/Cmd + 左键加光标（普通点击交给 PM 自己，换选区时多余光标会自动收掉）
