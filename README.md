@@ -66,7 +66,12 @@ tests/
 - 主题：四套配色（简约/夜间/纸张/日光）按 `ThemePalette.cs` 的颜色落成 CSS 变量，
   字号、页宽、正文字体、代码字体都跟宿主设置走
 - 宿主协议：ready / load / change / stats / content / exec / format / insert / insertImage /
-  setPrefs / scroll / outlineNow / mode
+  setPrefs / scroll / outlineNow / mode / replaceInDoc / replaceDone / forwardLinks
+- 多光标：`Ctrl + 左键` 加/取消一个插入点（`Esc` 清空，普通点击自动收起）。
+  打字、Backspace、Delete、Enter 同步到所有光标，一个事务一次撤销。
+  中文走输入法上屏后再同步（compositionend 后用 diff 算出上屏文字补到其它光标），
+  撤销/重做也是一组。额外光标画在文档之外的浮层里（`plugin view()` + `coordsAtPos`），
+  不碰 ProseMirror 的 DOM —— 用 decoration 画会打断中文组词（见「界面约定」下的说明）。
 
 ## 还没做（按优先级）
 
