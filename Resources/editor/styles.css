@@ -736,3 +736,23 @@ html[data-theme="night"] { color-scheme: dark; }
   padding: 6px 8px;
   color: var(--fg-muted);
 }
+
+/* ---------- 多光标（Ctrl+左键加的额外插入点） ---------- */
+.mc-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.mc-caret {
+  position: absolute;
+  width: 2px;
+  background: var(--accent);
+  pointer-events: none;
+  animation: mc-blink 1.05s step-end infinite;
+}
+
+.mc-selection { background: var(--accent-soft, rgba(80,140,255,.25)); }
+
+@keyframes mc-blink { 0

@@ -22,6 +22,7 @@ import { schema, isTask } from './schema.js';
 import { parseMarkdown, serializeMarkdown, renderTableHTML, IND } from './md.js';
 import { installContextMenu, showTablePicker } from './contextmenu.js';
 import { installWikiAutocomplete, setWikiCandidates } from './wikiauto.js';
+import { multiCursorPlugin, addCursor, clearCursors, extraRanges, isComposing, noteCompositionMeta } from './multicursor.js';
 
 const editorEl = document.getElementById('editor');
 const S = {
@@ -367,7 +368,7 @@ function buildPlugins() {
 
   // installWikiAutocomplete 必须在最前面：候选面板打开时 Enter/Tab 要先被它吃掉，
   // 排在 keymap 后面的话回车会先被"拆块"处理，双链插不进去
-  return [installWikiAutocomplete(), rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge, markSrcPlugin(), findDecoPlugin,
+  return [multiCursorPlugin(), installWikiAutocomplete(), rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge, markSrcPlugin(), findDecoPlugin,
     tableArrowsPlugin, tableEditing()];
 }
 
@@ -1205,6 +1206,8 @@ const view = new EditorView(editorEl, {
   },
   dispatchTransaction(tr) {
     const next = view.state.apply(tr);
+    // 记下输入法事务的 composition id，后面把上屏文字补到其它光标时要套用它（同一个 undo 组）
+    noteCompositionMeta(tr.getMeta('composition'));
     view.updateState(next);
     if (tr.docChanged || tr.selectionSet) scheduleSync();
     // 双链节点有增删才通知宿主重算正向链接：不要串到每次 change 上，
@@ -1756,6 +1759,12 @@ blankClickToCaret();
 
 window.MW = {
   replaceInDoc,
+  multicursor: {
+    ranges: () => extraRanges(view.state).slice(),
+    add: (pos) => addCursor(view, pos),
+    clear: () => clearCursors(view),
+    composing: () => isComposing(),
+  },
   nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
   // 排查用：暴露 prosemirror-tables 的几个定位工具
   tables: { findTable, TableMap, isInTable, goToNextCell },

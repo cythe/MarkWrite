@@ -23048,6 +23048,238 @@
     return plugin;
   }
 
+  // Resources/editor/src/multicursor.js
+  init_dist4();
+  init_schema();
+  var mcKey = new PluginKey("multicursor");
+  var composing = null;
+  var lastCompositionMeta = null;
+  function noteCompositionMeta(v) {
+    if (v != null) lastCompositionMeta = v;
+  }
+  var isComposing = () => !!composing;
+  var isOn = (state) => (mcKey.getState(state)?.ranges?.length ?? 0) > 0;
+  var extraRanges = (state) => mcKey.getState(state)?.ranges ?? [];
+  function diffInserted(before, after) {
+    if (!after || after === before) return "";
+    let i = 0;
+    while (i < before.length && i < after.length && before[i] === after[i]) i++;
+    let j = 0;
+    while (j < before.length - i && j < after.length - i && before[before.length - 1 - j] === after[after.length - 1 - j]) j++;
+    return after.slice(i, after.length - j);
+  }
+  function insertIntoCursors(view2, text2) {
+    const extras = extraRanges(view2.state);
+    if (extras.length === 0 || !text2) return false;
+    const targets = extras.slice().sort((a, b) => b.from - a.from);
+    let tr = view2.state.tr;
+    if (lastCompositionMeta != null) tr.setMeta("composition", lastCompositionMeta);
+    for (const t of targets) {
+      if (t.from > tr.doc.content.size) continue;
+      if (t.from !== t.to) tr = tr.delete(t.from, t.to);
+      tr = tr.insertText(text2, t.from);
+    }
+    view2.dispatch(tr);
+    lastCompositionMeta = null;
+    return true;
+  }
+  function mapRanges2(tr, ranges) {
+    const out = [];
+    for (const r of ranges) {
+      const from2 = tr.mapping.map(r.from, r.from === r.to ? 1 : -1);
+      const to = r.from === r.to ? from2 : tr.mapping.map(r.to, 1);
+      if (from2 > tr.doc.content.size || to > tr.doc.content.size || from2 > to) continue;
+      if (out.some((o) => o.from === from2 && o.to === to)) continue;
+      out.push({ from: from2, to });
+    }
+    return out;
+  }
+  function editAll(view2, build) {
+    const { state } = view2;
+    const extras = extraRanges(state);
+    if (extras.length === 0) return false;
+    const targets = [{ from: state.selection.from, to: state.selection.to }].concat(extras).sort((a, b) => b.from - a.from);
+    let tr = state.tr;
+    for (const t of targets) {
+      if (t.from > tr.doc.content.size || t.to > tr.doc.content.size) continue;
+      tr = build(tr, t);
+    }
+    const cursorPos = tr.mapping.map(state.selection.from, 1);
+    tr = tr.setSelection(TextSelection.create(tr.doc, Math.min(cursorPos, tr.doc.content.size - 1)));
+    view2.dispatch(tr);
+    return true;
+  }
+  function insertAll(view2, text2) {
+    if (!isOn(view2.state)) return false;
+    return editAll(view2, (tr, t) => tr.replaceWith(t.from, t.to, text2.length ? schema2.text(text2) : []));
+  }
+  function deleteAll(view2, dir) {
+    if (!isOn(view2.state)) return false;
+    return editAll(view2, (tr, t) => {
+      if (t.from !== t.to) return tr.delete(t.from, t.to);
+      const $pos = tr.doc.resolve(t.from);
+      if (dir < 0) {
+        if ($pos.parentOffset === 0) return tr;
+        return tr.delete(t.from - 1, t.from);
+      }
+      if ($pos.parentOffset >= $pos.parent.content.size) return tr;
+      return tr.delete(t.from, t.from + 1);
+    });
+  }
+  function enterAll(view2) {
+    if (!isOn(view2.state)) return false;
+    return editAll(view2, (tr, t) => {
+      let tr2 = t.from !== t.to ? tr.delete(t.from, t.to) : tr;
+      const $from = tr2.doc.resolve(t.from);
+      if ($from.parent.type.name === "code_block") return tr2.insertText("\n", t.from);
+      return tr2.split(t.from, 1);
+    });
+  }
+  function toggleCursor(view2, pos) {
+    const extras = extraRanges(view2.state).slice();
+    const idx = extras.findIndex((r) => r.from === pos && r.to === pos);
+    if (idx >= 0) extras.splice(idx, 1);
+    else extras.push({ from: pos, to: pos });
+    const tr = view2.state.tr;
+    tr.setMeta(mcKey, { ranges: extras });
+    view2.dispatch(tr);
+    return true;
+  }
+  function addCursor(view2, pos) {
+    return toggleCursor(view2, pos);
+  }
+  function clearCursors(view2) {
+    if (!isOn(view2.state)) return false;
+    const tr = view2.state.tr;
+    tr.setMeta(mcKey, { ranges: [] });
+    view2.dispatch(tr);
+    return true;
+  }
+  function multiCursorPlugin() {
+    return new Plugin({
+      key: mcKey,
+      state: {
+        init: () => ({ ranges: [] }),
+        apply(tr, prev, oldState, newState) {
+          const meta = tr.getMeta(mcKey);
+          if (meta && Array.isArray(meta.ranges)) return { ranges: meta.ranges };
+          let ranges = mapRanges2(tr, prev.ranges);
+          if (!tr.docChanged && !newState.selection.eq(oldState.selection) && ranges.length) {
+            ranges = ranges.filter((r) => r.from !== newState.selection.from || r.to !== newState.selection.to);
+          }
+          return { ranges };
+        }
+      },
+      // 中文输入法：必须用 capture 阶段的原生监听，否则上屏文字会走 handleTextInput 跑到每个光标上
+      view(view2) {
+        const blockText = () => {
+          try {
+            return view2.state.selection.$from.parent.textContent;
+          } catch {
+            return "";
+          }
+        };
+        const onStart = () => {
+          composing = { pos: view2.state.selection.from, before: blockText() };
+        };
+        const onEnd = () => {
+          const before = composing?.before ?? null;
+          setTimeout(() => {
+            composing = null;
+            if (before != null && isOn(view2.state)) {
+              const text2 = diffInserted(before, blockText());
+              if (text2) insertIntoCursors(view2, text2);
+            }
+            schedule();
+          }, 0);
+        };
+        view2.dom.addEventListener("compositionstart", onStart, true);
+        view2.dom.addEventListener("compositionend", onEnd, true);
+        const layer = document.createElement("div");
+        layer.className = "mc-layer";
+        document.body.appendChild(layer);
+        let raf = 0;
+        const draw = () => {
+          raf = 0;
+          layer.textContent = "";
+          if (composing) return;
+          const extras = extraRanges(view2.state);
+          if (extras.length === 0) return;
+          let top = Infinity, bottom = -Infinity;
+          for (const r of extras) {
+            let c;
+            try {
+              c = view2.coordsAtPos(r.from);
+            } catch {
+              continue;
+            }
+            const el = document.createElement("span");
+            el.className = "mc-caret";
+            el.style.left = c.left + "px";
+            el.style.top = c.top + "px";
+            el.style.height = Math.max(12, c.bottom - c.top) + "px";
+            layer.appendChild(el);
+            top = Math.min(top, c.top);
+            bottom = Math.max(bottom, c.bottom);
+          }
+        };
+        const schedule = () => {
+          if (!raf) raf = requestAnimationFrame(draw);
+        };
+        const onScroll = () => schedule();
+        window.addEventListener("scroll", onScroll, true);
+        window.addEventListener("resize", onScroll);
+        const timer = setInterval(schedule, 400);
+        schedule();
+        return {
+          update() {
+            schedule();
+          },
+          destroy() {
+            clearInterval(timer);
+            window.removeEventListener("scroll", onScroll, true);
+            window.removeEventListener("resize", onScroll);
+            view2.dom.removeEventListener("compositionstart", onStart, true);
+            view2.dom.removeEventListener("compositionend", onEnd, true);
+            if (raf) cancelAnimationFrame(raf);
+            layer.remove();
+          }
+        };
+      },
+      props: {
+        handleDOMEvents: {
+          // Ctrl/Cmd + 左键加光标（普通点击交给 PM 自己，换选区时多余光标会自动收掉）
+          mousedown(view2, e) {
+            if (!(e.ctrlKey || e.metaKey) || e.button !== 0) return false;
+            const pos = view2.posAtCoords({ left: e.clientX, top: e.clientY });
+            if (!pos) return false;
+            e.preventDefault();
+            toggleCursor(view2, pos.pos);
+            view2.focus();
+            return true;
+          }
+        },
+        handleTextInput(view2, from2, to, text2) {
+          if (composing) return false;
+          if (!isOn(view2.state)) return false;
+          return insertAll(view2, text2);
+        },
+        handleKeyDown(view2, e) {
+          if (!isOn(view2.state)) return false;
+          if (composing) return false;
+          if (e.key === "Escape") {
+            clearCursors(view2);
+            return true;
+          }
+          if (e.key === "Backspace") return deleteAll(view2, -1);
+          if (e.key === "Delete") return deleteAll(view2, 1);
+          if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey) return enterAll(view2);
+          return false;
+        }
+      }
+    });
+  }
+
   // Resources/editor/src/main.js
   var editorEl = document.getElementById("editor");
   var S = {
@@ -23399,6 +23631,7 @@
       }
     });
     return [
+      multiCursorPlugin(),
       installWikiAutocomplete(),
       rules,
       keymap(keys2),
@@ -24208,6 +24441,7 @@
     },
     dispatchTransaction(tr) {
       const next = view.state.apply(tr);
+      noteCompositionMeta(tr.getMeta("composition"));
       view.updateState(next);
       if (tr.docChanged || tr.selectionSet) scheduleSync();
       if (tr.docChanged && wikiTouchedBy(tr)) post2({ type: "forwardLinks", links: wikiTargets(next.doc) });
@@ -24679,6 +24913,12 @@
   blankClickToCaret();
   window.MW = {
     replaceInDoc,
+    multicursor: {
+      ranges: () => extraRanges(view.state).slice(),
+      add: (pos) => addCursor(view, pos),
+      clear: () => clearCursors(view),
+      composing: () => isComposing()
+    },
     nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
     // 排查用：暴露 prosemirror-tables 的几个定位工具
     tables: { findTable, TableMap, isInTable, goToNextCell },
