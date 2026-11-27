@@ -23053,6 +23053,10 @@
   init_schema();
   var mcKey = new PluginKey("multicursor");
   var composing = null;
+  var lastCompositionMeta = null;
+  function noteCompositionMeta(v) {
+    if (v != null) lastCompositionMeta = v;
+  }
   var isComposing = () => !!composing;
   var isOn = (state) => (mcKey.getState(state)?.ranges?.length ?? 0) > 0;
   var extraRanges = (state) => mcKey.getState(state)?.ranges ?? [];
@@ -23069,12 +23073,14 @@
     if (extras.length === 0 || !text2) return false;
     const targets = extras.slice().sort((a, b) => b.from - a.from);
     let tr = view2.state.tr;
+    if (lastCompositionMeta != null) tr.setMeta("composition", lastCompositionMeta);
     for (const t of targets) {
       if (t.from > tr.doc.content.size) continue;
       if (t.from !== t.to) tr = tr.delete(t.from, t.to);
       tr = tr.insertText(text2, t.from);
     }
     view2.dispatch(tr);
+    lastCompositionMeta = null;
     return true;
   }
   function mapRanges2(tr, ranges) {
@@ -24435,6 +24441,7 @@
     },
     dispatchTransaction(tr) {
       const next = view.state.apply(tr);
+      noteCompositionMeta(tr.getMeta("composition"));
       view.updateState(next);
       if (tr.docChanged || tr.selectionSet) scheduleSync();
       if (tr.docChanged && wikiTouchedBy(tr)) post2({ type: "forwardLinks", links: wikiTargets(next.doc) });

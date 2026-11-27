@@ -15,7 +15,12 @@ import { schema } from './schema.js';
 
 export const mcKey = new PluginKey('multicursor');
 
-let composing = null;   // { pos }：composition 开始时的主光标位置
+let composing = null;
+// PM 给输入法事务打的 composition 标记（数字 id）。我们后续补字时套同一个 id，
+// prosemirror-history 才会把两笔事务并进同一个 undo 组，撤销一次就全撤。
+let lastCompositionMeta = null;
+
+export function noteCompositionMeta(v) { if (v != null) lastCompositionMeta = v; }   // { pos }：composition 开始时的主光标位置
 
 export const isComposing = () => !!composing;
 
@@ -42,12 +47,14 @@ export function insertIntoCursors(view, text) {
   if (extras.length === 0 || !text) return false;
   const targets = extras.slice().sort((a, b) => b.from - a.from);
   let tr = view.state.tr;
+  if (lastCompositionMeta != null) tr.setMeta('composition', lastCompositionMeta);
   for (const t of targets) {
     if (t.from > tr.doc.content.size) continue;
     if (t.from !== t.to) tr = tr.delete(t.from, t.to);
     tr = tr.insertText(text, t.from);
   }
   view.dispatch(tr);
+  lastCompositionMeta = null;   // 用完即清，避免以后的普通编辑被并进这一组
   return true;
 }
 

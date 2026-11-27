@@ -22,7 +22,7 @@ import { schema, isTask } from './schema.js';
 import { parseMarkdown, serializeMarkdown, renderTableHTML, IND } from './md.js';
 import { installContextMenu, showTablePicker } from './contextmenu.js';
 import { installWikiAutocomplete, setWikiCandidates } from './wikiauto.js';
-import { multiCursorPlugin, addCursor, clearCursors, extraRanges, isComposing } from './multicursor.js';
+import { multiCursorPlugin, addCursor, clearCursors, extraRanges, isComposing, noteCompositionMeta } from './multicursor.js';
 
 const editorEl = document.getElementById('editor');
 const S = {
@@ -1206,6 +1206,8 @@ const view = new EditorView(editorEl, {
   },
   dispatchTransaction(tr) {
     const next = view.state.apply(tr);
+    // 记下输入法事务的 composition id，后面把上屏文字补到其它光标时要套用它（同一个 undo 组）
+    noteCompositionMeta(tr.getMeta('composition'));
     view.updateState(next);
     if (tr.docChanged || tr.selectionSet) scheduleSync();
     // 双链节点有增删才通知宿主重算正向链接：不要串到每次 change 上，
