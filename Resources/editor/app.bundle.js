@@ -23053,6 +23053,8 @@
   init_dist5();
   init_schema();
   var mcKey = new PluginKey("multicursor");
+  var composing = null;
+  var isComposing = () => !!composing;
   var isOn = (state) => (mcKey.getState(state)?.ranges?.length ?? 0) > 0;
   var extraRanges = (state) => mcKey.getState(state)?.ranges ?? [];
   function mapRanges2(tr, ranges) {
@@ -23070,16 +23072,14 @@
     const { state } = view2;
     const extras = extraRanges(state);
     if (extras.length === 0) return false;
-    const targets = [{ from: state.selection.from, to: state.selection.to, main: true }].concat(extras.map((r) => ({ from: r.from, to: r.to, main: false }))).sort((a, b) => b.from - a.from);
+    const targets = [{ from: state.selection.from, to: state.selection.to }].concat(extras).sort((a, b) => b.from - a.from);
     let tr = state.tr;
     for (const t of targets) {
-      const before = tr.doc.content.size;
-      if (t.from > before || t.to > before) continue;
+      if (t.from > tr.doc.content.size || t.to > tr.doc.content.size) continue;
       tr = build(tr, t);
     }
     const cursorPos = tr.mapping.map(state.selection.from, 1);
-    const sel = TextSelection.create(tr.doc, Math.min(cursorPos, tr.doc.content.size - 1));
-    tr = tr.setSelection(sel);
+    tr = tr.setSelection(TextSelection.create(tr.doc, Math.min(cursorPos, tr.doc.content.size - 1)));
     view2.dispatch(tr);
     return true;
   }
@@ -23098,6 +23098,15 @@
       }
       if ($pos.parentOffset >= $pos.parent.content.size) return tr;
       return tr.delete(t.from, t.from + 1);
+    });
+  }
+  function enterAll(view2) {
+    if (!isOn(view2.state)) return false;
+    return editAll(view2, (tr, t) => {
+      let tr2 = t.from !== t.to ? tr.delete(t.from, t.to) : tr;
+      const $from = tr2.doc.resolve(t.from);
+      if ($from.parent.type.name === "code_block") return tr2.insertText("\n", t.from);
+      return tr2.split(t.from, 1);
     });
   }
   function buildDecorations(state) {
@@ -23123,7 +23132,7 @@
     const extras = extraRanges(view2.state).slice();
     const idx = extras.findIndex((r) => r.from === pos && r.to === pos);
     if (idx >= 0) extras.splice(idx, 1);
-    else if (pos !== view2.state.selection.from || view2.state.selection.to !== pos) extras.push({ from: pos, to: pos });
+    else extras.push({ from: pos, to: pos });
     const tr = view2.state.tr;
     tr.setMeta(mcKey, { ranges: extras });
     view2.dispatch(tr);
@@ -23146,19 +23155,42 @@
         init: () => ({ ranges: [] }),
         apply(tr, prev, oldState, newState) {
           const meta = tr.getMeta(mcKey);
-          let ranges = meta?.ranges ?? prev.ranges;
           if (meta && Array.isArray(meta.ranges)) return { ranges: meta.ranges };
-          ranges = mapRanges2(tr, prev.ranges);
+          let ranges = mapRanges2(tr, prev.ranges);
           if (!tr.docChanged && !newState.selection.eq(oldState.selection) && ranges.length) {
             ranges = ranges.filter((r) => r.from !== newState.selection.from || r.to !== newState.selection.to);
           }
           return { ranges };
         }
       },
+      // 中文输入法：必须用 capture 阶段的原生监听，否则上屏文字会走 handleTextInput 跑到每个光标上
+      view(view2) {
+        const blockText = () => {
+          try {
+            return view2.state.selection.$from.parent.textContent;
+          } catch {
+            return "";
+          }
+        };
+        const onStart = () => {
+          composing = { pos: view2.state.selection.from };
+        };
+        const onEnd = () => {
+          composing = null;
+        };
+        view2.dom.addEventListener("compositionstart", onStart, true);
+        view2.dom.addEventListener("compositionend", onEnd, true);
+        return {
+          destroy() {
+            view2.dom.removeEventListener("compositionstart", onStart, true);
+            view2.dom.removeEventListener("compositionend", onEnd, true);
+          }
+        };
+      },
       props: {
         decorations: (state) => buildDecorations(state),
         handleDOMEvents: {
-          // Ctrl/Cmd + 左键加光标；点空白或普通点击时收掉（普通点击交给 PM 自己）
+          // Ctrl/Cmd + 左键加光标（普通点击交给 PM 自己，换选区时多余光标会自动收掉）
           mousedown(view2, e) {
             if (!(e.ctrlKey || e.metaKey) || e.button !== 0) return false;
             const pos = view2.posAtCoords({ left: e.clientX, top: e.clientY });
@@ -23169,23 +23201,21 @@
             return true;
           }
         },
-        // 打字同步
         handleTextInput(view2, from2, to, text2) {
+          if (composing) return false;
           if (!isOn(view2.state)) return false;
           return insertAll(view2, text2);
         },
         handleKeyDown(view2, e) {
-          if (!isOn(view2.state)) {
-            if (e.key === "Escape") return false;
-            return false;
-          }
+          if (!isOn(view2.state)) return false;
+          if (composing) return false;
           if (e.key === "Escape") {
             clearCursors(view2);
             return true;
           }
           if (e.key === "Backspace") return deleteAll(view2, -1);
           if (e.key === "Delete") return deleteAll(view2, 1);
-          if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey) return insertAll(view2, "\n");
+          if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey) return enterAll(view2);
           return false;
         }
       }
@@ -24827,7 +24857,8 @@
     multicursor: {
       ranges: () => extraRanges(view.state).slice(),
       add: (pos) => addCursor(view, pos),
-      clear: () => clearCursors(view)
+      clear: () => clearCursors(view),
+      composing: () => isComposing()
     },
     nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
     // 排查用：暴露 prosemirror-tables 的几个定位工具

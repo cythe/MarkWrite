@@ -22,7 +22,7 @@ import { schema, isTask } from './schema.js';
 import { parseMarkdown, serializeMarkdown, renderTableHTML, IND } from './md.js';
 import { installContextMenu, showTablePicker } from './contextmenu.js';
 import { installWikiAutocomplete, setWikiCandidates } from './wikiauto.js';
-import { multiCursorPlugin, addCursor, clearCursors, extraRanges } from './multicursor.js';
+import { multiCursorPlugin, addCursor, clearCursors, extraRanges, isComposing } from './multicursor.js';
 
 const editorEl = document.getElementById('editor');
 const S = {
@@ -1761,6 +1761,7 @@ window.MW = {
     ranges: () => extraRanges(view.state).slice(),
     add: (pos) => addCursor(view, pos),
     clear: () => clearCursors(view),
+    composing: () => isComposing(),
   },
   nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
   // 排查用：暴露 prosemirror-tables 的几个定位工具
