@@ -2131,6 +2131,7 @@ public partial class MainWindow : Window
         FileTree.ItemsSource = new[] { node };
         RefreshWikiCandidates();
         PrewarmSearchCache(root);
+        StartWatchingFolder(root);   // 外部增删改名（含从系统回收站恢复）自动刷新树
     }
 
     /// <summary>后台把目录里的笔记读进 TextCache：这样第一次搜也不用等冷盘</summary>

@@ -416,10 +416,33 @@ public partial class MainWindow
     {
         var root = _folderRoot;
         if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) return;
+
+        // 外部变化触发的刷新很频繁（每次保存都会来一次），要保住用户展开的目录，
+        // 否则一保存树就全收起来了。
+        var expanded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var top in FileTree.ItemsSource as IEnumerable<FileNode> ?? Array.Empty<FileNode>())
+            CollectExpanded(top, expanded);
+
         var active = _current?.FilePath;
         _activeNode = null;
         LoadFolder(root!);
+
+        foreach (var top in FileTree.ItemsSource as IEnumerable<FileNode> ?? Array.Empty<FileNode>())
+            ApplyExpanded(top, expanded);
+
         if (!string.IsNullOrEmpty(active)) SelectFileInTree(active!);
+    }
+
+    private static void CollectExpanded(FileNode node, HashSet<string> set)
+    {
+        if (node.IsDir && node.IsExpanded && !string.IsNullOrEmpty(node.Path)) set.Add(node.Path!);
+        foreach (var c in node.Children) CollectExpanded(c, set);
+    }
+
+    private static void ApplyExpanded(FileNode node, HashSet<string> set)
+    {
+        if (node.IsDir && !string.IsNullOrEmpty(node.Path)) node.IsExpanded = set.Contains(node.Path!);
+        foreach (var c in node.Children) ApplyExpanded(c, set);
     }
 
     /* ---------------- 通用输入框（新建/重命名用） ---------------- */
