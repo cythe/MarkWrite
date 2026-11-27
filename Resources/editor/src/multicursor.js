@@ -139,7 +139,10 @@ export function multiCursorPlugin() {
     // 中文输入法：必须用 capture 阶段的原生监听，否则上屏文字会走 handleTextInput 跑到每个光标上
     view(view) {
       const onStart = () => { composing = { pos: view.state.selection.from }; };
-      const onEnd = () => { composing = null; schedule(); };
+      // 不能在 capture 阶段立刻清掉 composing：Chromium 的顺序是 compositionend → input（上屏文字），
+      // 这中间 PM 还可能调 handleTextInput。一旦此时认为「不在组词」，上屏文字就会被当成普通输入
+      // 插到每个光标上，同时把组词中的拼音提前落成正文 —— 就是「wo'men我们」。
+      const onEnd = () => { setTimeout(() => { composing = null; schedule(); }, 0); };
       view.dom.addEventListener('compositionstart', onStart, true);
       view.dom.addEventListener('compositionend', onEnd, true);
 

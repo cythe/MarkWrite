@@ -23149,8 +23149,10 @@
           composing = { pos: view2.state.selection.from };
         };
         const onEnd = () => {
-          composing = null;
-          schedule();
+          setTimeout(() => {
+            composing = null;
+            schedule();
+          }, 0);
         };
         view2.dom.addEventListener("compositionstart", onStart, true);
         view2.dom.addEventListener("compositionend", onEnd, true);
