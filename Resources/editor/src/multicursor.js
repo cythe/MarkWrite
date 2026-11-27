@@ -180,7 +180,9 @@ export function multiCursorPlugin() {
     },
 
     props: {
-      decorations: (state) => buildDecorations(state),
+      // composition 期间不挂任何装饰：往里插 widget/inline decoration 会让浏览器重排正在
+      // 组词的那段 DOM，输入法就会把拼音当正文再插一遍（表现成「wo'men我们」）。
+      decorations: (state) => (composing ? DecorationSet.empty : buildDecorations(state)),
 
       handleDOMEvents: {
         // Ctrl/Cmd + 左键加光标（普通点击交给 PM 自己，换选区时多余光标会自动收掉）
