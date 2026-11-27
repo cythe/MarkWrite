@@ -190,22 +190,32 @@ public partial class MainWindow
         var p = n.Path;
         if (string.IsNullOrEmpty(p)) return;
         var kind = n.IsDir ? "文件夹" : "文件";
-        var pick = AskDialog("删除" + kind,
-            $"确定删除这个{kind}？" + Environment.NewLine + Environment.NewLine + n.Name +
-            Environment.NewLine + Environment.NewLine + "（删除后不进回收站，无法恢复）",
-            new[] { "取消", "删除" }, defaultIndex: 0, cancelIndex: 0);
+        var pick = AskDialog("移到回收站",
+            $"把{kind}「{n.Name}」移到 Windows 回收站？" + Environment.NewLine + Environment.NewLine + p +
+            Environment.NewLine + Environment.NewLine + "之后可以在系统回收站里还原（桌面、任何盘都能用）。",
+            new[] { "取消", "移到回收站" }, defaultIndex: 0, cancelIndex: 0);
         if (pick != 1) return;
         try
         {
-            if (n.IsDir) Directory.Delete(p!, true);
-            else File.Delete(p!);
+            var (ok, err) = ShellRecycle.MoveToRecycleBin(new[] { p! });
+            if (!ok)
+            {
+                var forced = AskDialog("没能移到回收站",
+                    "Windows 回收站拒绝了这次删除：" + (err ?? "未知原因") + Environment.NewLine + Environment.NewLine +
+                    "（只读、被占用、或者文件太大超过了回收站配额。）" + Environment.NewLine + Environment.NewLine +
+                    "要直接永久删除吗？",
+                    new[] { "取消", "永久删除" }, defaultIndex: 0, cancelIndex: 0);
+                if (forced != 1) return;
+                if (n.IsDir) Directory.Delete(p!, true);
+                else File.Delete(p!);
+            }
 
             // 这个文件如果开着，把标签的连接断掉（内容还在，另存为可以救回来）
             var tab = _tabs.FirstOrDefault(t => string.Equals(t.FilePath, p, StringComparison.OrdinalIgnoreCase));
             if (tab != null) { tab.FilePath = null; tab.Dirty = true; }
 
             ReloadTree();
-            Toast($"已删除{kind}");
+            Toast(ok ? "已移入系统回收站" : $"已永久删除{kind}");
         }
         catch (Exception ex) { Toast("删除失败：" + ex.Message); }
     }

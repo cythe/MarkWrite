@@ -85,6 +85,8 @@ public partial class MainWindow : Window
         // 启动时要打开的文档放到后台做；如果这期间用户已经自己打开了别的文件，
         // 就不要再把界面抢回启动文件（之前"选了另一个文件，打开的却是 try-now.md"
         // 就是这个竞态：启动的 OpenPathAsync 比用户的操作后完成）
+
+
         if (_startupFile != null) _ = OpenStartupFileAsync(_startupFile);
         else _ = RestoreSessionAsync();
     }
@@ -2222,6 +2224,7 @@ public partial class MainWindow : Window
             MI("另存为…", "Ctrl+Shift+S", () => _ = SaveCurrentAsync(true)),
             MI("重新载入（丢弃本地修改）", null, () => _ = ReloadCurrentAsync()),
             MI("历史版本…", null, ShowHistory),
+            MI("打开系统回收站", null, ShellRecycle.OpenRecycleBin),
             MI("在外部程序中打开…", null, () => OpenExternally()),
             new Separator(),
             Group("导出",
