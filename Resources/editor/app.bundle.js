@@ -23048,6 +23048,150 @@
     return plugin;
   }
 
+  // Resources/editor/src/multicursor.js
+  init_dist4();
+  init_dist5();
+  init_schema();
+  var mcKey = new PluginKey("multicursor");
+  var isOn = (state) => (mcKey.getState(state)?.ranges?.length ?? 0) > 0;
+  var extraRanges = (state) => mcKey.getState(state)?.ranges ?? [];
+  function mapRanges2(tr, ranges) {
+    const out = [];
+    for (const r of ranges) {
+      const from2 = tr.mapping.map(r.from, r.from === r.to ? 1 : -1);
+      const to = r.from === r.to ? from2 : tr.mapping.map(r.to, 1);
+      if (from2 > tr.doc.content.size || to > tr.doc.content.size || from2 > to) continue;
+      if (out.some((o) => o.from === from2 && o.to === to)) continue;
+      out.push({ from: from2, to });
+    }
+    return out;
+  }
+  function editAll(view2, build) {
+    const { state } = view2;
+    const extras = extraRanges(state);
+    if (extras.length === 0) return false;
+    const targets = [{ from: state.selection.from, to: state.selection.to, main: true }].concat(extras.map((r) => ({ from: r.from, to: r.to, main: false }))).sort((a, b) => b.from - a.from);
+    let tr = state.tr;
+    for (const t of targets) {
+      const before = tr.doc.content.size;
+      if (t.from > before || t.to > before) continue;
+      tr = build(tr, t);
+    }
+    const cursorPos = tr.mapping.map(state.selection.from, 1);
+    const sel = TextSelection.create(tr.doc, Math.min(cursorPos, tr.doc.content.size - 1));
+    tr = tr.setSelection(sel);
+    view2.dispatch(tr);
+    return true;
+  }
+  function insertAll(view2, text2) {
+    if (!isOn(view2.state)) return false;
+    return editAll(view2, (tr, t) => tr.replaceWith(t.from, t.to, text2.length ? schema2.text(text2) : []));
+  }
+  function deleteAll(view2, dir) {
+    if (!isOn(view2.state)) return false;
+    return editAll(view2, (tr, t) => {
+      if (t.from !== t.to) return tr.delete(t.from, t.to);
+      const $pos = tr.doc.resolve(t.from);
+      if (dir < 0) {
+        if ($pos.parentOffset === 0) return tr;
+        return tr.delete(t.from - 1, t.from);
+      }
+      if ($pos.parentOffset >= $pos.parent.content.size) return tr;
+      return tr.delete(t.from, t.from + 1);
+    });
+  }
+  function buildDecorations(state) {
+    const extras = extraRanges(state);
+    if (extras.length === 0) return DecorationSet.empty;
+    const decos = [];
+    for (const r of extras) {
+      if (r.from !== r.to) {
+        decos.push(Decoration.inline(r.from, r.to, { class: "mc-selection" }));
+        decos.push(Decoration.widget(r.to, caretNode(), { side: 1 }));
+      } else {
+        decos.push(Decoration.widget(r.from, caretNode(), { side: 1 }));
+      }
+    }
+    return DecorationSet.create(state.doc, decos);
+  }
+  function caretNode() {
+    const el = document.createElement("span");
+    el.className = "mc-caret";
+    return el;
+  }
+  function toggleCursor(view2, pos) {
+    const extras = extraRanges(view2.state).slice();
+    const idx = extras.findIndex((r) => r.from === pos && r.to === pos);
+    if (idx >= 0) extras.splice(idx, 1);
+    else if (pos !== view2.state.selection.from || view2.state.selection.to !== pos) extras.push({ from: pos, to: pos });
+    const tr = view2.state.tr;
+    tr.setMeta(mcKey, { ranges: extras });
+    view2.dispatch(tr);
+    return true;
+  }
+  function addCursor(view2, pos) {
+    return toggleCursor(view2, pos);
+  }
+  function clearCursors(view2) {
+    if (!isOn(view2.state)) return false;
+    const tr = view2.state.tr;
+    tr.setMeta(mcKey, { ranges: [] });
+    view2.dispatch(tr);
+    return true;
+  }
+  function multiCursorPlugin() {
+    return new Plugin({
+      key: mcKey,
+      state: {
+        init: () => ({ ranges: [] }),
+        apply(tr, prev, oldState, newState) {
+          const meta = tr.getMeta(mcKey);
+          let ranges = meta?.ranges ?? prev.ranges;
+          if (meta && Array.isArray(meta.ranges)) return { ranges: meta.ranges };
+          ranges = mapRanges2(tr, prev.ranges);
+          if (!tr.docChanged && !newState.selection.eq(oldState.selection) && ranges.length) {
+            ranges = ranges.filter((r) => r.from !== newState.selection.from || r.to !== newState.selection.to);
+          }
+          return { ranges };
+        }
+      },
+      props: {
+        decorations: (state) => buildDecorations(state),
+        handleDOMEvents: {
+          // Ctrl/Cmd + 左键加光标；点空白或普通点击时收掉（普通点击交给 PM 自己）
+          mousedown(view2, e) {
+            if (!(e.ctrlKey || e.metaKey) || e.button !== 0) return false;
+            const pos = view2.posAtCoords({ left: e.clientX, top: e.clientY });
+            if (!pos) return false;
+            e.preventDefault();
+            toggleCursor(view2, pos.pos);
+            view2.focus();
+            return true;
+          }
+        },
+        // 打字同步
+        handleTextInput(view2, from2, to, text2) {
+          if (!isOn(view2.state)) return false;
+          return insertAll(view2, text2);
+        },
+        handleKeyDown(view2, e) {
+          if (!isOn(view2.state)) {
+            if (e.key === "Escape") return false;
+            return false;
+          }
+          if (e.key === "Escape") {
+            clearCursors(view2);
+            return true;
+          }
+          if (e.key === "Backspace") return deleteAll(view2, -1);
+          if (e.key === "Delete") return deleteAll(view2, 1);
+          if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey) return insertAll(view2, "\n");
+          return false;
+        }
+      }
+    });
+  }
+
   // Resources/editor/src/main.js
   var editorEl = document.getElementById("editor");
   var S = {
@@ -23399,6 +23543,7 @@
       }
     });
     return [
+      multiCursorPlugin(),
       installWikiAutocomplete(),
       rules,
       keymap(keys2),
@@ -24679,6 +24824,11 @@
   blankClickToCaret();
   window.MW = {
     replaceInDoc,
+    multicursor: {
+      ranges: () => extraRanges(view.state).slice(),
+      add: (pos) => addCursor(view, pos),
+      clear: () => clearCursors(view)
+    },
     nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
     // 排查用：暴露 prosemirror-tables 的几个定位工具
     tables: { findTable, TableMap, isInTable, goToNextCell },

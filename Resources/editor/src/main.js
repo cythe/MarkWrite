@@ -22,6 +22,7 @@ import { schema, isTask } from './schema.js';
 import { parseMarkdown, serializeMarkdown, renderTableHTML, IND } from './md.js';
 import { installContextMenu, showTablePicker } from './contextmenu.js';
 import { installWikiAutocomplete, setWikiCandidates } from './wikiauto.js';
+import { multiCursorPlugin, addCursor, clearCursors, extraRanges } from './multicursor.js';
 
 const editorEl = document.getElementById('editor');
 const S = {
@@ -367,7 +368,7 @@ function buildPlugins() {
 
   // installWikiAutocomplete 必须在最前面：候选面板打开时 Enter/Tab 要先被它吃掉，
   // 排在 keymap 后面的话回车会先被"拆块"处理，双链插不进去
-  return [installWikiAutocomplete(), rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge, markSrcPlugin(), findDecoPlugin,
+  return [multiCursorPlugin(), installWikiAutocomplete(), rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge, markSrcPlugin(), findDecoPlugin,
     tableArrowsPlugin, tableEditing()];
 }
 
@@ -1756,6 +1757,11 @@ blankClickToCaret();
 
 window.MW = {
   replaceInDoc,
+  multicursor: {
+    ranges: () => extraRanges(view.state).slice(),
+    add: (pos) => addCursor(view, pos),
+    clear: () => clearCursors(view),
+  },
   nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
   // 排查用：暴露 prosemirror-tables 的几个定位工具
   tables: { findTable, TableMap, isInTable, goToNextCell },
