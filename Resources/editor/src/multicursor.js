@@ -22,6 +22,35 @@ export const isComposing = () => !!composing;
 const isOn = (state) => (mcKey.getState(state)?.ranges?.length ?? 0) > 0;
 export const extraRanges = (state) => mcKey.getState(state)?.ranges ?? [];
 
+/**
+ * 这次 composition 到底往主光标里插了什么：拿「组词前」和「上屏后」的同一段文字对比，
+ * 去掉公共前后缀，剩下的就是新上屏的文字（拼音半成品已被替换掉，不会算进来）。
+ */
+function diffInserted(before, after) {
+  if (!after || after === before) return '';
+  let i = 0;
+  while (i < before.length && i < after.length && before[i] === after[i]) i++;
+  let j = 0;
+  while (j < before.length - i && j < after.length - i &&
+         before[before.length - 1 - j] === after[after.length - 1 - j]) j++;
+  return after.slice(i, after.length - j);
+}
+
+/** 只往额外光标插入文字（主光标已经由输入法写好了） */
+export function insertIntoCursors(view, text) {
+  const extras = extraRanges(view.state);
+  if (extras.length === 0 || !text) return false;
+  const targets = extras.slice().sort((a, b) => b.from - a.from);
+  let tr = view.state.tr;
+  for (const t of targets) {
+    if (t.from > tr.doc.content.size) continue;
+    if (t.from !== t.to) tr = tr.delete(t.from, t.to);
+    tr = tr.insertText(text, t.from);
+  }
+  view.dispatch(tr);
+  return true;
+}
+
 /** 把额外光标映射过事务（前面的编辑会让位置漂移） */
 function mapRanges(tr, ranges) {
   const out = [];
@@ -138,11 +167,25 @@ export function multiCursorPlugin() {
 
     // 中文输入法：必须用 capture 阶段的原生监听，否则上屏文字会走 handleTextInput 跑到每个光标上
     view(view) {
-      const onStart = () => { composing = { pos: view.state.selection.from }; };
+      const blockText = () => {
+        try { return view.state.selection.$from.parent.textContent; } catch { return ''; }
+      };
+      const onStart = () => { composing = { pos: view.state.selection.from, before: blockText() }; };
       // 不能在 capture 阶段立刻清掉 composing：Chromium 的顺序是 compositionend → input（上屏文字），
       // 这中间 PM 还可能调 handleTextInput。一旦此时认为「不在组词」，上屏文字就会被当成普通输入
       // 插到每个光标上，同时把组词中的拼音提前落成正文 —— 就是「wo'men我们」。
-      const onEnd = () => { setTimeout(() => { composing = null; schedule(); }, 0); };
+      const onEnd = () => {
+        const before = composing?.before ?? null;
+        // 先让 PM 把上屏文字替换进文档，再补到其它光标（早一步就会出现「wo'men我们」）
+        setTimeout(() => {
+          composing = null;
+          if (before != null && isOn(view.state)) {
+            const text = diffInserted(before, blockText());
+            if (text) insertIntoCursors(view, text);
+          }
+          schedule();
+        }, 0);
+      };
       view.dom.addEventListener('compositionstart', onStart, true);
       view.dom.addEventListener('compositionend', onEnd, true);
 

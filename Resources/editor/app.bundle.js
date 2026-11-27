@@ -23056,6 +23056,27 @@
   var isComposing = () => !!composing;
   var isOn = (state) => (mcKey.getState(state)?.ranges?.length ?? 0) > 0;
   var extraRanges = (state) => mcKey.getState(state)?.ranges ?? [];
+  function diffInserted(before, after) {
+    if (!after || after === before) return "";
+    let i = 0;
+    while (i < before.length && i < after.length && before[i] === after[i]) i++;
+    let j = 0;
+    while (j < before.length - i && j < after.length - i && before[before.length - 1 - j] === after[after.length - 1 - j]) j++;
+    return after.slice(i, after.length - j);
+  }
+  function insertIntoCursors(view2, text2) {
+    const extras = extraRanges(view2.state);
+    if (extras.length === 0 || !text2) return false;
+    const targets = extras.slice().sort((a, b) => b.from - a.from);
+    let tr = view2.state.tr;
+    for (const t of targets) {
+      if (t.from > tr.doc.content.size) continue;
+      if (t.from !== t.to) tr = tr.delete(t.from, t.to);
+      tr = tr.insertText(text2, t.from);
+    }
+    view2.dispatch(tr);
+    return true;
+  }
   function mapRanges2(tr, ranges) {
     const out = [];
     for (const r of ranges) {
@@ -23145,12 +23166,24 @@
       },
       // 中文输入法：必须用 capture 阶段的原生监听，否则上屏文字会走 handleTextInput 跑到每个光标上
       view(view2) {
+        const blockText = () => {
+          try {
+            return view2.state.selection.$from.parent.textContent;
+          } catch {
+            return "";
+          }
+        };
         const onStart = () => {
-          composing = { pos: view2.state.selection.from };
+          composing = { pos: view2.state.selection.from, before: blockText() };
         };
         const onEnd = () => {
+          const before = composing?.before ?? null;
           setTimeout(() => {
             composing = null;
+            if (before != null && isOn(view2.state)) {
+              const text2 = diffInserted(before, blockText());
+              if (text2) insertIntoCursors(view2, text2);
+            }
             schedule();
           }, 0);
         };
