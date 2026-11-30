@@ -235,7 +235,7 @@ public partial class MainWindow
         form.Children.Add(histBox);
         form.Children.Add(new TextBlock
         {
-            Text = "历史快照位置：" + (Path.Combine("<笔记所在目录>", ".history")),
+            Text = "历史快照位置：data/history/（跟着程序目录走，不再放进笔记目录）",
             FontSize = 11,
             Foreground = mutedBrush,
             Margin = new Thickness(0, 6, 0, 0),
@@ -323,63 +323,8 @@ public partial class MainWindow
             FontSize = 12.5,
             Margin = new Thickness(0, 0, 0, 6),
         };
-        var modeFixed = new RadioButton
-        {
-            Content = "保存到固定目录",
-            IsChecked = _settings.ImageStoreMode == "fixed",
-            Foreground = fgBrush,
-            FontSize = 12.5,
-            Margin = new Thickness(0, 0, 0, 8),
-        };
         form.Children.Add(modeAssets);
         form.Children.Add(modeDoc);
-        form.Children.Add(modeFixed);
-
-        var fixedRow = new Grid { Margin = new Thickness(20, 0, 0, 0) };
-        fixedRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        fixedRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var fixedBox = new TextBox
-        {
-            Text = _settings.ImageFixedPath ?? "",
-            IsEnabled = _settings.ImageStoreMode == "fixed",
-            FontSize = 12.5,
-            Padding = new Thickness(6, 5, 6, 5),
-            BorderBrush = lineBrush,
-            Background = subBrush,
-            Foreground = fgBrush,
-            CaretBrush = fgBrush,
-        };
-        var browse = new Button
-        {
-            Content = "浏览…",
-            Height = 28,
-            Padding = new Thickness(12, 0, 12, 0),
-            Margin = new Thickness(8, 0, 0, 0),
-            IsEnabled = _settings.ImageStoreMode == "fixed",
-            Style = (Style)FindResource("SideTab"),
-        };
-        Grid.SetColumn(fixedBox, 0);
-        Grid.SetColumn(browse, 1);
-        fixedRow.Children.Add(fixedBox);
-        fixedRow.Children.Add(browse);
-        form.Children.Add(fixedRow);
-
-        void SyncFixedEnabled()
-        {
-            var on = modeFixed.IsChecked == true;
-            fixedBox.IsEnabled = on;
-            browse.IsEnabled = on;
-        }
-        modeAssets.Checked += (_, _) => SyncFixedEnabled();
-        modeDoc.Checked += (_, _) => SyncFixedEnabled();
-        modeFixed.Checked += (_, _) => SyncFixedEnabled();
-
-        browse.Click += (_, _) =>
-        {
-            var dlg = new OpenFolderDialog { Title = "选择图片存放目录" };
-            if (Directory.Exists(fixedBox.Text)) dlg.InitialDirectory = fixedBox.Text;
-            if (dlg.ShowDialog() == true) fixedBox.Text = dlg.FolderName;
-        };
 
         // ---- 底部 ----
         var footer = new StackPanel
@@ -420,9 +365,7 @@ public partial class MainWindow
         {
             if (int.TryParse(fontBox.Text.Trim(), out var fs)) _settings.FontSize = Math.Clamp(fs, 12, 26);
             if (int.TryParse(histBox.Text.Trim(), out var hk)) _settings.HistoryKeep = Math.Max(0, hk);
-            _settings.ImageStoreMode = modeDoc.IsChecked == true ? "doc-assets"
-                : modeFixed.IsChecked == true ? "fixed" : "assets";
-            _settings.ImageFixedPath = string.IsNullOrWhiteSpace(fixedBox.Text) ? null : fixedBox.Text.Trim();
+            _settings.ImageStoreMode = modeDoc.IsChecked == true ? "doc-assets" : "assets";
             _settings.Save();
             SendPrefs();
             UpdateChrome();

@@ -4,30 +4,22 @@ using System.IO;
 namespace MarkWrite.Services;
 
 /// <summary>
-/// 图片落盘位置。三种模式：
-///   assets       → 文档旁的 assets/（默认，和以前一致）
-///   doc-assets   → 文档旁的「&lt;文件名&gt;.assets/」，一篇文档一个目录，便于整体搬走
-///   fixed        → 用户指定的固定目录
-/// 返回的 Relative（用于 markdown 链接）优先是相对文档目录的路径；
-/// 固定目录不在文档目录下时退回绝对路径。
+/// 图片落盘位置。两种模式：
+///   assets       → 文档旁的 assets/（多篇笔记共用，默认）
+///   doc-assets   → 文档旁的「&lt;文件名&gt;.assets/」，一篇一个目录，便于整篇搬走
+/// 链接一律是相对文档目录的路径 —— 便携版不写绝对路径，整个目录拷走还能用。
+/// 老配置里的 "fixed" 现在按 assets 处理（自定义目录随便携化取消）。
 /// </summary>
 public static class ImageStore
 {
     public static (string Dir, string Prefix) Resolve(string? notePath, string? docDir,
-        string mode, string? fixedPath, string noteName)
+        string mode, string noteName)
     {
         var dir = !string.IsNullOrEmpty(docDir)
             ? docDir
             : (notePath != null ? (Path.GetDirectoryName(notePath) ?? "") : "");
         if (string.IsNullOrEmpty(dir))
             dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "MarkWrite");
-
-        if (mode == "fixed" && !string.IsNullOrWhiteSpace(fixedPath) && Directory.Exists(fixedPath))
-        {
-            var abs = Path.GetFullPath(fixedPath);
-            var prefix = RelativePrefix(dir, abs);
-            return (abs, prefix);
-        }
 
         if (mode == "doc-assets")
         {

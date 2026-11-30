@@ -39,17 +39,14 @@ public class AppSettings
 
     /// <summary>图片存放方式：assets（默认）/ doc-assets（文件名.assets）/ fixed（固定目录）</summary>
     public string ImageStoreMode { get; set; } = "assets";
-    /// <summary>固定图片目录（ImageStoreMode == "fixed" 时用）</summary>
-    public string? ImageFixedPath { get; set; }
 
     /// <summary>上次退出时开着哪些文件（按标签顺序），启动时恢复</summary>
     public List<string> LastOpenFiles { get; set; } = new();
     /// <summary>上次退出时激活的是第几个标签</summary>
     public int LastActiveIndex { get; set; }
 
-    private static string Dir => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MarkWrite");
-    private static string FilePath => Path.Combine(Dir, "settings.json");
+    private static string Dir => AppPaths.Setting;
+    private static string FilePath => AppPaths.SettingsFile;
 
     public static AppSettings Load()
     {
@@ -63,7 +60,11 @@ public class AppSettings
             }
         }
         catch { /* 配置损坏则用默认值 */ }
-        return new AppSettings();
+
+        // 第一次运行就把默认配置落盘，用户能看见 data/setting 里有什么
+        var fresh = new AppSettings();
+        try { if (!File.Exists(FilePath)) fresh.Save(); } catch { }
+        return fresh;
     }
 
     public void Save()

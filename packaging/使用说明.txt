@@ -1,7 +1,9 @@
 MarkWrite 绿色版（portable）
 ============================
 
-这是一个免安装版本：解压到任意文件夹就能用，删文件夹就等于卸载（先跑一次 uninstall.cmd）。
+这是一个真正便携的免安装版本：解压到任意文件夹（U 盘也行）就能用，
+所有设置、历史版本、缓存、模板和你的笔记都在这一个文件夹里。
+整个文件夹拷走就是搬家，删掉文件夹就是卸载（先跑一次 uninstall.cmd）。
 
 第一次使用
 ----------
@@ -19,22 +21,36 @@ MarkWrite 绿色版（portable）
       或者：设置 → 应用 → 默认应用 → 按文件类型选择默认值 → .md → MarkWrite。
 
       （不设默认也能用：以后右键 .md → 打开方式 里就能看到 MarkWrite。）
+      （这是唯一会写到程序目录外面的东西：一条 HKCU 文件关联。）
+
+程序会在自己旁边建一个 data 文件夹，结构是这样：
+
+   data\notes\      默认笔记目录（第一次启动自动建，也可以换成你自己的文件夹）
+   data\setting\    settings.json（主题、字体、键位）、templates\ 模板
+   data\history\    每个笔记的历史版本快照
+   data\cache\      WebView2 缓存、文件锁（删掉不影响内容）
+   data\logs\       mw-debug.log / mw-crash.log
+   data\temp\       崩溃恢复用的临时快照
+
+data\notes 只是默认起点。你自己的笔记库放在哪里都行（比如 D:\notes 用 git 管），
+在程序里"打开文件夹"指过去就行；偶尔打开的桌面文件也不会被搬进来。
 
 卸载 / 搬走
 -----------
 
-- 只是不用了：双击 uninstall.cmd 撤销文件关联，然后删掉整个文件夹。
+- 只是不用了：双击 uninstall.cmd 撤销文件关联，然后删掉整个文件夹
+  （data 也跟着没了；想留笔记先把 data\notes 拷出来）。
   如果你之前把 .md 的默认程序设成了 MarkWrite，脚本会顺手把这个默认设置复位，
   不会留下"双击 .md 没反应"的残留。
 
-- 想搬到别的路径：先 uninstall.cmd，移动文件夹后重新 install.cmd
-  （登记里存的是 exe 的绝对路径）。
+- 想搬走 / 换台电脑：整个文件夹直接拷走就行，U 盘拔走插到别的机器照样用。
+  只有一处例外：文件关联里存的是 exe 的绝对路径，换了位置要重新跑一次 install.cmd。
 
 其他说明
 --------
 
-- 配置、打开过的文件列表、WebView2 缓存在 %LOCALAPPDATA%\MarkWrite，
-  不在程序目录里；删文件夹不会清掉它们，要清可以手动删那个目录。
+- 程序目录不可写时（比如装在 C:\Program Files 又没有权限），会自动退回
+  %LOCALAPPDATA%\MarkWrite —— 便携是默认，不是硬要求。
 
 - 运行需要 .NET 10 桌面运行时；WebView2 运行时 Win10/11 一般自带。
   如果双击提示缺运行时，装一下 .NET Desktop Runtime 10 即可。

@@ -25,9 +25,7 @@ public sealed class RecoveryEntry
 /// </summary>
 public sealed class RecoveryStore
 {
-    private readonly string _dir = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "MarkWrite", "recovery");
+    private readonly string _dir = AppPaths.Recovery;
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {

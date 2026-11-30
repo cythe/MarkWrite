@@ -26,9 +26,23 @@ public static class HistoryStore
 
     private static string DirOf(string notePath) => Path.GetDirectoryName(notePath) ?? "";
 
-    /// <summary>新快照写这里：笔记旁边</summary>
+    /// <summary>新快照写这里：data\history\<目录哈希>\（不再在笔记旁边建 .history）</summary>
     private static string RootFor(string notePath)
-        => Path.Combine(DirOf(notePath), DirName);
+    {
+        var dir = DirOf(notePath);
+        if (string.IsNullOrEmpty(dir)) return Path.Combine(AppPaths.History, "_");
+        try
+        {
+            var hash = System.Security.Cryptography.SHA1.HashData(
+                Encoding.UTF8.GetBytes(Path.GetFullPath(dir).ToLowerInvariant()));
+            return Path.Combine(AppPaths.History, Convert.ToHexString(hash, 0, 6));
+        }
+        catch
+        {
+            return Path.Combine(AppPaths.History, "_");
+        }
+    }
+
 
     /// <summary>老版本的位置（只在读取时兼容）</summary>
     private static string LegacyRootFor(string notePath, string? folderRoot)
@@ -90,6 +104,8 @@ public static class HistoryStore
         if (string.IsNullOrEmpty(notePath)) return list;
 
         Collect(RootFor(notePath), list);
+        // 兼容：笔记旁边的 .history（老位置）
+        Collect(Path.Combine(DirOf(notePath), DirName), list);
         var legacy = LegacyRootFor(notePath, folderRoot);
         if (!string.IsNullOrEmpty(legacy)) Collect(legacy, list);
 

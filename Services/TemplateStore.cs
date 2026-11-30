@@ -20,8 +20,7 @@ public static partial class TemplateStore
     [GeneratedRegex(@"\{\{\s*(?<name>[a-zA-Z]+)\s*(?::(?<fmt>[^}]+))?\s*\}\}")]
     private static partial Regex VarRegex();
 
-    public static string Dir =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MarkWrite", "templates");
+    public static string Dir => AppPaths.Templates;
 
     private static readonly (string Id, string Title, string Desc, string Body)[] Builtins =
     {

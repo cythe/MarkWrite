@@ -18,6 +18,13 @@
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
   </ItemGroup>
 
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <!-- 发布包瘦身：不要 pdb，也不要依赖库的 .xml 文档 -->
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <AllowedReferenceRelatedFileExtensions>none</AllowedReferenceRelatedFileExtensions>
+  </PropertyGroup>
+
   <ItemGroup>
     <None Update="Resources\**\*" CopyToOutputDirectory="PreserveNewest" />
     <!-- 窗口左上角 / 任务栏 / alt-tab 用同一套图标 -->

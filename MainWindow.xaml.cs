@@ -71,6 +71,16 @@ public partial class MainWindow : Window
         ShowSideMode(_settings.SidebarMode);
         // F1 = 快捷键一览（WebView2 里按键先到页面，F1 不拦，会在窗口级别冒上来）
         HookCommandHotkeys();
+        // 便携版：没打开过文件夹就从 data/notes 起步（第一次运行自动建）
+        if (string.IsNullOrEmpty(_settings.LastFolder))
+        {
+            try
+            {
+                Directory.CreateDirectory(Services.AppPaths.Notes);
+                LoadFolder(Services.AppPaths.Notes);
+            }
+            catch { }
+        }
         PreviewKeyDown += (_, ke) =>
         {
             if (ke.Key == Key.F1) { ke.Handled = true; ShowShortcuts(); }
@@ -87,13 +97,22 @@ public partial class MainWindow : Window
         // 上次是不是异常退出？是的话问用户要不要恢复
         _ = CheckRecoveryAsync();
         // 第一次用：先把图片存哪儿定下来（后面基本不会动）
-        if (!_settings.FirstRunDone) ShowImageStorageFirstRun();
         // 启动时要打开的文档放到后台做；如果这期间用户已经自己打开了别的文件，
         // 就不要再把界面抢回启动文件（之前"选了另一个文件，打开的却是 try-now.md"
         // 就是这个竞态：启动的 OpenPathAsync 比用户的操作后完成）
-
         if (_startupFile != null) _ = OpenStartupFileAsync(_startupFile);
         else _ = RestoreSessionAsync();
+
+        // 首次运行的图片位置选择：等编辑器就绪、启动文档也加载完再弹，别把它挡在门外
+        if (!_settings.FirstRunDone) _ = ShowFirstRunAfterReadyAsync();
+    }
+
+    /// <summary>首次运行的图片位置选择：等页面 ready（启动文档加载完）再弹模态框</summary>
+    private async Task ShowFirstRunAfterReadyAsync()
+    {
+        for (var i = 0; i < 120 && !_ready; i++) await Task.Delay(50);   // 最多等 6 秒
+        await Task.Delay(300);                                           // 让 load 先落地
+        if (!_settings.FirstRunDone) ShowImageStorageFirstRun();
     }
 
     /* ===================== 自动快照 / 崩溃恢复 ===================== */
@@ -378,8 +397,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            var userData = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MarkWrite", "WebView2");
+            var userData = AppPaths.WebView2;
             Directory.CreateDirectory(userData);
             CleanupInstanceData(userData);
 
@@ -479,8 +497,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            File.AppendAllText(Path.Combine(Path.GetTempPath(), "mw-debug.log"),
-                DateTime.Now.ToString("HH:mm:ss.fff") + " " + msg + Environment.NewLine);
+            AppPaths.Log(msg);
         }
         catch { }
     }
@@ -775,7 +792,7 @@ public partial class MainWindow : Window
                 ? Path.GetFileNameWithoutExtension(_current.FilePath)
                 : "未命名";
             var (imgDir, prefix) = ImageStore.Resolve(_current?.FilePath, docDir,
-                _settings.ImageStoreMode, _settings.ImageFixedPath, noteName);
+                _settings.ImageStoreMode, noteName);
             Directory.CreateDirectory(imgDir);
 
             var name = "img_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + ".png";
@@ -808,7 +825,7 @@ public partial class MainWindow : Window
             ? Path.GetFileNameWithoutExtension(_current.FilePath)
             : "未命名";
         var (imgDir, prefix) = ImageStore.Resolve(_current?.FilePath, docDir,
-            _settings.ImageStoreMode, _settings.ImageFixedPath, noteName);
+            _settings.ImageStoreMode, noteName);
         Directory.CreateDirectory(imgDir);
 
         foreach (var f in dlg.FileNames)
@@ -1467,8 +1484,9 @@ public partial class MainWindow : Window
 
     private async Task OpenPathAsync(string path, int? startupSeq = null)
     {
-        // startupSeq：启动时那次打开，读文件期间如果用户已经自己切过标签，就不抢界面
-        if (startupSeq.HasValue && _switchSeq != startupSeq.Value) return;
+        // startupSeq：启动时那次打开。如果在这期间用户已经自己打开了别的文件，就不抢界面。
+        // （不能用 _switchSeq 比对：新建空白标签/欢迎页也会让它变，结果启动文件被悄悄丢掉）
+        if (startupSeq.HasValue && _tabs.Any(t => t.FilePath != null)) return;
         try { path = Path.GetFullPath(path); } catch { /* 路径非法则保持原样 */ }
         // 大小 / 二进制闸门：启动那次不弹框（免得一开机就顶个对话框），只记一句话
         if (!TryAcceptFile(path, startupSeq == null, out var why))

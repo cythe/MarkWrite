@@ -16,8 +16,7 @@ public static class FileLockStore
 {
     private static readonly Dictionary<string, FileStream> Held = new(StringComparer.OrdinalIgnoreCase);
 
-    public static string LockDir =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MarkWrite", "locks");
+    public static string LockDir => AppPaths.Locks;
 
     private static string InfoPath(string filePath) => Path.ChangeExtension(LockPath(filePath), ".info");
 
@@ -48,7 +47,7 @@ public static class FileLockStore
         }
         catch (Exception ex)
         {
-            try { File.AppendAllText(Path.Combine(Path.GetTempPath(), "mw-lockerr.log"), DateTime.Now + " 抢锁失败 " + ex.Message + "\n"); } catch { }
+            try { File.AppendAllText(Path.Combine(AppPaths.Logs, "mw-lockerr.log"), DateTime.Now + " 抢锁失败 " + ex.Message + "\n"); } catch { }
             return false;
         }
     }

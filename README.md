@@ -82,7 +82,7 @@ tests/
 
 ## 自动快照 / 崩溃恢复
 
-- 有未保存修改的标签，每 6 秒把内容写一份到 `%LOCALAPPDATA%\MarkWrite\recovery\<tabId>.json`
+- 有未保存修改的标签，每 6 秒把内容写一份到 `data\temp\recovery\<tabId>.json`
   （先写 `.tmp` 再替换，断电不会留下半截文件）。
 - 正常保存、关闭标签、选择“不保存退出”时，对应快照立刻删除。
 - 启动时若发现「快照内容 ≠ 磁盘内容」或文件已不在，弹「恢复未保存的文档」：
@@ -91,12 +91,12 @@ tests/
 
 ## 版本历史
 
-- 每次保存前，把磁盘上的旧内容存一份到 **笔记所在目录** 的 `.history/`：
-  `<笔记目录>/.history/<文件名>.<yyyyMMdd-HHmmss>.md`（老版按文件夹根目录写的快照仍会被列出）。
+- 每次保存前，把磁盘上的旧内容存一份到 `data\history\<目录哈希>\`：
+  `<文件名>.<yyyyMMdd-HHmmss>.md`（笔记旁边老的 `.history/` 只读兼容，不再往里写）。
 - 保留份数在「设置」里配（默认 30，0 = 不限）；内容没变不重复存；单份上限 8 MB。
 - 入口：文件菜单 → 「历史版本…」。列表第一条固定是「当前版本（磁盘上）」，点它回到最新；
   其余是磁盘快照，点一条载入编辑器（当作未保存改动，确认后 Ctrl+S）。
-- 搜索 / 反向链接 / [[ 补全 / 预热都会跳过 `.history/`。
+- 搜索 / 反向链接 / [[ 补全 / 预热都会跳过 `.history/` 和 `data\cache`。
 
 ## 设置
 
@@ -133,7 +133,7 @@ tests/
 
 ## 多窗口 / 跨进程冲突
 
-- 打开文件时先"占锁"：锁文件放在 `%LOCALAPPDATA%\MarkWrite\locks\<路径哈希>.lock`（独占打开），
+- 打开文件时先"占锁"：锁文件放在 `data\cache\locks\<路径哈希>.lock`（独占打开），
   旁边的 `.info` 记着 pid + 时间。不往笔记目录里放任何东西。
 - 同一个文件已经在另一个 MarkWrite 窗口里开着 → 弹「文件已在另一个窗口打开」，
   可选「取消」或「仍然打开」；提示里会写对方 pid 和时间。
@@ -146,7 +146,7 @@ tests/
 「文件 → 从模板新建…」（也能在命令面板搜「模板」）；设置里可以指定 **Ctrl+N 默认套哪个模板**。
 
 内置五套：空白 / 日记 / 会议记录 / 读书笔记 / 周报。自定义模板：把 `.md` 放进
-`%LOCALAPPDATA%\MarkWrite	emplates`（窗口里「打开模板文件夹」直达），列表会自动出现，
+`data\setting	emplates`（窗口里「打开模板文件夹」直达），列表会自动出现，
 文件名就是模板名。
 
 变量（新建时替换）：
@@ -260,8 +260,11 @@ dotnet publish -c Release -r win-x64 --self-contained false -o dist/MarkWrite-po
 - `Resources/editor/`：前端（app.bundle.js、vendor、styles.css、index.html），
   必须跟 exe 一起待在 exe 同级目录下，否则 WebView2 打不开
 - WebView2 Runtime：Win10/11 自带 Evergreen，一般不用管
-- 用户数据（配置、标签列表、WebView2 缓存）写在 `%LOCALAPPDATA%\MarkWrite`，
-  不落在程序目录，所以整个文件夹可以随便挪
+- **便携**：所有用户数据都在 exe 同级的 `data\` 下（`notes/ setting/ history/ cache/ logs/ temp/`），
+  不写 `%LOCALAPPDATA%`；整个文件夹拷到 U 盘就能在别的机器上用。唯一的外部写入是
+  `install.cmd` 登记的那条 HKCU 文件关联。exe 目录不可写时才退回 `%LOCALAPPDATA%\MarkWrite`。
+- 发布包瘦身：Release 不生成 pdb、不带依赖库的 `.xml`；`Resources/editor/vendor` 里
+  曾经误带了一份嵌套的 `vendor/vendor`（4.8 MB 重复），已删除。当前 91 个文件 / 7.7 MB。
 
 ## 文件关联（脚本，不用 installer）
 

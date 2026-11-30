@@ -88,47 +88,6 @@ public partial class MainWindow
         var mode = string.IsNullOrEmpty(_settings.ImageStoreMode) ? "assets" : _settings.ImageStoreMode;
         var optAssets = Opt("笔记旁边的 assets/（推荐：多篇笔记共用）", mode == "assets");
         var optDoc = Opt("笔记旁边的「笔记名.assets/」（一篇一个目录，便于整体搬走）", mode == "doc-assets");
-        var optFixed = Opt("固定目录（比如所有图片统一放一个文件夹）", mode == "fixed");
-
-        var row = new Grid { Margin = new Thickness(20, 0, 0, 0) };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var pathBox = new TextBox
-        {
-            Text = _settings.ImageFixedPath ?? "",
-            IsEnabled = mode == "fixed",
-            FontSize = 12.5,
-            Padding = new Thickness(6, 5, 6, 5),
-            BorderBrush = lineBrush,
-            Background = subBrush,
-            Foreground = fgBrush,
-            CaretBrush = fgBrush,
-        };
-        var browse = new Button
-        {
-            Content = "浏览…",
-            Height = 28,
-            Padding = new Thickness(12, 0, 12, 0),
-            Margin = new Thickness(8, 0, 0, 0),
-            IsEnabled = mode == "fixed",
-            Style = (Style)FindResource("SideTab"),
-        };
-        Grid.SetColumn(pathBox, 0);
-        Grid.SetColumn(browse, 1);
-        row.Children.Add(pathBox);
-        row.Children.Add(browse);
-        body.Children.Add(row);
-
-        optFixed.Checked += (_, _) => { pathBox.IsEnabled = true; browse.IsEnabled = true; };
-        optAssets.Checked += (_, _) => { pathBox.IsEnabled = false; browse.IsEnabled = false; };
-        optDoc.Checked += (_, _) => { pathBox.IsEnabled = false; browse.IsEnabled = false; };
-        browse.Click += (_, _) =>
-        {
-            var dlg = new OpenFolderDialog { Title = "选择图片存放目录" };
-            if (Directory.Exists(pathBox.Text)) dlg.InitialDirectory = pathBox.Text;
-            if (dlg.ShowDialog() == true) pathBox.Text = dlg.FolderName;
-        };
-
         Grid.SetRow(body, 1);
         root.Children.Add(body);
 
@@ -179,14 +138,7 @@ public partial class MainWindow
 
         ok.Click += (_, _) =>
         {
-            _settings.ImageStoreMode = optDoc.IsChecked == true ? "doc-assets"
-                : optFixed.IsChecked == true ? "fixed" : "assets";
-            _settings.ImageFixedPath = string.IsNullOrWhiteSpace(pathBox.Text) ? null : pathBox.Text.Trim();
-            if (_settings.ImageStoreMode == "fixed" && string.IsNullOrEmpty(_settings.ImageFixedPath))
-            {
-                Toast("选了固定目录但没指定路径，先用 assets/");
-                _settings.ImageStoreMode = "assets";
-            }
+            _settings.ImageStoreMode = optDoc.IsChecked == true ? "doc-assets" : "assets";
             _settings.FirstRunDone = true;
             _settings.Save();
             win.Close();
