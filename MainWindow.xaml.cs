@@ -545,6 +545,15 @@ public partial class MainWindow : Window
                     HandleChange(root);
                     break;
 
+                case "splitClose":
+                    _splitMode = "off";
+                    _splitOtherPath = null;
+                    break;
+
+                case "splitState":
+                    if (root.TryGetProperty("mode", out var sm)) _splitMode = sm.GetString() ?? "off";
+                    break;
+
                 case "replaceDone": {
                     var n = 0;
                     try { n = root.GetProperty("count").GetInt32(); } catch { }
@@ -1243,6 +1252,7 @@ public partial class MainWindow : Window
         RefreshWikiCandidates();
         Dispatcher.BeginInvoke(new Action(() => Web.Focus()));
         RefreshLinks(tab);
+        ReapplySplit();   // 分屏开着的话，把右侧内容跟当前标签对齐
     }
 
     private async Task<string> GetContentAsync()
@@ -2274,7 +2284,11 @@ public partial class MainWindow : Window
             new Separator(),
             MI("放大字号", null, () => ChangeFontSize(1)),
             MI("缩小字号", null, () => ChangeFontSize(-1)),
-            MI("重置字号", null, () => ChangeFontSize(0))));
+            MI("重置字号", null, () => ChangeFontSize(0)),
+            new Separator(),
+            MI("分屏：左右对照（同一文档）", null, SplitSameDoc),
+            MI("分屏：并排打开另一篇…", null, SplitOpenOther),
+            MI("分屏：关闭", null, SplitOff)));
 
         var themeMenu = new MenuItem { Header = "主题" };
         foreach (var name in ThemePalette.Names)

@@ -54,6 +54,9 @@ public partial class MainWindow
             new("view.outline", "侧栏：大纲", "视图", null, "cebian dagang sidebar outline", "host", () => ShowSideMode("outline"), true),
             new("view.links", "侧栏：链接", "视图", null, "cebian lianjie sidebar links", "host", () => ShowSideMode("links"), true),
             new("view.sidebar", "显示 / 隐藏侧栏", "视图", null, "cebian sidebar", "host", () => { ApplySidebarVisibility(!_settings.SidebarVisible); _settings.Save(); }, true),
+            new("view.splitSame", "分屏：左右对照（同一文档）", "视图", null, "fenping split same duizhao", "host", SplitSameDoc, true),
+            new("view.splitOther", "分屏：并排打开另一篇…", "视图", null, "fenping split other bingpai", "host", SplitOpenOther, true),
+            new("view.splitOff", "分屏：关闭", "视图", null, "fenping split close off", "host", SplitOff, true),
             new("view.sourceToggle", "源码视图开关", "视图", null, "yuanyuan source", "host", () => Send(new { cmd = "toggleSource" }), false),
 
             // ---- 段落 / 格式（插入类，走面板）----

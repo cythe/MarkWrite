@@ -24597,6 +24597,7 @@
       view.updateState(next);
       if (tr.docChanged || tr.selectionSet) scheduleSync();
       if (tr.docChanged && wikiTouchedBy(tr)) post3({ type: "forwardLinks", links: wikiTargets(next.doc) });
+      if (tr.docChanged) scheduleSideSync();
     },
     handleClickOn(_, __, node) {
       if (node.type.name === "table_raw") {
@@ -24791,6 +24792,9 @@
       case "insert":
         if (m.text) insertSnippet(m.text);
         break;
+      case "split":
+        setSplit(m.mode || "same", m.md, m.title);
+        break;
       case "replaceInDoc": {
         const n = replaceInDoc(String(m.find || ""), String(m.replace == null ? "" : m.replace));
         post3({ type: "replaceDone", count: n });
@@ -24895,6 +24899,109 @@
     view.dispatch(tr);
     view.focus();
     return hits.length;
+  }
+  var sideView = null;
+  var sidePane = null;
+  var splitMode = "off";
+  var splitSyncTimer = null;
+  function ensureSidePane() {
+    if (sidePane) return sidePane;
+    sidePane = document.createElement("div");
+    sidePane.id = "side";
+    const head = document.createElement("div");
+    head.id = "side-head";
+    const titleEl = document.createElement("span");
+    titleEl.id = "side-title";
+    const closeEl = document.createElement("button");
+    closeEl.id = "side-close";
+    closeEl.textContent = "\u2715";
+    closeEl.title = "\u5173\u95ED\u5206\u5C4F";
+    closeEl.addEventListener("click", () => post3({ type: "splitClose" }));
+    head.appendChild(titleEl);
+    head.appendChild(closeEl);
+    const page = document.createElement("div");
+    page.id = "side-page";
+    const hostEl = document.createElement("div");
+    hostEl.id = "side-editor";
+    hostEl.className = "pm-doc";
+    page.appendChild(hostEl);
+    sidePane.appendChild(head);
+    sidePane.appendChild(page);
+    document.body.appendChild(sidePane);
+    return sidePane;
+  }
+  function renderSide(md2, title) {
+    ensureSidePane();
+    const state = EditorState.create({ doc: parseMarkdown(md2 || ""), plugins: [] });
+    const root = document.getElementById("side-editor");
+    if (!sideView) {
+      sideView = new EditorView(root, { state, editable: () => false });
+    } else {
+      sideView.updateState(state);
+    }
+    const t = document.getElementById("side-title");
+    if (t && title != null) t.textContent = title;
+  }
+  function splitOff() {
+    splitMode = "off";
+    document.body.classList.remove("split");
+    try {
+      sideView && sideView.destroy();
+    } catch {
+    }
+    sideView = null;
+    if (sidePane) sidePane.remove();
+    sidePane = null;
+    post3({ type: "splitState", mode: "off" });
+  }
+  function setSplit(mode, md2, title) {
+    if (mode === "off") {
+      splitOff();
+      return;
+    }
+    splitMode = mode;
+    document.body.classList.add("split");
+    try {
+      sideView && sideView.destroy();
+    } catch {
+    }
+    sideView = null;
+    if (sidePane) {
+      sidePane.remove();
+      sidePane = null;
+    }
+    renderSide(
+      mode === "same" ? currentMarkdown() : md2 || "",
+      title || (mode === "same" ? "\u540C\u4E00\u6587\u6863" : "")
+    );
+    post3({ type: "splitState", mode });
+  }
+  (function initSplitScrollSync() {
+    let raf = 0;
+    window.addEventListener("scroll", () => {
+      if (splitMode !== "same" || !sidePane) return;
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        const page = document.getElementById("side-page");
+        if (!page) return;
+        const sc = document.scrollingElement || document.documentElement;
+        const max = Math.max(1, sc.scrollHeight - sc.clientHeight);
+        const ratio = sc.scrollTop / max;
+        page.scrollTop = ratio * Math.max(0, page.scrollHeight - page.clientHeight);
+      });
+    }, { passive: true });
+  })();
+  function scheduleSideSync() {
+    if (splitMode !== "same") return;
+    clearTimeout(splitSyncTimer);
+    splitSyncTimer = setTimeout(() => {
+      if (splitMode !== "same") return;
+      const page = document.getElementById("side-page");
+      const keep = page ? page.scrollTop / Math.max(1, page.scrollHeight - page.clientHeight) : 0;
+      renderSide(currentMarkdown());
+      if (page) page.scrollTop = keep * Math.max(0, page.scrollHeight - page.clientHeight);
+    }, 140);
   }
   var scroller = document.scrollingElement || document.documentElement;
   var scrollTimer = null;
@@ -25065,6 +25172,7 @@
   blankClickToCaret();
   window.MW = {
     replaceInDoc,
+    split: { open: (mode, md2, title) => setSplit(mode, md2, title), close: () => splitOff(), mode: () => splitMode },
     multicursor: {
       ranges: () => extraRanges(view.state).slice(),
       add: (pos) => addCursor(view, pos),

@@ -83,53 +83,53 @@ html, body {
   background: transparent;
 }
 
-#editor { outline: none; }
+#editor, #side-editor { outline: none; }
 /* ProseMirror 要求可编辑域用 pre-wrap，否则连续空格/换行的渲染会跟模型不一致
    （控制台会提醒 "expects the CSS white-space property to be set"） */
-#editor .ProseMirror { white-space: pre-wrap; word-wrap: break-word; }
-#editor:focus { outline: none; }
+.pm-doc .ProseMirror { white-space: pre-wrap; word-wrap: break-word; }
+#editor:focus, #side-editor:focus { outline: none; }
 /* Chrome 会给获得焦点的 contenteditable 画一圈 1px 的 focus 框，
    看着就像编辑区外面套了个框 —— 我们的焦点态不需要它 */
-#editor .ProseMirror,
-#editor .ProseMirror:focus,
-#editor .ProseMirror:focus-visible { outline: none; }
+.pm-doc .ProseMirror,
+.pm-doc .ProseMirror:focus,
+.pm-doc .ProseMirror:focus-visible { outline: none; }
 
 /* ---------- 正文 ---------- */
-#editor p { margin: 0 0 .72em; }
+.pm-doc p { margin: 0 0 .72em; }
 
-#editor h1, #editor h2, #editor h3,
-#editor h4, #editor h5, #editor h6 {
+.pm-doc h1, .pm-doc h2, .pm-doc h3,
+.pm-doc h4, .pm-doc h5, .pm-doc h6 {
   color: var(--fg);
   line-height: 1.35;
   margin: 1.05em 0 .5em;
   font-weight: 700;
 }
-#editor h1 { font-size: 2.05em; letter-spacing: -.012em; }
-#editor h2 { font-size: 1.62em; }
-#editor h3 { font-size: 1.32em; }
-#editor h4 { font-size: 1.14em; }
-#editor h5 { font-size: 1.03em; font-weight: 600; }
-#editor h6 { font-size: .96em; color: var(--fg-muted); font-weight: 600; }
+.pm-doc h1 { font-size: 2.05em; letter-spacing: -.012em; }
+.pm-doc h2 { font-size: 1.62em; }
+.pm-doc h3 { font-size: 1.32em; }
+.pm-doc h4 { font-size: 1.14em; }
+.pm-doc h5 { font-size: 1.03em; font-weight: 600; }
+.pm-doc h6 { font-size: .96em; color: var(--fg-muted); font-weight: 600; }
 
-#editor ul, #editor ol { margin: .18em 0 .3em; padding-left: 1.9em; }
-#editor li { margin: .12em 0; }
-#editor li > p { margin: 0 0 .35em; }
-#editor li > p:last-child { margin-bottom: 0; }
-#editor ul li::marker { color: var(--fg-muted); }
+.pm-doc ul, .pm-doc ol { margin: .18em 0 .3em; padding-left: 1.9em; }
+.pm-doc li { margin: .12em 0; }
+.pm-doc li > p { margin: 0 0 .35em; }
+.pm-doc li > p:last-child { margin-bottom: 0; }
+.pm-doc ul li::marker { color: var(--fg-muted); }
 
 /* 任务项 */
-#editor li.task { list-style: none; margin-left: -1.45em; }
-#editor li.task > input[type="checkbox"] {
+.pm-doc li.task { list-style: none; margin-left: -1.45em; }
+.pm-doc li.task > input[type="checkbox"] {
   margin: 0 .5em 0 0;
   vertical-align: -2px;
   width: 1em; height: 1em;
   accent-color: var(--accent);
   cursor: pointer;
 }
-#editor li.task > .task-body { display: inline; }
-#editor li.task > .task-body > p { display: inline; margin: 0; }
+.pm-doc li.task > .task-body { display: inline; }
+.pm-doc li.task > .task-body > p { display: inline; margin: 0; }
 
-#editor blockquote {
+.pm-doc blockquote {
   margin: .6em 0;
   padding: .1em 0 .1em 1em;
   /* 用 fg-muted 混出来的颜色：比 --line 明显，又不会抢正文 */
@@ -137,11 +137,11 @@ html, body {
   color: var(--fg-muted);
 }
 
-#editor blockquote p { margin: .3em 0; }
+.pm-doc blockquote p { margin: .3em 0; }
 
-#editor hr { border: none; border-top: 1px solid var(--line); margin: 1.6em 0; }
+.pm-doc hr { border: none; border-top: 1px solid var(--line); margin: 1.6em 0; }
 
-#editor code {
+.pm-doc code {
   font-family: var(--font-mono);
   font-size: .875em;
   background: var(--code-bg);
@@ -149,7 +149,7 @@ html, body {
   border-radius: 4px;
 }
 
-#editor pre {
+.pm-doc pre {
   background: var(--code-bg);
   border: 1px solid var(--line);
   border-radius: 7px;
@@ -160,17 +160,17 @@ html, body {
   font-size: .875em;
   line-height: 1.62;
 }
-#editor pre code { background: none; padding: 0; font-size: 1em; font-family: var(--font-mono); }
+.pm-doc pre code { background: none; padding: 0; font-size: 1em; font-family: var(--font-mono); }
 
-#editor img { max-width: 100%; border-radius: 4px; }
+.pm-doc img { max-width: 100%; border-radius: 4px; }
 
-#editor a { color: var(--accent); text-decoration: none; }
-#editor a:hover { text-decoration: underline; }
+.pm-doc a { color: var(--accent); text-decoration: none; }
+.pm-doc a:hover { text-decoration: underline; }
 
 /* 标题层级提示：光标在哪个标题里，就在它左边显示 H1..H6 */
-#editor h1, #editor h2, #editor h3,
-#editor h4, #editor h5, #editor h6 { position: relative; }
-#editor .caret[data-hx]::before {
+.pm-doc h1, .pm-doc h2, .pm-doc h3,
+.pm-doc h4, .pm-doc h5, .pm-doc h6 { position: relative; }
+.pm-doc .caret[data-hx]::before {
   content: attr(data-hx);
   position: absolute;
   right: 100%;
@@ -194,13 +194,13 @@ html, body {
 /* 注意别给 table 加 overflow: hidden / table-layout: fixed —— 那是 prosemirror 拖拽
    列宽示例的写法；在普通表格上会把命中区域裁到表格盒子内，点单元格时点到的是它下面
    那个段落（现象：表格"改不了"） */
-#editor table {
+.pm-doc table {
   border-collapse: collapse;
   margin: .9em 0;
   font-size: .95em;
   line-height: 1.6;
 }
-#editor th, #editor td {
+.pm-doc th, .pm-doc td {
   border: 1px solid var(--line);
   padding: .42em .7em;
   text-align: left;
@@ -208,21 +208,21 @@ html, body {
   position: relative;
   min-width: 3em;
 }
-#editor th { background: var(--sub); font-weight: 600; }
+.pm-doc th { background: var(--sub); font-weight: 600; }
 /* 列对齐：schema 把 alignment 写成 data-align（GFM 的 |:---:| 那一位），
    这里真正把它变成 text-align，否则右键菜单里改了也看不出变化 */
-#editor th[data-align="center"], #editor td[data-align="center"] { text-align: center; }
-#editor th[data-align="right"], #editor td[data-align="right"] { text-align: right; }
-#editor th[data-align="left"], #editor td[data-align="left"] { text-align: left; }
-#editor td > p, #editor th > p { margin: 0; }
-#editor .selectedCell::after {
+.pm-doc th[data-align="center"], .pm-doc td[data-align="center"] { text-align: center; }
+.pm-doc th[data-align="right"], .pm-doc td[data-align="right"] { text-align: right; }
+.pm-doc th[data-align="left"], .pm-doc td[data-align="left"] { text-align: left; }
+.pm-doc td > p, .pm-doc th > p { margin: 0; }
+.pm-doc .selectedCell::after {
   content: "";
   position: absolute;
   inset: 0;
   background: color-mix(in srgb, var(--accent) 18%, transparent);
   pointer-events: none;
 }
-#editor .column-resize-handle {
+.pm-doc .column-resize-handle {
   position: absolute;
   right: -2px;
   top: 0;
@@ -234,7 +234,7 @@ html, body {
 .tableWrapper { overflow-x: auto; }
 
 /* 解析不出表格原文时的只读兜底 */
-#editor .table-render { margin: .9em 0; overflow-x: auto; }
+.pm-doc .table-render { margin: .9em 0; overflow-x: auto; }
 
 /* ProseMirror 选中态 */
 .ProseMirror-selectednode { outline: 2px solid var(--accent); border-radius: 4px; }
@@ -269,11 +269,11 @@ html[data-mode="source"] #source { display: block; }
 }
 
 /* ---------- 代码块：可编辑 + 高亮叠层 + 右下角语言标记 ---------- */
-#editor .code-block {
+.pm-doc .code-block {
   position: relative;
   margin: .8em 0;
 }
-#editor .code-block pre {
+.pm-doc .code-block pre {
   margin: 0;
   padding: 1em 1.15em;
   border: 1px solid var(--line);
@@ -287,7 +287,7 @@ html[data-mode="source"] #source { display: block; }
   background: var(--code-bg);
 }
 /* 高亮层只负责上色，不接鼠标、不占位 */
-#editor .code-block .code-hl {
+.pm-doc .code-block .code-hl {
   position: absolute;
   inset: 0;
   z-index: 0;
@@ -297,7 +297,7 @@ html[data-mode="source"] #source { display: block; }
   color: var(--fg);
 }
 /* 编辑层：文字透明，只留光标和选区，真正可编辑的是这一层 */
-#editor .code-block .code-edit {
+.pm-doc .code-block .code-edit {
   position: relative;
   z-index: 1;
   background: transparent;
@@ -305,9 +305,9 @@ html[data-mode="source"] #source { display: block; }
   caret-color: var(--fg);
   min-height: 2.9em;
 }
-#editor .code-block .code-edit ::selection,
-#editor .code-block .code-edit::selection { background: rgba(90, 140, 255, .35); }
-#editor .code-lang {
+.pm-doc .code-block .code-edit ::selection,
+.pm-doc .code-block .code-edit::selection { background: rgba(90, 140, 255, .35); }
+.pm-doc .code-lang {
   position: absolute;
   right: .5em;
   bottom: .4em;
@@ -323,10 +323,10 @@ html[data-mode="source"] #source { display: block; }
   cursor: pointer;
   opacity: .75;
 }
-#editor .code-lang:hover { opacity: 1; }
+.pm-doc .code-lang:hover { opacity: 1; }
 
 /* 代码语言就地输入框（替掉 window.prompt 的系统白框） */
-#editor .code-lang-input {
+.pm-doc .code-lang-input {
   position: absolute;
   right: .5em;
   bottom: .4em;
@@ -344,7 +344,7 @@ html[data-mode="source"] #source { display: block; }
 }
 
 /* 语言候选下拉：自己画的，颜色跟主题走（原生 datalist 弹层没法跟主题） */
-#editor .code-lang-pop {
+.pm-doc .code-lang-pop {
   position: absolute;
   right: .5em;
   bottom: 2em;
@@ -358,7 +358,7 @@ html[data-mode="source"] #source { display: block; }
   background: var(--panel);
   box-shadow: 0 6px 18px rgba(0, 0, 0, .18);
 }
-#editor .code-lang-item {
+.pm-doc .code-lang-item {
   font-size: 12px;
   line-height: 1.7;
   padding: 1px 8px;
@@ -367,9 +367,9 @@ html[data-mode="source"] #source { display: block; }
   color: var(--fg);
   white-space: nowrap;
 }
-#editor .code-lang-item:hover,
-#editor .code-lang-item.active { background: var(--hover); }
-#editor .code-lang-item.muted { color: var(--fg-muted); cursor: default; }
+.pm-doc .code-lang-item:hover,
+.pm-doc .code-lang-item.active { background: var(--hover); }
+.pm-doc .code-lang-item.muted { color: var(--fg-muted); cursor: default; }
 
 /* ---------- 滚动条：跟着主题走，不要系统白底 ---------- */
 html { color-scheme: light; }
@@ -390,7 +390,7 @@ html[data-theme="night"] { color-scheme: dark; }
 }
 
 /* 兜底的只读表格：告诉用户这不是可编辑表格，省得以为是 bug */
-#editor .table-raw-hint {
+.pm-doc .table-raw-hint {
   font-size: 11px;
   line-height: 1.6;
   color: var(--fg-muted);
@@ -398,7 +398,7 @@ html[data-theme="night"] { color-scheme: dark; }
 }
 
 /* 光标进入带格式的文字时露出的 markdown 标记（纯装饰，不可编辑） */
-#editor .mark-src {
+.pm-doc .mark-src {
   color: var(--fg-muted);
   opacity: .55;
   font-weight: 400;
@@ -409,13 +409,13 @@ html[data-theme="night"] { color-scheme: dark; }
 }
 
 /* ---------- 公式 ---------- */
-#editor .math-inline {
+.pm-doc .math-inline {
   display: inline-block;
   padding: 0 2px;
   border-radius: 3px;
   cursor: default;
 }
-#editor .math-block {
+.pm-doc .math-block {
   position: relative;
   margin: .8em 0;
   padding: .2em 0;
@@ -423,10 +423,10 @@ html[data-theme="night"] { color-scheme: dark; }
   overflow-x: auto;
   cursor: default;
 }
-#editor .math-inline:hover,
-#editor .math-block:hover { background: var(--accent-soft); }
-#editor .math-raw { color: var(--fg-muted); font-family: var(--font-mono); font-size: .9em; }
-#editor .math-edit {
+.pm-doc .math-inline:hover,
+.pm-doc .math-block:hover { background: var(--accent-soft); }
+.pm-doc .math-raw { color: var(--fg-muted); font-family: var(--font-mono); font-size: .9em; }
+.pm-doc .math-edit {
   position: absolute;
   left: 0;
   right: 0;
@@ -441,17 +441,17 @@ html[data-theme="night"] { color-scheme: dark; }
   outline: none;
   resize: vertical;
 }
-#editor .math-inline .math-edit { position: absolute; min-width: 12em; }
+.pm-doc .math-inline .math-edit { position: absolute; min-width: 12em; }
 
 /* ---------- Mermaid 预览 ---------- */
-#editor .mermaid-preview {
+.pm-doc .mermaid-preview {
   margin-top: -.4em;
   padding: .5em 0 0;
   text-align: center;
   cursor: default;
 }
-#editor .mermaid-preview svg { max-width: 100%; height: auto; }
-#editor .mermaid-error {
+.pm-doc .mermaid-preview svg { max-width: 100%; height: auto; }
+.pm-doc .mermaid-error {
   text-align: left;
   font-size: 12px;
   color: #c0392b;
@@ -460,14 +460,14 @@ html[data-theme="night"] { color-scheme: dark; }
 }
 
 /* ---------- 图片 ---------- */
-#editor img.md-image {
+.pm-doc img.md-image {
   max-width: 100%;
   height: auto;
   border-radius: 4px;
   display: block;
   margin: .6em 0;
 }
-#editor img.md-image.broken {
+.pm-doc img.md-image.broken {
   min-height: 2em;
   min-width: 8em;
   outline: 1px dashed var(--line);
@@ -523,20 +523,20 @@ html[data-theme="night"] { color-scheme: dark; }
 #findbar.with-replace #find-replace-all { display: inline-block; }
 
 /* 命中高亮 */
-#editor .find-hit { background: rgba(255, 213, 0, .35); border-radius: 2px; }
-#editor .find-hit-current { background: rgba(255, 149, 0, .65); }
+.pm-doc .find-hit { background: rgba(255, 213, 0, .35); border-radius: 2px; }
+.pm-doc .find-hit-current { background: rgba(255, 149, 0, .65); }
 
 /* ---------- [[双链]] ---------- */
-#editor .wikilink {
+.pm-doc .wikilink {
   color: var(--accent);
   border-bottom: 1px dashed var(--accent);
   cursor: pointer;
   padding: 0 1px;
 }
-#editor .wikilink:hover { background: var(--accent-soft); }
+.pm-doc .wikilink:hover { background: var(--accent-soft); }
 
 /* ---------- 右键菜单 ---------- */
-#editor .ProseMirror { caret-color: var(--fg); }
+.pm-doc .ProseMirror { caret-color: var(--fg); }
 .cm {
   position: fixed;
   z-index: 200;
@@ -687,7 +687,7 @@ html[data-theme="night"] { color-scheme: dark; }
 }
 
 /* ---------- 高亮 ==文字== ---------- */
-#editor mark.hl {
+.pm-doc mark.hl {
   background: rgba(255, 214, 64, .55);
   color: inherit;
   border-radius: 3px;
@@ -802,3 +802,56 @@ html[data-theme="night"] { color-scheme: dark; }
 }
 
 .wiki-prev-body.muted { color: var(--fg-muted); }
+
+/* ---------- 分屏 ---------- */
+body.split #page {
+  max-width: none;
+  width: 50%;
+  margin: 0;
+  padding-left: var(--page-pad-x);
+  padding-right: calc(var(--page-pad-x) * .6);
+}
+
+#side {
+  position: fixed;
+  top: 0; right: 0; bottom: 0;
+  width: 50%;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--line);
+  background: var(--bg);
+  z-index: 3;
+}
+
+#side-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 11.5px;
+  color: var(--fg-muted);
+  user-select: none;
+  flex: 0 0 auto;
+}
+
+#side-title { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+#side-close {
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 13px;
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+#side-close:hover { color: var(--fg); }
+
+#side-page {
+  flex: 1 1 auto;
+  overflow: auto;
+  padding: 18px var(--page-pad-x) 120px;
+}
+
+#side-editor .ProseMirror { white-space: pre-wrap; word-wrap: break-word; }

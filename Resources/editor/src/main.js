@@ -1238,6 +1238,7 @@ const view = new EditorView(editorEl, {
     // 双链节点有增删才通知宿主重算正向链接：不要串到每次 change 上，
     // 那样每敲一个字宿主都要全量扫一遍文档（用户明确问过这个性能问题）。
     if (tr.docChanged && wikiTouchedBy(tr)) post({ type: 'forwardLinks', links: wikiTargets(next.doc) });
+    if (tr.docChanged) scheduleSideSync();
   },
   handleClickOn(_, __, node) {
     if (node.type.name === 'table_raw') {
@@ -1472,6 +1473,10 @@ function onHost(msg) {
     case 'insert':
       if (m.text) insertSnippet(m.text);
       break;
+    case 'split':
+      setSplit(m.mode || 'same', m.md, m.title);
+      break;
+
     case 'replaceInDoc': {
       const n = replaceInDoc(String(m.find || ''), String(m.replace == null ? '' : m.replace));
       post({ type: 'replaceDone', count: n });
@@ -1585,6 +1590,115 @@ function replaceInDoc(find, repl) {
   view.dispatch(tr);
   view.focus();
   return hits.length;
+}
+
+
+/* ---------------- 分屏（同一文档左右对照 / 并排另一篇） ----------------
+   右侧是只读的第二个 ProseMirror 视图：
+   - same：镜像当前文档，左侧滚动按比例带动右侧；
+   - other：显示宿主送来的另一篇 markdown，滚动独立。
+   只读是有意的：两个可编辑视图同时改同一份文档，撤销栈/脏标记/保存语义都会打架。 */
+
+let sideView = null;
+let sidePane = null;
+let splitMode = 'off';
+let splitSyncTimer = null;
+
+function ensureSidePane() {
+  if (sidePane) return sidePane;
+  sidePane = document.createElement('div');
+  sidePane.id = 'side';
+
+  const head = document.createElement('div');
+  head.id = 'side-head';
+  const titleEl = document.createElement('span');
+  titleEl.id = 'side-title';
+  const closeEl = document.createElement('button');
+  closeEl.id = 'side-close';
+  closeEl.textContent = '✕';
+  closeEl.title = '关闭分屏';
+  closeEl.addEventListener('click', () => post({ type: 'splitClose' }));
+  head.appendChild(titleEl);
+  head.appendChild(closeEl);
+
+  const page = document.createElement('div');
+  page.id = 'side-page';
+  const hostEl = document.createElement('div');
+  hostEl.id = 'side-editor';
+  hostEl.className = 'pm-doc';
+  page.appendChild(hostEl);
+
+  sidePane.appendChild(head);
+  sidePane.appendChild(page);
+  document.body.appendChild(sidePane);
+  return sidePane;
+}
+
+function renderSide(md, title) {
+  ensureSidePane();
+  const state = EditorState.create({ doc: parseMarkdown(md || ''), plugins: [] });
+  const root = document.getElementById('side-editor');
+  if (!sideView) {
+    sideView = new EditorView(root, { state, editable: () => false });
+  } else {
+    sideView.updateState(state);
+  }
+  const t = document.getElementById('side-title');
+  if (t && title != null) t.textContent = title;
+}
+
+function splitOff() {
+  splitMode = 'off';
+  document.body.classList.remove('split');
+  try { sideView && sideView.destroy(); } catch { }
+  sideView = null;
+  if (sidePane) sidePane.remove();
+  sidePane = null;
+  post({ type: 'splitState', mode: 'off' });
+}
+
+function setSplit(mode, md, title) {
+  if (mode === 'off') { splitOff(); return; }
+  splitMode = mode;
+  document.body.classList.add('split');
+  // 每次开都重建，免得旧视图的 DOM 残留
+  try { sideView && sideView.destroy(); } catch { }
+  sideView = null;
+  if (sidePane) { sidePane.remove(); sidePane = null; }
+  renderSide(mode === 'same' ? currentMarkdown() : (md || ''),
+             title || (mode === 'same' ? '同一文档' : ''));
+  post({ type: 'splitState', mode });
+}
+
+/* 左侧滚 → 右侧按比例跟上（只读预览没必要双向同步） */
+(function initSplitScrollSync() {
+  let raf = 0;
+  window.addEventListener('scroll', () => {
+    if (splitMode !== 'same' || !sidePane) return;
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      const page = document.getElementById('side-page');
+      if (!page) return;
+      const sc = document.scrollingElement || document.documentElement;
+      const max = Math.max(1, sc.scrollHeight - sc.clientHeight);
+      const ratio = sc.scrollTop / max;
+      page.scrollTop = ratio * Math.max(0, page.scrollHeight - page.clientHeight);
+    });
+  }, { passive: true });
+})();
+
+/* 编辑时把右侧镜同步过去（节流，别每敲一个字都重建视图） */
+function scheduleSideSync() {
+  if (splitMode !== 'same') return;
+  clearTimeout(splitSyncTimer);
+  splitSyncTimer = setTimeout(() => {
+    if (splitMode !== 'same') return;
+    const page = document.getElementById('side-page');
+    const keep = page ? page.scrollTop / Math.max(1, page.scrollHeight - page.clientHeight) : 0;
+    renderSide(currentMarkdown());
+    if (page) page.scrollTop = keep * Math.max(0, page.scrollHeight - page.clientHeight);
+  }, 140);
 }
 
 /* ---------------- 滚动比例（多标签恢复位置用） ---------------- */
@@ -1784,6 +1898,7 @@ blankClickToCaret();
 
 window.MW = {
   replaceInDoc,
+  split: { open: (mode, md, title) => setSplit(mode, md, title), close: () => splitOff(), mode: () => splitMode },
   multicursor: {
     ranges: () => extraRanges(view.state).slice(),
     add: (pos) => addCursor(view, pos),
