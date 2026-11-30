@@ -61,7 +61,7 @@ public partial class MainWindow
             new(E, "Ctrl+E", "行内代码"),
             new(E, "Ctrl+A", "全选"),
             new(N, "Ctrl+Tab / Ctrl+Shift+Tab", "下一个 / 上一个标签（循环）"),
-            new(N, "Ctrl+Shift+F", "在目录中搜索（可替换）"),
+            new(N, "Ctrl+Shift+F / Ctrl+Alt+F", "在目录中搜索（可替换）；中文输入法常把 Ctrl+Shift+F 当简繁切换，用 Ctrl+Alt+F"),
             new(N, "Ctrl+F", "在本文中查找"),
             new(N, "Ctrl+H", "在本文中查找并替换"),
             new(N, "Ctrl+/", "显示 / 隐藏源码"),

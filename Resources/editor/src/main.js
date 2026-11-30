@@ -297,6 +297,8 @@ function buildPlugins() {
     'Mod-Shift-Tab': () => { post({ type: 'shortcut', key: 'tabPrev' }); return true; },
     // Ctrl+Shift+F：全目录搜索（宿主实现）
     'Mod-Shift-f': () => { post({ type: 'shortcut', key: 'shift+f' }); return true; },
+    // 中文输入法会把 Ctrl+Shift+F 吃掉（简繁切换），这条是给输入法中文状态下用的备选
+    'Mod-Alt-f': () => { post({ type: 'shortcut', key: 'shift+f' }); return true; },
     'Mod-f': () => { openFind(false); return true; },
     'Mod-h': () => { openFind(true); return true; },
     'Mod-/': () => { toggleSource(); return true; },

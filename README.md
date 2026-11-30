@@ -141,6 +141,9 @@ tests/
 - 编辑器里那些不在菜单上的键（多光标、`==高亮==`、`[[双链]]`、表格里的 Tab…）写在
   `MainWindow.Shortcuts.cs` 的 `EditorShortcuts()` 静态表里，改 keymap 时记得同步；
 - 两处重复的条目会去重：同名保留键位写得最全的那条，被包含的（`Ctrl+B` ⊂ `Ctrl+B / Ctrl+I`）丢掉。
+- **`Ctrl+Shift+F` 会被中文输入法当成简繁切换吃掉**（页面收不到 keydown），所以目录搜索用
+  `RegisterHotKey` 注册成系统热键（只在窗口激活时注册），并额外提供 `Ctrl+Alt+F` 作为备选；
+  菜单和一览里都写成「Ctrl+Shift+F / Ctrl+Alt+F」。
 
 ## 双链悬停预览
 

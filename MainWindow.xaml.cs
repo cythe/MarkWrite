@@ -70,6 +70,7 @@ public partial class MainWindow : Window
         ApplyTheme(_settings.Theme, notifyEditor: false);
         ShowSideMode(_settings.SidebarMode);
         // F1 = 快捷键一览（WebView2 里按键先到页面，F1 不拦，会在窗口级别冒上来）
+        HookSearchHotkeys();
         PreviewKeyDown += (_, ke) =>
         {
             if (ke.Key == Key.F1) { ke.Handled = true; ShowShortcuts(); }
@@ -2239,7 +2240,7 @@ public partial class MainWindow : Window
             new Separator(),
             MI("查找", "Ctrl+F", () => Send(new { cmd = "find" })),
             MI("替换", "Ctrl+H", () => Send(new { cmd = "findReplace" })),
-            MI("在目录中搜索…", "Ctrl+Shift+F", ShowFolderSearch),
+            MI("在目录中搜索…", "Ctrl+Shift+F / Ctrl+Alt+F", ShowFolderSearch),
             new Separator(),
             MI("全选", "Ctrl+A", () => Send(new { cmd = "exec", op = "selectAll" }))));
 
