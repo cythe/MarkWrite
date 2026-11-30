@@ -255,6 +255,26 @@ function buildPlugins() {
     'Shift-Tab': (state, dispatch) => {
       if (goToNextCell(-1)(state, dispatch)) return true;
       if (liftListItem(listItem)(state, dispatch)) return true;
+      // 普通段落：Tab 插了 4 个空格，Shift+Tab 要把这 4 个（或光标前最后几个）删掉，
+      // 否则「减少缩进」等于没反应。只在行首/光标前是空格时才动，别误删正文。
+      if (dispatch) {
+        const { $from } = state.selection;
+        const start = $from.start();
+        const before = state.doc.textBetween(start, $from.pos, '\n', '\n');
+        let n = 0;
+        const trailing = before.length - before.replace(/ +$/, '').length;
+        if (trailing > 0) n = Math.min(4, trailing);
+        else if (before.length === 0) {
+          // 光标已在行首：删掉本行开头最多 4 个空格
+          const after = state.doc.textBetween($from.pos, Math.min($from.pos + 4, $from.end()), '\n', '\n');
+          n = after.length - after.replace(/^ +/, '').length;
+          if (n === 0) return true;
+          dispatch(state.tr.delete($from.pos, $from.pos + n));
+          return true;
+        }
+        if (n === 0) return true;
+        dispatch(state.tr.delete($from.pos - n, $from.pos));
+      }
       return true;   // 吃掉，别让焦点跑掉
     },
     'Mod-b': toggleMark(schema.marks.strong),
@@ -268,6 +288,9 @@ function buildPlugins() {
     'Mod-s': () => { post({ type: 'shortcut', key: 's' }); return true; },
     'Mod-Shift-s': () => { post({ type: 'shortcut', key: 'shift+s' }); return true; },
     'Mod-o': () => { post({ type: 'shortcut', key: 'o' }); return true; },
+    'Mod-n': () => { post({ type: 'shortcut', key: 'n' }); return true; },
+    'Mod-p': () => { post({ type: 'shortcut', key: 'p' }); return true; },
+    'Mod-Shift-t': () => { post({ type: 'shortcut', key: 'shift+t' }); return true; },
     'Mod-w': () => { post({ type: 'shortcut', key: 'w' }); return true; },
     // Ctrl+Tab / Ctrl+Shift+Tab 切标签（焦点在 WebView 里时宿主收不到，必须页面转发）
     'Mod-Tab': () => { post({ type: 'shortcut', key: 'tabNext' }); return true; },

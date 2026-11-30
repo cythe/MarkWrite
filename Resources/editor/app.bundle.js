@@ -23612,6 +23612,23 @@
       "Shift-Tab": (state, dispatch) => {
         if (goToNextCell(-1)(state, dispatch)) return true;
         if (liftListItem(listItem)(state, dispatch)) return true;
+        if (dispatch) {
+          const { $from } = state.selection;
+          const start = $from.start();
+          const before = state.doc.textBetween(start, $from.pos, "\n", "\n");
+          let n = 0;
+          const trailing = before.length - before.replace(/ +$/, "").length;
+          if (trailing > 0) n = Math.min(4, trailing);
+          else if (before.length === 0) {
+            const after = state.doc.textBetween($from.pos, Math.min($from.pos + 4, $from.end()), "\n", "\n");
+            n = after.length - after.replace(/^ +/, "").length;
+            if (n === 0) return true;
+            dispatch(state.tr.delete($from.pos, $from.pos + n));
+            return true;
+          }
+          if (n === 0) return true;
+          dispatch(state.tr.delete($from.pos - n, $from.pos));
+        }
         return true;
       },
       "Mod-b": toggleMark(schema2.marks.strong),
@@ -23632,6 +23649,18 @@
       },
       "Mod-o": () => {
         post3({ type: "shortcut", key: "o" });
+        return true;
+      },
+      "Mod-n": () => {
+        post3({ type: "shortcut", key: "n" });
+        return true;
+      },
+      "Mod-p": () => {
+        post3({ type: "shortcut", key: "p" });
+        return true;
+      },
+      "Mod-Shift-t": () => {
+        post3({ type: "shortcut", key: "shift+t" });
         return true;
       },
       "Mod-w": () => {

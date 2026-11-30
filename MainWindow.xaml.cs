@@ -711,6 +711,7 @@ public partial class MainWindow : Window
             case "w": _ = CloseTabAsync(_current); break;
             case "p": _ = ExportPdfAsync(); break;
             case "shift+f": ShowFolderSearch(); break;
+            case "shift+t": ShowTodos(); break;
             case "f1": ShowShortcuts(); break;
             case "tabNext": CycleTab(1); break;
             case "tabPrev": CycleTab(-1); break;
