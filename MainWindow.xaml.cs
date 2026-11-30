@@ -69,6 +69,11 @@ public partial class MainWindow : Window
         RestoreWindow();
         ApplyTheme(_settings.Theme, notifyEditor: false);
         ShowSideMode(_settings.SidebarMode);
+        // F1 = 快捷键一览（WebView2 里按键先到页面，F1 不拦，会在窗口级别冒上来）
+        PreviewKeyDown += (_, ke) =>
+        {
+            if (ke.Key == Key.F1) { ke.Handled = true; ShowShortcuts(); }
+        };
         ApplySidebarVisibility(_settings.SidebarVisible);
         ShowWelcome(true);
         UpdateModeButton();
@@ -706,6 +711,7 @@ public partial class MainWindow : Window
             case "w": _ = CloseTabAsync(_current); break;
             case "p": _ = ExportPdfAsync(); break;
             case "shift+f": ShowFolderSearch(); break;
+            case "f1": ShowShortcuts(); break;
             case "tabNext": CycleTab(1); break;
             case "tabPrev": CycleTab(-1); break;
         }
@@ -2185,6 +2191,12 @@ public partial class MainWindow : Window
 
     private void MenuBtn_Click(object sender, RoutedEventArgs e)
     {
+        var cm = BuildMenu();
+        cm.IsOpen = true;
+    }
+
+    private ContextMenu BuildMenu()
+    {
         var cm = new ContextMenu
         {
             PlacementTarget = MenuBtn,
@@ -2275,13 +2287,14 @@ public partial class MainWindow : Window
             MI("设置…（主题 / 字体 / 字号 / 历史 / 图片）", null, ShowSettings)));
 
         cm.Items.Add(Group("帮助",
+            MI("快捷键…", "F1", ShowShortcuts),
             MI("关于 MarkWrite", null, () => InfoDialog("关于 MarkWrite",
                 "MarkWrite 1.0" + Environment.NewLine + Environment.NewLine +
                 "所见即所得 Markdown 编辑器：WPF + WebView2 + ProseMirror" + Environment.NewLine + Environment.NewLine +
                 "支持：标题 / 列表 / 表格 / 代码高亮 / 公式 / Mermaid / 双链 / 图片 / 大纲 / 多标签 / 版本历史" + Environment.NewLine +
                 "导出：HTML / PDF / Word"))));
 
-        cm.IsOpen = true;
+        return cm;
     }
 
     private void InsertSnippet(string text) => Send(new { cmd = "insert", text = text });

@@ -277,6 +277,7 @@ function buildPlugins() {
     'Mod-f': () => { openFind(false); return true; },
     'Mod-h': () => { openFind(true); return true; },
     'Mod-/': () => { toggleSource(); return true; },
+    F1: () => { post({ type: 'shortcut', key: 'f1' }); return true; },
     'Mod-a': (state, dispatch) => {
       // 用 AllSelection：直接 TextSelection.create(doc, 0, size) 的两个端点不在行内内容上，
       // 会报 "endpoint not pointing into a node with inline content"

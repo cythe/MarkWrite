@@ -23664,6 +23664,10 @@
         toggleSource();
         return true;
       },
+      F1: () => {
+        post3({ type: "shortcut", key: "f1" });
+        return true;
+      },
       "Mod-a": (state, dispatch) => {
         if (dispatch) dispatch(state.tr.setSelection(new AllSelection(state.doc)));
         return true;
