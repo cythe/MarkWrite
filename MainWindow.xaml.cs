@@ -1299,7 +1299,7 @@ public partial class MainWindow : Window
         {
             var pick = AskDialog("文件已被外部修改",
                 "这个文件在磁盘上已经被别的地方修改过了：" + Environment.NewLine + tab.FilePath + Environment.NewLine + Environment.NewLine +
-                "可能是另一个编辑器（Typora / VS Code / 记事本）或同步工具改的。" + Environment.NewLine + Environment.NewLine +
+                "可能是另一个编辑器（Typora / VS Code / 记事本）、另一个 MarkWrite 窗口，或者同步工具改的。" + Environment.NewLine + Environment.NewLine +
                 "覆盖会用编辑器里的内容替换磁盘版本；取消的话，建议先「另存为」保住你这份。",
                 new[] { "取消", "覆盖磁盘" }, defaultIndex: 1, cancelIndex: 0);
             if (pick != 1) { Toast("已取消保存：文件在别处被改过"); return false; }
@@ -1481,6 +1481,20 @@ public partial class MainWindow : Window
             string.Equals(t.FilePath, path, StringComparison.OrdinalIgnoreCase));
         if (existing != null) { await SwitchToAsync(existing); return; }
 
+        // 同一个文件在另一个 MarkWrite 里开着？抢不到锁就问一句（启动那次不打断）
+        if (!FileLockStore.TryAcquire(path))
+        {
+            var who = FileLockStore.DescribeHolder(path);
+            MWLOG("LOCK 被占用 " + path + " " + who);
+            var pickLock = AskDialog("文件已在另一个窗口打开",
+                "这个文件正被另一个 MarkWrite 窗口打开着：" + Environment.NewLine + Environment.NewLine + path +
+                (who != null ? Environment.NewLine + "（对方 " + who + "）" : "") + Environment.NewLine + Environment.NewLine +
+                "两个窗口同时改同一个文件，后保存的会把前一个覆盖掉。" + Environment.NewLine +
+                "建议在那个窗口里关掉它，或者在这里只查看不改。",
+                new[] { "取消", "仍然打开" }, defaultIndex: 0, cancelIndex: 0);
+            if (pickLock != 1) return;
+        }
+
         try
         {
             var content = await File.ReadAllTextAsync(path, Encoding.UTF8);
@@ -1537,6 +1551,7 @@ public partial class MainWindow : Window
 
         var idx = _tabs.IndexOf(tab);
         var wasCurrent = tab == _current;
+        if (!string.IsNullOrEmpty(tab.FilePath)) FileLockStore.Release(tab.FilePath!);
         _tabs.Remove(tab);
         _recovery.Remove(tab.Id);
         _snapshotted.Remove(tab.Id);
@@ -2386,6 +2401,7 @@ public partial class MainWindow : Window
 
     private async void Window_Closing(object? sender, CancelEventArgs e)
     {
+        FileLockStore.ReleaseAll();   // 退出时把「正在打开」的登记清掉
         if (_forceClose) { SaveWindowState(); return; }
 
         var dirty = _tabs.Where(t => t.Dirty).ToList();
