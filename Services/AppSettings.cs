@@ -28,6 +28,9 @@ public class AppSettings
     /// <summary>每个文件保留多少份历史版本（&lt;=0 表示不限）</summary>
     public int HistoryKeep { get; set; } = 30;
 
+    /// <summary>新建笔记用的默认模板 id（空 = 空白）；见 TemplateStore</summary>
+    public string? DefaultTemplate { get; set; }
+
     /// <summary>自定义键位：命令 id → 键位（空串表示禁用；" / " 分隔多个）</summary>
     public Dictionary<string, string> Keybindings { get; set; } = new();
 

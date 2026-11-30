@@ -242,6 +242,44 @@ public partial class MainWindow
         });
 
         // ---- 图片位置 ----
+        // ---- 模板 ----
+        form.Children.Add(Label("新建笔记"));
+        var tplRow = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+        tplRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        tplRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var tplName = new TextBlock
+        {
+            Text = string.IsNullOrEmpty(_settings.DefaultTemplate)
+                ? "不使用模板（空白）"
+                : (TemplateStore.TemplateName(_settings.DefaultTemplate!) ?? "模板")
+                  + "   ·   模板目录：" + TemplateStore.Dir,
+            FontSize = 11.5,
+            Foreground = mutedBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(0, 0, 8, 0),
+        };
+        var tplBtn = new Button
+        {
+            Content = "选择模板…",
+            Height = 28,
+            Padding = new Thickness(12, 0, 12, 0),
+            Style = (Style)FindResource("SideTab"),
+        };
+        tplBtn.Click += (_, _) =>
+        {
+            ShowDefaultTemplatePicker();
+            tplName.Text = string.IsNullOrEmpty(_settings.DefaultTemplate)
+                ? "不使用模板（空白）"
+                : (TemplateStore.TemplateName(_settings.DefaultTemplate!) ?? "模板")
+                  + "   ·   模板目录：" + TemplateStore.Dir;
+        };
+        Grid.SetColumn(tplName, 0);
+        Grid.SetColumn(tplBtn, 1);
+        tplRow.Children.Add(tplName);
+        tplRow.Children.Add(tplBtn);
+        form.Children.Add(tplRow);
+
         // ---- 键位 ----
         form.Children.Add(Label("键位"));
         var keysRow = new Grid { Margin = new Thickness(0, 0, 0, 10) };

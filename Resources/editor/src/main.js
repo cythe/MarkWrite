@@ -1473,6 +1473,13 @@ function onHost(msg) {
     case 'insert':
       if (m.text) insertSnippet(m.text);
       break;
+    case 'setCursor': {
+      const pos = Math.max(1, Math.min(view.state.doc.content.size - 1, Number(m.pos) || 1));
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos)).scrollIntoView());
+      view.focus();
+      break;
+    }
+
     case 'split':
       setSplit(m.mode || 'same', m.md, m.title);
       break;

@@ -131,6 +131,28 @@ tests/
    不要把 `ThinScrollBar` 往 `MainWindow.Resources` 里放 —— 那样历史/设置/搜索窗口会退回系统粗滚动条。
 6. **文案**：按钮写「点了会做什么」（显示源码 / 隐藏源码），不写状态名。
 
+## 模板（新建笔记套骨架）
+
+「文件 → 从模板新建…」（也能在命令面板搜「模板」）；设置里可以指定 **Ctrl+N 默认套哪个模板**。
+
+内置五套：空白 / 日记 / 会议记录 / 读书笔记 / 周报。自定义模板：把 `.md` 放进
+`%LOCALAPPDATA%\MarkWrite	emplates`（窗口里「打开模板文件夹」直达），列表会自动出现，
+文件名就是模板名。
+
+变量（新建时替换）：
+
+    {{title}}            模板名或标题（保存成文件后不会回填，是「建的时候」的值）
+    {{date}}             2026-11-30
+    {{time}}             16:01
+    {{datetime}}         2026-11-30 16:01
+    {{weekday}}          星期一
+    {{date:yyyy/MM/dd}}  自定义 .NET 格式，date/time/datetime 都支持
+    {{cursor}}           新建后光标落在这里（页面侧 setCursor）
+
+实现：`Services/TemplateStore.cs`（读模板 + 变量替换 + 光标偏移）、`MainWindow.Templates.cs`
+（新建、模板选择窗口、设置里的默认模板）。新建出的标签是未保存状态（`Dirty=true`），
+第一次 `Ctrl+S` 才落盘、定文件名。
+
 ## 分屏
 
 视图 → 分屏（也能在 `Ctrl+Shift+P` 里搜「分屏」）：

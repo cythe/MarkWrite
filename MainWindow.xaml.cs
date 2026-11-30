@@ -1161,6 +1161,12 @@ public partial class MainWindow : Window
 
     private void CreateNewTab()
     {
+        // 设了默认模板就按模板建（模板里的 {{title}}/{{date}} 会替换掉）
+        if (!string.IsNullOrWhiteSpace(_settings.DefaultTemplate))
+        {
+            NewNoteFromTemplate(_settings.DefaultTemplate);
+            return;
+        }
         var tab = new DocTab();
         _tabs.Add(tab);
         _ = SwitchToAsync(tab);
@@ -2218,6 +2224,7 @@ public partial class MainWindow : Window
 
         cm.Items.Add(Group("文件",
             MI("新建文档", "Ctrl+N", CreateNewTab),
+            MI("从模板新建…", null, ShowTemplatePicker),
             MI("打开文件…", "Ctrl+O", ShowOpenDialog),
             MI("打开文件夹…", null, () => OpenFolder_Click(this, new RoutedEventArgs())),
             new Separator(),

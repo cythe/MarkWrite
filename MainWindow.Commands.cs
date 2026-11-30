@@ -25,6 +25,7 @@ public partial class MainWindow
             // ---- 文件 ----
             new("file.new", "新建文档", "文件", "Ctrl+N", "xinjian new xj", "host", CreateNewTab, true),
             new("file.open", "打开文件…", "文件", "Ctrl+O", "dakai open", "host", ShowOpenDialog, true),
+            new("file.newFromTemplate", "从模板新建…", "文件", null, "muban template xinjian", "host", ShowTemplatePicker, true),
             new("file.openFolder", "打开文件夹…", "文件", null, "dakai wenjianjia folder", "host",
                 () => OpenFolder_Click(this, new RoutedEventArgs()), true),
             new("file.save", "保存", "文件", "Ctrl+S", "baocun save", "host", () => Later(() => SaveCurrentAsync(false)), true),
