@@ -1,0 +1,222 @@
+From d821f469cd6d6818dfc6337e8136b993832a31ee Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Fri, 27 Nov 2026 14:08:43 +0800
+Subject: [PATCH 109/111] =?UTF-8?q?feat(shell):=20=E5=88=A0=E9=99=A4?=
+ =?UTF-8?q?=E6=94=B9=E9=80=81=20Windows=20=E5=9B=9E=E6=94=B6=E7=AB=99?=
+ =?UTF-8?q?=EF=BC=8C=E4=B8=8D=E5=86=8D=E8=87=AA=E5=BB=BA=20.trash?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+上一版把回收站建在笔记目录（<目录>\.trash），删桌面文件就会在桌面上多出一个隐藏目录，
+而且桌面/别的盘各要一份 —— 用户体验上不能接受。
+
+改为调用 Windows Shell：
+- Services/ShellRecycle.MoveToRecycleBin(paths)：SHFileOperation(FO_DELETE) +
+  FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI，路径按「\0 分隔 + 双结尾」拼；
+  任何位置都能用，还原在系统回收站里做。
+- 删除确认框改成「移到 Windows 回收站？」；Shell 拒绝（只读/被占用/超配额）时用主题化对话框
+  说明原因，并给一次「直接永久删除」的兜底。
+- ☰ → 文件 → 打开系统回收站（explorer.exe shell:RecycleBinFolder），代替原来的自建窗口。
+- 删掉 Service/TrashStore.cs 与 MainWindow.Trash.cs，以及各处针对 .trash 的跳过逻辑。
+
+实测：
+- 临时文件 mdshelldel.md → 服务返回 True，文件原位置消失；Shell 查询系统回收站里能看到
+  mdshelldel.md（$Recycle.Bin\...\$RMKVKVM.md）→ 确实是回收站而不是直接删。
+- 目录 mdshelldir（含 sub/a.md）同样进回收站，原位置消失。
+- 桌面和 Temp 下都不再生成 .trash（之前测试留下的桌面 .trash 已清掉，里面的 details.txt 已还原）。
+sample 6 文件逐字节一致。
+---
+ MainWindow.FileTree.cs   | 24 +++++++----
+ MainWindow.xaml.cs       |  3 ++
+ README.md                | 12 ++++++
+ Services/ShellRecycle.cs | 89 ++++++++++++++++++++++++++++++++++++++++
+ 4 files changed, 121 insertions(+), 7 deletions(-)
+ create mode 100644 Services/ShellRecycle.cs
+
+diff --git a/MainWindow.FileTree.cs b/MainWindow.FileTree.cs
+index 0597df8..20b8e34 100644
+--- a/MainWindow.FileTree.cs
++++ b/MainWindow.FileTree.cs
+@@ -190,22 +190,32 @@ public partial class MainWindow
+         var p = n.Path;
+         if (string.IsNullOrEmpty(p)) return;
+         var kind = n.IsDir ? "文件夹" : "文件";
+-        var pick = AskDialog("删除" + kind,
+-            $"确定删除这个{kind}？" + Environment.NewLine + Environment.NewLine + n.Name +
+-            Environment.NewLine + Environment.NewLine + "（删除后不进回收站，无法恢复）",
+-            new[] { "取消", "删除" }, defaultIndex: 0, cancelIndex: 0);
++        var pick = AskDialog("移到回收站",
++            $"把{kind}「{n.Name}」移到 Windows 回收站？" + Environment.NewLine + Environment.NewLine + p +
++            Environment.NewLine + Environment.NewLine + "之后可以在系统回收站里还原（桌面、任何盘都能用）。",
++            new[] { "取消", "移到回收站" }, defaultIndex: 0, cancelIndex: 0);
+         if (pick != 1) return;
+         try
+         {
+-            if (n.IsDir) Directory.Delete(p!, true);
+-            else File.Delete(p!);
++            var (ok, err) = ShellRecycle.MoveToRecycleBin(new[] { p! });
++            if (!ok)
++            {
++                var forced = AskDialog("没能移到回收站",
++                    "Windows 回收站拒绝了这次删除：" + (err ?? "未知原因") + Environment.NewLine + Environment.NewLine +
++                    "（只读、被占用、或者文件太大超过了回收站配额。）" + Environment.NewLine + Environment.NewLine +
++                    "要直接永久删除吗？",
++                    new[] { "取消", "永久删除" }, defaultIndex: 0, cancelIndex: 0);
++                if (forced != 1) return;
++                if (n.IsDir) Directory.Delete(p!, true);
++                else File.Delete(p!);
++            }
+ 
+             // 这个文件如果开着，把标签的连接断掉（内容还在，另存为可以救回来）
+             var tab = _tabs.FirstOrDefault(t => string.Equals(t.FilePath, p, StringComparison.OrdinalIgnoreCase));
+             if (tab != null) { tab.FilePath = null; tab.Dirty = true; }
+ 
+             ReloadTree();
+-            Toast($"已删除{kind}");
++            Toast(ok ? "已移入系统回收站" : $"已永久删除{kind}");
+         }
+         catch (Exception ex) { Toast("删除失败：" + ex.Message); }
+     }
+diff --git a/MainWindow.xaml.cs b/MainWindow.xaml.cs
+index 69916d9..8f109d2 100644
+--- a/MainWindow.xaml.cs
++++ b/MainWindow.xaml.cs
+@@ -85,6 +85,8 @@ public partial class MainWindow : Window
+         // 启动时要打开的文档放到后台做；如果这期间用户已经自己打开了别的文件，
+         // 就不要再把界面抢回启动文件（之前"选了另一个文件，打开的却是 try-now.md"
+         // 就是这个竞态：启动的 OpenPathAsync 比用户的操作后完成）
++
++
+         if (_startupFile != null) _ = OpenStartupFileAsync(_startupFile);
+         else _ = RestoreSessionAsync();
+     }
+@@ -2222,6 +2224,7 @@ public partial class MainWindow : Window
+             MI("另存为…", "Ctrl+Shift+S", () => _ = SaveCurrentAsync(true)),
+             MI("重新载入（丢弃本地修改）", null, () => _ = ReloadCurrentAsync()),
+             MI("历史版本…", null, ShowHistory),
++            MI("打开系统回收站", null, ShellRecycle.OpenRecycleBin),
+             MI("在外部程序中打开…", null, () => OpenExternally()),
+             new Separator(),
+             Group("导出",
+diff --git a/README.md b/README.md
+index adf7d0d..02b35cb 100644
+--- a/README.md
++++ b/README.md
+@@ -131,6 +131,18 @@ tests/
+    不要把 `ThinScrollBar` 往 `MainWindow.Resources` 里放 —— 那样历史/设置/搜索窗口会退回系统粗滚动条。
+ 6. **文案**：按钮写「点了会做什么」（显示源码 / 隐藏源码），不写状态名。
+ 
++## 回收站（用 Windows 自带的）
++
++文件树右键「删除」= 送进 **Windows 回收站**（`SHFileOperation` + `FOF_ALLOWUNDO`），
++还原在系统回收站里做（资源管理器 → 回收站）。程序不再在笔记目录里建 `.trash`。
++
++- 任何位置都能用：桌面、任意盘、已打开文件夹之外 —— 不再需要"先打开所在文件夹"。
++- 拒绝的情况（只读 / 被占用 / 超过回收站配额）会弹主题化对话框说明原因，
++  并给一次「直接永久删除」的选择。
++- ☰ → 文件 → 打开系统回收站：直接调起 `explorer.exe shell:RecycleBinFolder`。
++- 为什么不用自建回收站：默认把 `.trash` 建在笔记目录，删桌面文件就会在桌面多一个
++  隐藏目录（用户实测踩到），而且桌面/别的盘都得各来一份。
++
+ ## 绿色版发布（portable）
+ 
+ 不做 installer，直接发一个文件夹：
+diff --git a/Services/ShellRecycle.cs b/Services/ShellRecycle.cs
+new file mode 100644
+index 0000000..c9f4a52
+--- /dev/null
++++ b/Services/ShellRecycle.cs
+@@ -0,0 +1,89 @@
++using System;
++using System.Collections.Generic;
++using System.IO;
++using System.Runtime.InteropServices;
++
++namespace MarkWrite.Services;
++
++/// <summary>
++/// 用 Windows Shell 把文件/文件夹送进系统回收站（FOF_ALLOWUNDO）。
++/// 好处：任何位置都能用（桌面、别的盘），不用在笔记目录里建 .trash；
++/// 代价：还原要在系统回收站里做（资源管理器），程序里没法逐条还原。
++/// </summary>
++public static class ShellRecycle
++{
++    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
++    private struct SHFILEOPSTRUCT
++    {
++        public IntPtr hwnd;
++        public uint wFunc;
++        public string pFrom;
++        public string? pTo;
++        public ushort fFlags;
++        [MarshalAs(UnmanagedType.Bool)] public bool fAnyOperationsAborted;
++        public IntPtr hNameMappings;
++        public string? lpszProgressTitle;
++    }
++
++    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
++    private static extern int SHFileOperation(ref SHFILEOPSTRUCT lpFileOp);
++
++    private const uint FO_DELETE = 3;
++    private const ushort FOF_SILENT = 0x0004;
++    private const ushort FOF_NOCONFIRMATION = 0x0010;
++    private const ushort FOF_ALLOWUNDO = 0x0040;
++    private const ushort FOF_NOERRORUI = 0x0400;
++    private const ushort FOF_WANTNUKEWARNING = 0x4000;
++
++    /// <summary>把路径送到系统回收站。返回 (成功, 错误信息)</summary>
++    public static (bool Ok, string? Error) MoveToRecycleBin(IEnumerable<string> paths)
++    {
++        // pFrom 要求「路径\0路径\0\0」的双结尾格式
++        var joined = string.Empty;
++        var count = 0;
++        foreach (var p in paths)
++        {
++            if (string.IsNullOrWhiteSpace(p)) continue;
++            var full = Path.GetFullPath(p);
++            if (!File.Exists(full) && !Directory.Exists(full)) continue;
++            joined += full + "\0";
++            count++;
++        }
++        if (count == 0) return (false, "没有可删除的项目");
++        joined += "\0";
++
++        var op = new SHFILEOPSTRUCT
++        {
++            hwnd = IntPtr.Zero,
++            wFunc = FO_DELETE,
++            pFrom = joined,
++            pTo = null,
++            fFlags = (ushort)(FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING),
++        };
++
++        try
++        {
++            var code = SHFileOperation(ref op);
++            if (code != 0) return (false, "Shell 返回错误码 " + code);
++            if (op.fAnyOperationsAborted) return (false, "操作被取消");
++            return (true, null);
++        }
++        catch (Exception ex)
++        {
++            return (false, ex.Message);
++        }
++    }
++
++    /// <summary>打开 Windows 自带的回收站</summary>
++    public static void OpenRecycleBin()
++    {
++        try
++        {
++            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", "shell:RecycleBinFolder")
++            {
++                UseShellExecute = true,
++            });
++        }
++        catch { }
++    }
++}
+-- 
+2.56.0.windows.4
+

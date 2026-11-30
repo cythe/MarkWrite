@@ -1,0 +1,671 @@
+From 7b4aa914d8c2920d650f93b7f1867358ae73f81f Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Fri, 20 Nov 2026 17:00:09 +0800
+Subject: [PATCH 008/111] =?UTF-8?q?fix(editor):=20=E8=A1=A8=E6=A0=BC?=
+ =?UTF-8?q?=E6=96=B9=E5=90=91=E9=94=AE/=E5=9B=9E=E8=BD=A6=E6=8C=89?=
+ =?UTF-8?q?=E6=A0=BC=E5=AD=90=E8=B5=B0=EF=BC=8C=E5=B9=B6=E4=BF=AE=E5=A5=BD?=
+ =?UTF-8?q?=E8=A1=A8=E6=A0=BC=E5=9C=A8=E5=A4=9A=E6=95=B0=E6=96=87=E6=A1=A3?=
+ =?UTF-8?q?=E9=87=8C=E9=80=80=E5=8C=96=E6=88=90=E5=8F=AA=E8=AF=BB?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+用户反馈"表格内上下左右用按键移动不太合理"，查下去发现三个真问题：
+
+1. 表格在多数文档里根本没变成可编辑表格（这就是"表格还是改不了"的真因）。
+   parseMarkdown() 里"表格 table_raw → 真表格"的转换写在了
+   `if (!found.length) return doc;`（没有任务项就直接返回）之后，
+   所以**只有带 `- [x]` 任务项的文档**才会转，其他文档里表格一直是只读的
+   table_raw 节点。把表格转换挪到任务项处理之前。
+
+2. 单元格内容不是块。buildTableNode 直接往 cell 里塞行内 fragment，
+   和 schema 的 cellContent: 'paragraph' 不符：DOM 里没有 <p>，
+   选区 $from.parent 就是 table_cell（不是 textblock），
+   endOfTextblock 之类全算错 —— 方向键乱跳的根源。
+   改成 cell > paragraph > inline。
+
+3. 方向键/回车没接管，全靠浏览器：
+   ↑ 从单元格直接跳到表格上面那一段、↓ 把光标丢到元素级、←/→ 在边界上丢选区。
+   新增 tableArrows 插件（handleKeyDown）：
+   - ←/→ 在可视边界上换格，到表格边缘落到表格前后正文
+   - ↑/↓ 同列上下，保持横向位置
+   - 回车在单元格里往下一格走，最后一行出表（表格在文末就补一个空段落）
+   - 边界判断不用 PM 的 endOfTextblock（在单元格里同一格会给
+     up=true/down=false/right=false 这种结果），自己按行高和位置算。
+
+顺带：
+- 单元格序列化改走 inline()，粗体/行内代码/链接不再丢；换行写 <br>；
+  GFM 的 \| 转义正常回写（之前会把中文格子截断）。
+- selectionNear() 用 PMSelection 而不是全局 Selection（WebView 里
+  window.Selection 是 DOM 的接口，没有 findFrom/near）。
+
+验证（真机 WebView2）：
+- 单格测试表：b1 ↑→表头 B、↓→b2、→→a2；A ↑→"上面一段"；b2 ↓/→→"下面一段"
+- 回车：b1→b2；最后一行→表格下面（文末时自动补空段落，光标在里面）
+- 点单元格内边距打字 → "| 公式 | KaTeX5 |"
+- sample 6 个文件 node / 真机都逐字节一致；dotnet build 0 警告 0 错误
+---
+ Resources/editor/app.bundle.js | 184 ++++++++++++++++++++++++++++++---
+ Resources/editor/src/main.js   | 157 +++++++++++++++++++++++++++-
+ Resources/editor/src/md.js     |  48 ++++++---
+ sample/try-now.md              |   5 +-
+ tests/dom-probe.mjs            |  34 ++++++
+ 5 files changed, 395 insertions(+), 33 deletions(-)
+
+diff --git a/Resources/editor/app.bundle.js b/Resources/editor/app.bundle.js
+index 440e418..6b19809 100644
+--- a/Resources/editor/app.bundle.js
++++ b/Resources/editor/app.bundle.js
+@@ -12513,6 +12513,21 @@
+     }
+     return tr.setMeta(fixTablesKey, { fixTables: true });
+   }
++  function findTable($pos) {
++    return findParentNode((node) => node.type.spec.tableRole === "table", $pos);
++  }
++  function findParentNode(predicate, $pos) {
++    for (let depth = $pos.depth; depth >= 0; depth -= 1) {
++      const node = $pos.node(depth);
++      if (predicate(node)) return {
++        node,
++        pos: depth === 0 ? 0 : $pos.before(depth),
++        start: $pos.start(depth),
++        depth
++      };
++    }
++    return null;
++  }
+   function selectedRect(state) {
+     const sel = state.selection;
+     const $pos = selectionCell(state);
+@@ -20916,15 +20931,6 @@
+   var TASK_RE = /^\[([ xX])\]\s?/;
+   function parseMarkdown(text2) {
+     let doc3 = parser.parse(text2 || "");
+-    const found2 = [];
+-    doc3.descendants((node, pos) => {
+-      if (node.type.name !== "list_item") return;
+-      const first = node.firstChild;
+-      if (!first || first.type.name !== "paragraph") return;
+-      const m = TASK_RE.exec(first.textContent);
+-      if (m) found2.push({ pos, strip: m[0].length, checked: /x/i.test(m[1]) });
+-    });
+-    if (!found2.length) return doc3;
+     const tables = [];
+     doc3.descendants((node, pos) => {
+       if (node.type.name === "table_raw") tables.push({ pos, raw: node.attrs.raw || "" });
+@@ -20938,6 +20944,15 @@
+       }
+       doc3 = trT.doc;
+     }
++    const found2 = [];
++    doc3.descendants((node, pos) => {
++      if (node.type.name !== "list_item") return;
++      const first = node.firstChild;
++      if (!first || first.type.name !== "paragraph") return;
++      const m = TASK_RE.exec(first.textContent);
++      if (m) found2.push({ pos, strip: m[0].length, checked: /x/i.test(m[1]) });
++    });
++    if (!found2.length) return doc3;
+     let tr = EditorState.create({ doc: doc3 }).tr;
+     found2.sort((a, b) => b.pos - a.pos);
+     for (const it of found2) {
+@@ -20999,7 +21014,9 @@
+       const made = [];
+       for (let i = 0; i < cols; i++) {
+         const text2 = cells[i] == null ? "" : cells[i];
+-        made.push(type.create({ alignment: aligns[i] || null }, inlineFragment(text2) || null));
++        const inline3 = inlineFragment(text2);
++        const para = schema2.nodes.paragraph.create(null, inline3 || null);
++        made.push(type.create({ alignment: aligns[i] || null }, para));
+       }
+       return schema2.nodes.table_row.create(null, made);
+     });
+@@ -21031,6 +21048,14 @@
+     });
+     return out;
+   }
++  function cellMd(cell) {
++    const parts = [];
++    cell.forEach((blk) => {
++      if (blk.isTextblock) parts.push(inline2(blk).replace(/\n/g, "<br>"));
++      else parts.push(blk.textContent || "");
++    });
++    return parts.join("<br>").replace(/\|/g, "\\|");
++  }
+   function oneBlock(node, indent, ctx) {
+     const pad = " ".repeat(indent);
+     switch (node.type.name) {
+@@ -21054,7 +21079,7 @@
+           const cells = [];
+           const delims2 = [];
+           row.forEach((cell, __, ci) => {
+-            cells.push((cell.textContent || "").replace(/[|]/g, "|"));
++            cells.push(cellMd(cell));
+             const a = cell.attrs.alignment || (node.attrs.aligns || [])[ci];
+             delims2.push(a === "center" ? ":---:" : a === "right" ? "---:" : a === "left" ? ":---" : "---");
+           });
+@@ -21198,7 +21223,7 @@
+       nodes2.push(keptQuote);
+       const tr = state.tr.replaceWith(pos, pos + quote.nodeSize, Fragment.fromArray(nodes2));
+       const inside = pos + (header.size > 0 ? header.size + 2 : 1);
+-      tr.setSelection(TextSelection.near(tr.doc.resolve(inside)));
++      tr.setSelection(selectionNear(tr.doc, inside));
+       dispatch(tr.scrollIntoView());
+     }
+     return true;
+@@ -21271,7 +21296,7 @@
+       return false;
+     };
+     const keys2 = {
+-      Enter: chainCommands(newSiblingIfAtEnd, enterTask, splitListItem(listItem), baseKeymap.Enter),
++      Enter: chainCommands(enterInTable, newSiblingIfAtEnd, enterTask, splitListItem(listItem), baseKeymap.Enter),
+       "Shift-Enter": (state, dispatch) => {
+         if (dispatch) dispatch(state.tr.replaceSelectionWith(schema2.nodes.hard_break.create()).scrollIntoView());
+         return true;
+@@ -21385,7 +21410,125 @@
+         }
+       }
+     });
+-    return [rules, keymap(keys2), keymap(baseKeymap), history(), taskClick, headingBadge, cellClick, tableEditing()];
++    const tableArrowsPlugin = new Plugin({
++      props: {
++        handleKeyDown(view2, event) {
++          return tableArrows(view2, event);
++        }
++      }
++    });
++    return [
++      rules,
++      keymap(keys2),
++      keymap(baseKeymap),
++      history(),
++      taskClick,
++      headingBadge,
++      cellClick,
++      tableArrowsPlugin,
++      tableEditing()
++    ];
++  }
++  function selectionNear(doc3, pos, bias = 1) {
++    const at = Math.max(0, Math.min(pos, doc3.content.size));
++    const $p = doc3.resolve(at);
++    return Selection.findFrom($p, bias, true) || Selection.findFrom($p, -bias, true) || Selection.atStart(doc3);
++  }
++  function blockEdges(view2) {
++    const { $head } = view2.state.selection;
++    if (!$head.parent.isTextblock) return null;
++    const pStart = $head.start($head.depth);
++    const pEnd = $head.end($head.depth);
++    const left = $head.pos <= pStart;
++    const right = $head.pos >= pEnd;
++    let up = left;
++    let down = right;
++    try {
++      const dom = view2.nodeDOM(pStart - 1);
++      if (dom && dom.getBoundingClientRect) {
++        const rect = dom.getBoundingClientRect();
++        const style = getComputedStyle(dom);
++        let lh = parseFloat(style.lineHeight);
++        if (!lh || Number.isNaN(lh)) lh = parseFloat(style.fontSize) * 1.6 || 20;
++        const caret = view2.coordsAtPos($head.pos);
++        const lines = Math.max(1, Math.round(rect.height / lh));
++        const idx = Math.round((caret.top - rect.top) / lh);
++        up = idx <= 0;
++        down = idx >= lines - 1;
++      }
++    } catch (e) {
++    }
++    return { up, down, left, right };
++  }
++  function moveInTable(view2, dir) {
++    const state = view2.state;
++    const found2 = findTable(state.selection.$head);
++    if (!found2) return false;
++    const $head = state.selection.$head;
++    let cellStart = -1;
++    for (let d = $head.depth; d > 0; d--) {
++      const n = $head.node(d).type.name;
++      if (n === "table_cell" || n === "table_header") {
++        cellStart = $head.before(d);
++        break;
++      }
++    }
++    if (cellStart < 0) return false;
++    if (dir === "left" || dir === "right") {
++      if (goToNextCell(dir === "left" ? -1 : 1)(state, view2.dispatch)) {
++        view2.focus();
++        return true;
++      }
++      return exitTable(view2, dir);
++    }
++    const map3 = TableMap.get(found2.node);
++    const rect = map3.findCell(cellStart - found2.start);
++    const targetRow = rect.top + (dir === "up" ? -1 : 1);
++    if (targetRow < 0 || targetRow >= map3.height) return exitTable(view2, dir);
++    const targetAbs = found2.start + map3.map[targetRow * map3.width + rect.left];
++    const targetNode = state.doc.nodeAt(targetAbs);
++    const x = view2.coordsAtPos(state.selection.from).left;
++    view2.dispatch(state.tr.setSelection(TextSelection.near(state.doc.resolve(targetAbs + 2))));
++    const probe = view2.posAtCoords({ left: x, top: view2.coordsAtPos(view2.state.selection.from).top });
++    if (probe && targetNode && probe.pos > targetAbs && probe.pos < targetAbs + targetNode.nodeSize) {
++      view2.dispatch(view2.state.tr.setSelection(TextSelection.create(view2.state.doc, probe.pos)));
++    }
++    view2.focus();
++    return true;
++  }
++  function exitTable(view2, dir) {
++    const state = view2.state;
++    const found2 = findTable(state.selection.$head);
++    if (!found2) return false;
++    const tableStart = found2.start - 1;
++    const after = tableStart + found2.node.nodeSize;
++    const before = tableStart;
++    if (dir === "down" || dir === "right") {
++      const hasNext = after < state.doc.content.size;
++      let tr = state.tr;
++      if (!hasNext) tr = tr.insert(after, schema2.nodes.paragraph.create());
++      tr = tr.setSelection(selectionNear(tr.doc, after + 1, 1));
++      view2.dispatch(tr.scrollIntoView());
++    } else {
++      if (before <= 0) return false;
++      view2.dispatch(state.tr.setSelection(selectionNear(state.doc, before, -1)).scrollIntoView());
++    }
++    view2.focus();
++    return true;
++  }
++  function tableArrows(view2, event) {
++    const key = event.key;
++    if (key !== "ArrowUp" && key !== "ArrowDown" && key !== "ArrowLeft" && key !== "ArrowRight") return false;
++    if (!isInTable(view2.state)) return false;
++    const dir = key === "ArrowUp" ? "up" : key === "ArrowDown" ? "down" : key === "ArrowLeft" ? "left" : "right";
++    const edges = blockEdges(view2);
++    if (!edges || !edges[dir]) return false;
++    return moveInTable(view2, dir);
++  }
++  function enterInTable(state, dispatch, view2) {
++    if (!isInTable(state) || !view2) return false;
++    if (dispatch) moveInTable(view2, "down");
++    return true;
+   }
+   function codeView(node) {
+     const pre = document.createElement("pre");
+@@ -21624,6 +21767,19 @@
+   window.MW = {
+     nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
+     debugQuoteBackspace: () => quoteBackspace(view.state, view.dispatch),
++    debugArrows: (k) => tableArrows(view, { key: k }),
++    debugExit: (d) => exitTable(view, d),
++    debugEdges2: () => blockEdges(view),
++    debugEdge: () => ({
++      focus: view.hasFocus(),
++      active: document.activeElement && document.activeElement.className,
++      inTable: isInTable(view.state),
++      up: view.endOfTextblock("up"),
++      down: view.endOfTextblock("down"),
++      left: view.endOfTextblock("left"),
++      right: view.endOfTextblock("right"),
++      from: view.state.selection.from
++    }),
+     prefs: (m) => applyPrefs(m),
+     toggleSource: () => toggleSource(),
+     toMarkdown: () => currentMarkdown(),
+diff --git a/Resources/editor/src/main.js b/Resources/editor/src/main.js
+index 883171f..efd4edc 100644
+--- a/Resources/editor/src/main.js
++++ b/Resources/editor/src/main.js
+@@ -6,10 +6,10 @@
+  *   - markdown 进出全在 ./md.js（解析 markdown-it，序列化自己写，保证 4 空格缩进与原文一致）
+  *   - 和宿主（C#）的协议保持不变：post({type:...}) / chrome.webview message
+  */
+-import { EditorState, Plugin, TextSelection, AllSelection, NodeSelection } from 'prosemirror-state';
++import { EditorState, Plugin, TextSelection, AllSelection, NodeSelection, Selection as PMSelection } from 'prosemirror-state';
+ import { Slice, Fragment } from 'prosemirror-model';
+ import { Decoration, DecorationSet } from 'prosemirror-view';
+-import { tableEditing, goToNextCell, addRowAfter, addColumnAfter, deleteTable } from 'prosemirror-tables';
++import { tableEditing, goToNextCell, isInTable, findTable, TableMap, addRowAfter, addColumnAfter, deleteTable } from 'prosemirror-tables';
+ import { EditorView } from 'prosemirror-view';
+ import { keymap } from 'prosemirror-keymap';
+ import {
+@@ -97,7 +97,7 @@ function quoteBackspace(state, dispatch) {
+     nodes.push(keptQuote);
+     const tr = state.tr.replaceWith(pos, pos + quote.nodeSize, Fragment.fromArray(nodes));
+     const inside = pos + (header.size > 0 ? header.size + 2 : 1);
+-    tr.setSelection(TextSelection.near(tr.doc.resolve(inside)));
++    tr.setSelection(selectionNear(tr.doc, inside));
+     dispatch(tr.scrollIntoView());
+   }
+   return true;
+@@ -171,7 +171,7 @@ function buildPlugins() {
+ 
+ 
+   const keys = {
+-    Enter: chainCommands(newSiblingIfAtEnd, enterTask, splitListItem(listItem), baseKeymap.Enter),
++    Enter: chainCommands(enterInTable, newSiblingIfAtEnd, enterTask, splitListItem(listItem), baseKeymap.Enter),
+     'Shift-Enter': (state, dispatch) => {
+       if (dispatch) dispatch(state.tr.replaceSelectionWith(schema.nodes.hard_break.create()).scrollIntoView());
+       return true;
+@@ -294,9 +294,143 @@ function buildPlugins() {
+     },
+   });
+ 
+-  return [rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge, cellClick, tableEditing()];
++  const tableArrowsPlugin = new Plugin({
++    props: {
++      handleKeyDown(view, event) {
++        return tableArrows(view, event);
++      },
++    },
++  });
++
++  return [rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge, cellClick,
++    tableArrowsPlugin, tableEditing()];
++}
++
++/* ---------------- 表格里的方向键 ----------------
++   浏览器的默认行为在单元格里很不讲理：↑ 直接跳到表格上面那一段、↓ 把光标丢到元素级、
++   ←/→ 在单元格边界上会把选区弄丢。这里自己接管：
++     ←/→ 在单元格边界上跨格，跨到表格外就落到表格前后
++     ↑/↓ 在同一列里上下走，按原来的横向位置对齐，跨到表格外就落到前后段落
++   不在边界上时返回 false，交给浏览器在单元格内逐字/逐行走。 */
++/* 落在"表格前后""引用里面"这类可能不是行内位置的地方时，找最近的文字位置。
++   prosemirror-state 这版没有 Selection.near，用 findFrom 自己找。 */
++function selectionNear(doc, pos, bias = 1) {
++  const at = Math.max(0, Math.min(pos, doc.content.size));
++  const $p = doc.resolve(at);
++  // 注意别写成全局的 Selection —— WebView 里那是 DOM 的 Selection 接口，
++  // 没有 findFrom/near（会报 "Selection.findFrom is not a function"）
++  return PMSelection.findFrom($p, bias, true) || PMSelection.findFrom($p, -bias, true) || PMSelection.atStart(doc);
++}
++
++/* 判断光标是不是在这个文字块的可视边界上。
++   PM 自带的 endOfTextblock 在表格单元格里经常给错（同一个单行单元格 up=true、
++   down=false、在文字末尾 right=false），所以自己算：左右比位置，上下比行号。 */
++function blockEdges(view) {
++  const { $head } = view.state.selection;
++  if (!$head.parent.isTextblock) return null;
++  const pStart = $head.start($head.depth);
++  const pEnd = $head.end($head.depth);
++  const left = $head.pos <= pStart;
++  const right = $head.pos >= pEnd;
++  let up = left;
++  let down = right;
++  try {
++    const dom = view.nodeDOM(pStart - 1);
++    if (dom && dom.getBoundingClientRect) {
++      const rect = dom.getBoundingClientRect();
++      const style = getComputedStyle(dom);
++      let lh = parseFloat(style.lineHeight);
++      if (!lh || Number.isNaN(lh)) lh = parseFloat(style.fontSize) * 1.6 || 20;
++      const caret = view.coordsAtPos($head.pos);
++      const lines = Math.max(1, Math.round(rect.height / lh));
++      const idx = Math.round((caret.top - rect.top) / lh);
++      up = idx <= 0;
++      down = idx >= lines - 1;
++    }
++  } catch (e) { /* 量不出来就按左右边界算 */ }
++  return { up, down, left, right };
+ }
+ 
++/* 表格内移动：dir = 'left' | 'right' | 'up' | 'down'
++   左右走相邻单元格，上下走同一列；到表格边界就落到表格前后的正文。 */
++function moveInTable(view, dir) {
++  const state = view.state;
++  const found = findTable(state.selection.$head);
++  if (!found) return false;
++  const $head = state.selection.$head;
++  let cellStart = -1;
++  for (let d = $head.depth; d > 0; d--) {
++    const n = $head.node(d).type.name;
++    if (n === 'table_cell' || n === 'table_header') { cellStart = $head.before(d); break; }
++  }
++  if (cellStart < 0) return false;
++
++  if (dir === 'left' || dir === 'right') {
++    if (goToNextCell(dir === 'left' ? -1 : 1)(state, view.dispatch)) { view.focus(); return true; }
++    return exitTable(view, dir);
++  }
++
++  const map = TableMap.get(found.node);
++  const rect = map.findCell(cellStart - found.start);
++  const targetRow = rect.top + (dir === 'up' ? -1 : 1);
++  if (targetRow < 0 || targetRow >= map.height) return exitTable(view, dir);
++
++  const targetAbs = found.start + map.map[targetRow * map.width + rect.left];
++  const targetNode = state.doc.nodeAt(targetAbs);
++  const x = view.coordsAtPos(state.selection.from).left;
++  view.dispatch(state.tr.setSelection(TextSelection.near(state.doc.resolve(targetAbs + 2))));
++  // 按原来的横向位置在目标单元格里对齐（对不进去就停在单元格开头）
++  const probe = view.posAtCoords({ left: x, top: view.coordsAtPos(view.state.selection.from).top });
++  if (probe && targetNode && probe.pos > targetAbs && probe.pos < targetAbs + targetNode.nodeSize) {
++    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, probe.pos)));
++  }
++  view.focus();
++  return true;
++}
++
++/* 离开表格：落到表格前/后的正文；后面没有块就补一个空段落 */
++function exitTable(view, dir) {
++  const state = view.state;
++  const found = findTable(state.selection.$head);
++  if (!found) return false;
++  // findTable().start 指向表格内容起点（= 表格节点位置 + 1），这里要的是节点位置
++  const tableStart = found.start - 1;
++  const after = tableStart + found.node.nodeSize;
++  const before = tableStart;
++  if (dir === 'down' || dir === 'right') {
++    const hasNext = after < state.doc.content.size;
++    let tr = state.tr;
++    if (!hasNext) tr = tr.insert(after, schema.nodes.paragraph.create());
++    tr = tr.setSelection(selectionNear(tr.doc, after + 1, 1));
++    view.dispatch(tr.scrollIntoView());
++  } else {
++    if (before <= 0) return false;
++    view.dispatch(state.tr.setSelection(selectionNear(state.doc, before, -1)).scrollIntoView());
++  }
++  view.focus();
++  return true;
++}
++
++function tableArrows(view, event) {
++  const key = event.key;
++  if (key !== 'ArrowUp' && key !== 'ArrowDown' && key !== 'ArrowLeft' && key !== 'ArrowRight') return false;
++  if (!isInTable(view.state)) return false;
++  const dir = key === 'ArrowUp' ? 'up' : key === 'ArrowDown' ? 'down' : key === 'ArrowLeft' ? 'left' : 'right';
++  // 只有到了这一块文字的可视边界才跨格，否则保持原生移动
++  const edges = blockEdges(view);
++  if (!edges || !edges[dir]) return false;
++  return moveInTable(view, dir);
++}
++
++/* 表格里按回车：往下走一格（和 Excel/Notion 一样），最后一行就落到表格下面。
++   不然 PM 默认会在单元格里再切一个段落出来，markdown 表格装不下，序列化会丢东西。 */
++function enterInTable(state, dispatch, view) {
++  if (!isInTable(state) || !view) return false;
++  if (dispatch) moveInTable(view, 'down');
++  return true;
++}
++
++
+ /* ---------------- 代码块高亮（node view） ---------------- */
+ 
+ function codeView(node) {
+@@ -565,6 +699,19 @@ window.addEventListener('scroll', () => {
+ window.MW = {
+   nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
+   debugQuoteBackspace: () => quoteBackspace(view.state, view.dispatch),
++  debugArrows: (k) => tableArrows(view, { key: k }),
++  debugExit: (d) => exitTable(view, d),
++  debugEdges2: () => blockEdges(view),
++  debugEdge: () => ({
++    focus: view.hasFocus(),
++    active: document.activeElement && document.activeElement.className,
++    inTable: isInTable(view.state),
++    up: view.endOfTextblock('up'),
++    down: view.endOfTextblock('down'),
++    left: view.endOfTextblock('left'),
++    right: view.endOfTextblock('right'),
++    from: view.state.selection.from,
++  }),
+   prefs: (m) => applyPrefs(m),
+   toggleSource: () => toggleSource(),
+   toMarkdown: () => currentMarkdown(),
+diff --git a/Resources/editor/src/md.js b/Resources/editor/src/md.js
+index fe8e902..c4bf2f1 100644
+--- a/Resources/editor/src/md.js
++++ b/Resources/editor/src/md.js
+@@ -82,17 +82,9 @@ const TASK_RE = /^\[([ xX])\]\s?/;
+ export function parseMarkdown(text) {
+   let doc = parser.parse(text || '');
+ 
+-  const found = [];
+-  doc.descendants((node, pos) => {
+-    if (node.type.name !== 'list_item') return;
+-    const first = node.firstChild;
+-    if (!first || first.type.name !== 'paragraph') return;
+-    const m = TASK_RE.exec(first.textContent);
+-    if (m) found.push({ pos, strip: m[0].length, checked: /x/i.test(m[1]) });
+-  });
+-  if (!found.length) return doc;
+-
+-  // 表格：parser 先产出 table_raw 占位（原文），这里换成真表格节点
++  /* 表格：parser 先产出 table_raw 占位（原文），这里换成真表格节点。
++     注意这段必须在"任务项"提前返回之前跑 —— 否则没有任务项的文档里表格永远是
++     只读的 table_raw（旧版症状：表格看着对，但点进去改不了）。 */
+   const tables = [];
+   doc.descendants((node, pos) => {
+     if (node.type.name === 'table_raw') tables.push({ pos, raw: node.attrs.raw || '' });
+@@ -107,6 +99,18 @@ export function parseMarkdown(text) {
+     doc = trT.doc;
+   }
+ 
++  /* 把 "- [x] 文本" 变成 checked 属性：markdown-it 只把 [] 当普通文本，
++     所以解析后走一遍文档树，删掉前缀并给 list_item 打标记 */
++  const found = [];
++  doc.descendants((node, pos) => {
++    if (node.type.name !== 'list_item') return;
++    const first = node.firstChild;
++    if (!first || first.type.name !== 'paragraph') return;
++    const m = TASK_RE.exec(first.textContent);
++    if (m) found.push({ pos, strip: m[0].length, checked: /x/i.test(m[1]) });
++  });
++  if (!found.length) return doc;
++
+   // 从后往前改，前面的位置不会因为删除而移动
+   let tr = EditorState.create({ doc }).tr;
+   found.sort((a, b) => b.pos - a.pos);
+@@ -118,6 +122,7 @@ export function parseMarkdown(text) {
+   return tr.doc;
+ }
+ 
++
+ /* ---------------- GFM 表格 ↔ PM table ---------------- */
+ 
+ function splitRow(line) {
+@@ -171,7 +176,13 @@ export function buildTableNode(raw) {
+     const made = [];
+     for (let i = 0; i < cols; i++) {
+       const text = cells[i] == null ? '' : cells[i];
+-      made.push(type.create({ alignment: aligns[i] || null }, inlineFragment(text) || null));
++      // 单元格内容必须是块（schema 里 cellContent: 'paragraph'）。
++      // 以前这里直接塞行内 fragment，节点内容和 schema 不符：DOM 里没有 <p>，
++      // 选中位置的 parent 就是 table_cell（不是 textblock），endOfTextblock 之类
++      // 全算错 —— 表格里方向键乱跳就是这个原因。
++      const inline = inlineFragment(text);
++      const para = schema.nodes.paragraph.create(null, inline || null);
++      made.push(type.create({ alignment: aligns[i] || null }, para));
+     }
+     return schema.nodes.table_row.create(null, made);
+   });
+@@ -222,6 +233,17 @@ function paragraphText(node, indent) {
+   return out;
+ }
+ 
++/* 单元格内容：走 inline() 保住粗体/链接/行内代码，换行写成 <br>
++   （GFM 表格里一个单元格只能占一行，多段/硬换行都压成 <br>） */
++function cellMd(cell) {
++  const parts = [];
++  cell.forEach((blk) => {
++    if (blk.isTextblock) parts.push(inline(blk).replace(/\n/g, '<br>'));
++    else parts.push(blk.textContent || '');
++  });
++  return parts.join('<br>').replace(/\|/g, '\\|');
++}
++
+ function oneBlock(node, indent, ctx) {
+   const pad = ' '.repeat(indent);
+   switch (node.type.name) {
+@@ -245,7 +267,7 @@ function oneBlock(node, indent, ctx) {
+         const cells = [];
+         const delims = [];
+         row.forEach((cell, __, ci) => {
+-          cells.push((cell.textContent || '').replace(/[|]/g, '\|'));
++          cells.push(cellMd(cell));
+           const a = cell.attrs.alignment || (node.attrs.aligns || [])[ci];
+           delims.push(a === 'center' ? ':---:' : a === 'right' ? '---:' : a === 'left' ? ':---' : '---');
+         });
+diff --git a/sample/try-now.md b/sample/try-now.md
+index b0fd9c4..4939952 100644
+--- a/sample/try-now.md
++++ b/sample/try-now.md
+@@ -69,8 +69,11 @@ function greet(name) {
+ 
+ 表格现在可以直接改：
+ 
+-- 点进单元格打字；
++- 点进单元格打字（点单元格内边距也算）；
+ - `Tab` / `Shift+Tab` 在单元格之间前后跳；
++- 方向键按格子走：←/→ 换格、↑/↓ 同列上下，到表格边缘就落到表格前后的正文；
++- 单元格里按回车往下一格走，最后一行就走到表格下面（不会在格子里塞段落）；
++- `Shift+回车` 仍然是格内换行，写回 markdown 时是 `<br>`；
+ - 加粗、行内代码、链接在单元格里都能用（GFM 的 `\|` 转义也会原样写回）。
+ 
+ 列宽不保存到 markdown（GFM 没有列宽概念），对齐方式按 `|:---:|` 那一行保留。
+diff --git a/tests/dom-probe.mjs b/tests/dom-probe.mjs
+index 96ec530..905f3b7 100644
+--- a/tests/dom-probe.mjs
++++ b/tests/dom-probe.mjs
+@@ -75,6 +75,40 @@ if (process.env.PRE_EVAL) {
+ const out = await ev(`(() => {
+   const needle = ${JSON.stringify(needle)};
+   const sel = ${JSON.stringify(process.env.PROBE_SEL || '')};
++  if (sel === '__docjson') {
++    const v = window.MW.view();
++    const out = [];
++    v.state.doc.forEach((n, off) => out.push({ t: n.type.name, off, txt: n.textContent.slice(0, 14), attrs: Object.keys(n.attrs) }));
++    return out;
++  }
++  if (sel === '__edge2') {
++    const v = window.MW.view();
++    const { $head } = v.state.selection;
++    const pStart = $head.start($head.depth);
++    const dom = v.nodeDOM(pStart - 1);
++    return {
++      edges: window.MW.debugEdges2(),
++      domTag: dom && dom.tagName, domClass: dom && dom.className,
++      rect: dom && dom.getBoundingClientRect ? (() => { const r = dom.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height)]; })() : null,
++      caret: (() => { const c = v.coordsAtPos($head.pos); return [Math.round(c.top), Math.round(c.bottom)]; })(),
++      lh: dom ? getComputedStyle(dom).lineHeight : null,
++      pos: $head.pos, pStart, pEnd: $head.end($head.depth),
++    };
++  }
++  if (sel === '__edge') {
++    return window.MW.debugEdge();
++  }
++  if (sel === '__press') {
++    const v = window.MW.view();
++    const key = window.__k;
++    const ev = new KeyboardEvent('keydown', { key, code: key, bubbles: true, cancelable: true });
++    v.dom.dispatchEvent(ev);
++    const s2 = v.state.selection;
++    const $f = s2.$from;
++    const path = [];
++    for (let d = 1; d <= $f.depth; d++) path.push($f.node(d).type.name);
++    return { key, from: s2.from, path, text: $f.parent.textContent, internal: ev.defaultPrevented };
++  }
+   if (sel === '__quotecall') {
+     const v = window.MW.view();
+     const walk = document.createTreeWalker(v.dom, 4, null, false);
+-- 
+2.56.0.windows.4
+

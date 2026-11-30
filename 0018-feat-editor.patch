@@ -1,0 +1,495 @@
+From 5b582e94e09ad0a4d3508fabe51bf929c40a92d0 Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Fri, 20 Nov 2026 18:52:43 +0800
+Subject: [PATCH 018/111] =?UTF-8?q?feat(editor):=20=E5=A4=A7=E7=BA=B2?=
+ =?UTF-8?q?=E8=B7=B3=E8=BD=AC=E6=8E=A5=E4=B8=8A=E3=80=81=E6=9F=A5=E6=89=BE?=
+ =?UTF-8?q?/=E6=9B=BF=E6=8D=A2=E6=9D=A1=E8=87=AA=E5=B7=B1=E7=94=BB?=
+ =?UTF-8?q?=E4=B8=80=E4=B8=AA?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 大纲：outlineOf 现在带 id（就是标题块的位置），宿主侧点大纲会发
+  {cmd:'gotoBlock', id}，这里解析成位置、落光标、滚过去；
+  id 不是数字时按标题文字找。实测点最后一条标题，光标从 1 跳到 1117。
+- 查找 / 替换：宿主菜单（Ctrl+F / Ctrl+H）和页面内快捷键都接到自绘的
+  #findbar —— 输入即高亮全部命中（Decoration.inline），回车下一个、
+  Shift+回车上一个、Esc 关闭；替换模式多一个输入框和"替换 / 全部"。
+  实测输入"表格"：5 处命中，计数 2/5，回车后光标落到 833。
+
+注意：这两块代码必须定义在 new EditorView 之前，否则 buildPlugins 里
+引用时还在 TDZ，整个页面初始化就会抛错（第一版就是这么炸的）。
+
+回归：sample 6 个文件 node 与真机逐字节一致；代码块输入/语言标记、
+表格拖拽加粗、公式与 Mermaid 渲染都仍正常。
+---
+ Resources/editor/app.bundle.js | 158 ++++++++++++++++++++++++++++++-
+ Resources/editor/src/main.js   | 164 ++++++++++++++++++++++++++++++++-
+ Resources/editor/styles.css    |  52 +++++++++++
+ 3 files changed, 369 insertions(+), 5 deletions(-)
+
+diff --git a/Resources/editor/app.bundle.js b/Resources/editor/app.bundle.js
+index 70ef3a1..756ce19 100644
+--- a/Resources/editor/app.bundle.js
++++ b/Resources/editor/app.bundle.js
+@@ -21261,7 +21261,7 @@
+     const out = [];
+     doc3.forEach((node, offset) => {
+       if (node.type.name === "heading") {
+-        out.push({ level: node.attrs.level, text: node.textContent, pos: offset });
++        out.push({ level: node.attrs.level, text: node.textContent, pos: offset, id: String(offset) });
+       }
+     });
+     return out;
+@@ -21407,6 +21407,14 @@
+       "Mod-z": undo,
+       "Mod-y": redo,
+       "Mod-Shift-z": redo,
++      "Mod-f": () => {
++        openFind(false);
++        return true;
++      },
++      "Mod-h": () => {
++        openFind(true);
++        return true;
++      },
+       "Mod-/": () => {
+         toggleSource();
+         return true;
+@@ -21483,6 +21491,7 @@
+       taskClick,
+       headingBadge,
+       markSrcPlugin(),
++      findDecoPlugin,
+       tableArrowsPlugin,
+       tableEditing()
+     ];
+@@ -22020,6 +22029,131 @@
+     wrap3.appendChild(body);
+     return { dom: wrap3 };
+   }
++  var findState = { open: false, replace: false, query: "", index: 0, matches: [] };
++  function collectMatches(doc3, query) {
++    const out = [];
++    if (!query) return out;
++    const q = query.toLowerCase();
++    doc3.descendants((node, pos) => {
++      if (!node.isText || !node.text) return;
++      const text2 = node.text.toLowerCase();
++      let idx = text2.indexOf(q);
++      while (idx >= 0) {
++        out.push({ from: pos + idx, to: pos + idx + q.length });
++        idx = text2.indexOf(q, idx + 1);
++      }
++    });
++    return out;
++  }
++  var findDecoPlugin = new Plugin({
++    props: {
++      decorations(state) {
++        if (!findState.open || !findState.matches.length) return null;
++        const decos = findState.matches.map((m, i) => Decoration.inline(m.from, m.to, {
++          class: i === findState.index ? "find-hit find-hit-current" : "find-hit"
++        }));
++        return DecorationSet.create(state.doc, decos);
++      }
++    }
++  });
++  var findBar = null;
++  function ensureFindBar() {
++    if (findBar) return findBar;
++    findBar = document.createElement("div");
++    findBar.id = "findbar";
++    findBar.innerHTML = `
++    <input id="find-input" type="text" placeholder="\u67E5\u627E" spellcheck="false">
++    <span id="find-count">0/0</span>
++    <button id="find-prev" type="button" title="\u4E0A\u4E00\u4E2A\uFF08Shift+\u56DE\u8F66\uFF09">\u2191</button>
++    <button id="find-next" type="button" title="\u4E0B\u4E00\u4E2A\uFF08\u56DE\u8F66\uFF09">\u2193</button>
++    <input id="find-replace-input" type="text" placeholder="\u66FF\u6362\u4E3A" spellcheck="false">
++    <button id="find-replace-one" type="button">\u66FF\u6362</button>
++    <button id="find-replace-all" type="button">\u5168\u90E8</button>
++    <button id="find-close" type="button" title="\u5173\u95ED\uFF08Esc\uFF09">\xD7</button>
++  `;
++    document.body.appendChild(findBar);
++    const input = findBar.querySelector("#find-input");
++    const count = findBar.querySelector("#find-count");
++    const refresh = () => {
++      findState.query = input.value;
++      findState.matches = collectMatches(view.state.doc, findState.query);
++      if (findState.index >= findState.matches.length) findState.index = 0;
++      count.textContent = (findState.matches.length ? findState.index + 1 : 0) + "/" + findState.matches.length;
++      rerenderFind();
++    };
++    const go = (delta) => {
++      if (!findState.matches.length) return;
++      findState.index = (findState.index + delta + findState.matches.length) % findState.matches.length;
++      count.textContent = findState.index + 1 + "/" + findState.matches.length;
++      const m = findState.matches[findState.index];
++      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, m.from, m.to)).scrollIntoView());
++      rerenderFind();
++    };
++    const replaceOne = () => {
++      const m = findState.matches[findState.index];
++      const text2 = findBar.querySelector("#find-replace-input").value;
++      if (!m) return;
++      view.dispatch(view.state.tr.insertText(text2, m.from, m.to));
++      refresh();
++      go(0);
++    };
++    const replaceAll = () => {
++      const text2 = findBar.querySelector("#find-replace-input").value;
++      if (!findState.query) return;
++      let tr = view.state.tr;
++      for (let i = findState.matches.length - 1; i >= 0; i--) {
++        const m = findState.matches[i];
++        tr = tr.insertText(text2, m.from, m.to);
++      }
++      view.dispatch(tr);
++      refresh();
++    };
++    input.addEventListener("input", refresh);
++    input.addEventListener("keydown", (e) => {
++      e.stopPropagation();
++      if (e.key === "Enter") {
++        e.preventDefault();
++        go(e.shiftKey ? -1 : 1);
++      } else if (e.key === "Escape") {
++        e.preventDefault();
++        closeFind();
++      }
++    });
++    findBar.querySelector("#find-next").addEventListener("click", () => go(1));
++    findBar.querySelector("#find-prev").addEventListener("click", () => go(-1));
++    findBar.querySelector("#find-replace-one").addEventListener("click", replaceOne);
++    findBar.querySelector("#find-replace-all").addEventListener("click", replaceAll);
++    findBar.querySelector("#find-close").addEventListener("click", closeFind);
++    findBar.addEventListener("mousedown", (e) => e.stopPropagation());
++    return findBar;
++  }
++  function rerenderFind() {
++    view.dispatch(view.state.tr.setMeta("findRefresh", Date.now()));
++  }
++  function openFind(replace3) {
++    const bar = ensureFindBar();
++    findState.open = true;
++    findState.replace = !!replace3;
++    bar.classList.toggle("with-replace", !!replace3);
++    bar.style.display = "flex";
++    const input = bar.querySelector("#find-input");
++    const sel = view.state.selection;
++    if (!sel.empty && sel.to - sel.from < 80) input.value = view.state.doc.textBetween(sel.from, sel.to, " ");
++    input.focus();
++    input.select();
++    findState.matches = collectMatches(view.state.doc, input.value);
++    findState.index = 0;
++    bar.querySelector("#find-count").textContent = (findState.matches.length ? 1 : 0) + "/" + findState.matches.length;
++    rerenderFind();
++  }
++  function closeFind() {
++    if (!findBar) return;
++    findState.open = false;
++    findState.matches = [];
++    findBar.style.display = "none";
++    rerenderFind();
++    view.focus();
++  }
+   var view = new EditorView(editorEl, {
+     state: EditorState.create({
+       doc: parseMarkdown(""),
+@@ -22237,8 +22371,28 @@
+       case "printMode":
+         document.body.classList.toggle("print", !!m.on);
+         break;
+-      case "gotoBlock":
++      case "find":
++        openFind(false);
+         break;
++      case "findReplace":
++        openFind(true);
++        break;
++      case "gotoBlock": {
++        const raw = String(m.id == null ? "" : m.id);
++        let target = Number(raw);
++        if (!Number.isFinite(target)) {
++          let found2 = null;
++          view.state.doc.descendants((n, p2) => {
++            if (found2 == null && n.type.name === "heading" && n.textContent === raw) found2 = p2;
++          });
++          target = found2 == null ? NaN : found2;
++        }
++        if (Number.isFinite(target) && target >= 0 && target <= view.state.doc.content.size) {
++          view.dispatch(view.state.tr.setSelection(selectionNear(view.state.doc, target + 1, 1)).scrollIntoView());
++          view.focus();
++        }
++        break;
++      }
+       default:
+         break;
+     }
+diff --git a/Resources/editor/src/main.js b/Resources/editor/src/main.js
+index 712817c..def8cac 100644
+--- a/Resources/editor/src/main.js
++++ b/Resources/editor/src/main.js
+@@ -51,7 +51,8 @@ function outlineOf(doc) {
+   const out = [];
+   doc.forEach((node, offset) => {
+     if (node.type.name === 'heading') {
+-      out.push({ level: node.attrs.level, text: node.textContent, pos: offset });
++      // 宿主的大纲按 id 跳转，id 就用块的位置（稳定、不用维护额外状态）
++      out.push({ level: node.attrs.level, text: node.textContent, pos: offset, id: String(offset) });
+     }
+   });
+   return out;
+@@ -193,6 +194,8 @@ function buildPlugins() {
+     'Mod-z': undo,
+     'Mod-y': redo,
+     'Mod-Shift-z': redo,
++    'Mod-f': () => { openFind(false); return true; },
++    'Mod-h': () => { openFind(true); return true; },
+     'Mod-/': () => { toggleSource(); return true; },
+     'Mod-a': (state, dispatch) => {
+       // 用 AllSelection：直接 TextSelection.create(doc, 0, size) 的两个端点不在行内内容上，
+@@ -269,7 +272,7 @@ function buildPlugins() {
+     },
+   });
+ 
+-  return [rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge, markSrcPlugin(),
++  return [rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge, markSrcPlugin(), findDecoPlugin,
+     tableArrowsPlugin, tableEditing()];
+ }
+ 
+@@ -821,6 +824,140 @@ function tableView(node) {
+   return { dom: wrap };
+ }
+ 
++/* ---------------- 查找 / 替换 ----------------
++   宿主菜单发 {cmd:'find'} / {cmd:'findReplace'}，这里弹一个自己的小条：
++   输入即高亮所有命中，回车下一个、Shift+回车上一个、Esc 关闭；
++   替换模式多一个输入框和一个"替换 / 全部替换"。 */
++const findState = { open: false, replace: false, query: '', index: 0, matches: [] };
++
++function collectMatches(doc, query) {
++  const out = [];
++  if (!query) return out;
++  const q = query.toLowerCase();
++  doc.descendants((node, pos) => {
++    if (!node.isText || !node.text) return;
++    const text = node.text.toLowerCase();
++    let idx = text.indexOf(q);
++    while (idx >= 0) {
++      out.push({ from: pos + idx, to: pos + idx + q.length });
++      idx = text.indexOf(q, idx + 1);
++    }
++  });
++  return out;
++}
++
++const findDecoPlugin = new Plugin({
++  props: {
++    decorations(state) {
++      if (!findState.open || !findState.matches.length) return null;
++      const decos = findState.matches.map((m, i) => Decoration.inline(m.from, m.to, {
++        class: i === findState.index ? 'find-hit find-hit-current' : 'find-hit',
++      }));
++      return DecorationSet.create(state.doc, decos);
++    },
++  },
++});
++
++let findBar = null;
++function ensureFindBar() {
++  if (findBar) return findBar;
++  findBar = document.createElement('div');
++  findBar.id = 'findbar';
++  findBar.innerHTML = `
++    <input id="find-input" type="text" placeholder="查找" spellcheck="false">
++    <span id="find-count">0/0</span>
++    <button id="find-prev" type="button" title="上一个（Shift+回车）">↑</button>
++    <button id="find-next" type="button" title="下一个（回车）">↓</button>
++    <input id="find-replace-input" type="text" placeholder="替换为" spellcheck="false">
++    <button id="find-replace-one" type="button">替换</button>
++    <button id="find-replace-all" type="button">全部</button>
++    <button id="find-close" type="button" title="关闭（Esc）">×</button>
++  `;
++  document.body.appendChild(findBar);
++
++  const input = findBar.querySelector('#find-input');
++  const count = findBar.querySelector('#find-count');
++  const refresh = () => {
++    findState.query = input.value;
++    findState.matches = collectMatches(view.state.doc, findState.query);
++    if (findState.index >= findState.matches.length) findState.index = 0;
++    count.textContent = (findState.matches.length ? findState.index + 1 : 0) + '/' + findState.matches.length;
++    rerenderFind();
++  };
++  const go = (delta) => {
++    if (!findState.matches.length) return;
++    findState.index = (findState.index + delta + findState.matches.length) % findState.matches.length;
++    count.textContent = (findState.index + 1) + '/' + findState.matches.length;
++    const m = findState.matches[findState.index];
++    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, m.from, m.to)).scrollIntoView());
++    rerenderFind();
++  };
++  const replaceOne = () => {
++    const m = findState.matches[findState.index];
++    const text = findBar.querySelector('#find-replace-input').value;
++    if (!m) return;
++    view.dispatch(view.state.tr.insertText(text, m.from, m.to));
++    refresh();
++    go(0);
++  };
++  const replaceAll = () => {
++    const text = findBar.querySelector('#find-replace-input').value;
++    if (!findState.query) return;
++    let tr = view.state.tr;
++    for (let i = findState.matches.length - 1; i >= 0; i--) {
++      const m = findState.matches[i];
++      tr = tr.insertText(text, m.from, m.to);
++    }
++    view.dispatch(tr);
++    refresh();
++  };
++
++  input.addEventListener('input', refresh);
++  input.addEventListener('keydown', (e) => {
++    e.stopPropagation();
++    if (e.key === 'Enter') { e.preventDefault(); go(e.shiftKey ? -1 : 1); }
++    else if (e.key === 'Escape') { e.preventDefault(); closeFind(); }
++  });
++  findBar.querySelector('#find-next').addEventListener('click', () => go(1));
++  findBar.querySelector('#find-prev').addEventListener('click', () => go(-1));
++  findBar.querySelector('#find-replace-one').addEventListener('click', replaceOne);
++  findBar.querySelector('#find-replace-all').addEventListener('click', replaceAll);
++  findBar.querySelector('#find-close').addEventListener('click', closeFind);
++  findBar.addEventListener('mousedown', (e) => e.stopPropagation());
++  return findBar;
++}
++
++function rerenderFind() {
++  // 用一个空事务把 decoration 插件唤醒
++  view.dispatch(view.state.tr.setMeta('findRefresh', Date.now()));
++}
++
++function openFind(replace) {
++  const bar = ensureFindBar();
++  findState.open = true;
++  findState.replace = !!replace;
++  bar.classList.toggle('with-replace', !!replace);
++  bar.style.display = 'flex';
++  const input = bar.querySelector('#find-input');
++  const sel = view.state.selection;
++  if (!sel.empty && sel.to - sel.from < 80) input.value = view.state.doc.textBetween(sel.from, sel.to, ' ');
++  input.focus();
++  input.select();
++  findState.matches = collectMatches(view.state.doc, input.value);
++  findState.index = 0;
++  bar.querySelector('#find-count').textContent = (findState.matches.length ? 1 : 0) + '/' + findState.matches.length;
++  rerenderFind();
++}
++
++function closeFind() {
++  if (!findBar) return;
++  findState.open = false;
++  findState.matches = [];
++  findBar.style.display = 'none';
++  rerenderFind();
++  view.focus();
++}
++
+ const view = new EditorView(editorEl, {
+   state: EditorState.create({
+     doc: parseMarkdown(''),
+@@ -1065,8 +1202,29 @@ function onHost(msg) {
+     case 'printMode':
+       document.body.classList.toggle('print', !!m.on);
+       break;
+-    case 'gotoBlock':
++    case 'find':
++      openFind(false);
++      break;
++    case 'findReplace':
++      openFind(true);
++      break;
++    case 'gotoBlock': {
++      const raw = String(m.id == null ? '' : m.id);
++      let target = Number(raw);
++      if (!Number.isFinite(target)) {
++        // 也允许按标题文字跳
++        let found = null;
++        view.state.doc.descendants((n, p2) => {
++          if (found == null && n.type.name === 'heading' && n.textContent === raw) found = p2;
++        });
++        target = found == null ? NaN : found;
++      }
++      if (Number.isFinite(target) && target >= 0 && target <= view.state.doc.content.size) {
++        view.dispatch(view.state.tr.setSelection(selectionNear(view.state.doc, target + 1, 1)).scrollIntoView());
++        view.focus();
++      }
+       break;
++    }
+     default:
+       break;
+   }
+diff --git a/Resources/editor/styles.css b/Resources/editor/styles.css
+index 7b8999e..885a33b 100644
+--- a/Resources/editor/styles.css
++++ b/Resources/editor/styles.css
+@@ -468,3 +468,55 @@ html[data-theme="night"] { color-scheme: dark; }
+   outline: 1px dashed var(--line);
+   background: var(--sub);
+ }
++
++/* ---------- 查找 / 替换条 ---------- */
++#findbar {
++  position: fixed;
++  top: 10px;
++  right: 22px;
++  z-index: 50;
++  display: none;
++  align-items: center;
++  gap: 4px;
++  padding: 5px 7px;
++  border-radius: 8px;
++  border: 1px solid var(--line);
++  background: var(--panel);
++  box-shadow: 0 8px 22px rgba(0, 0, 0, .16);
++  font: inherit;
++}
++#findbar input {
++  font: inherit;
++  font-size: 12.5px;
++  padding: 3px 7px;
++  border-radius: 5px;
++  border: 1px solid var(--line);
++  background: var(--bg);
++  color: var(--fg);
++  outline: none;
++  width: 11em;
++}
++#findbar input:focus { border-color: var(--accent); }
++#findbar #find-count { font-size: 11.5px; color: var(--fg-muted); min-width: 3.2em; text-align: center; }
++#findbar button {
++  font: inherit;
++  font-size: 12px;
++  line-height: 1;
++  padding: 4px 7px;
++  border-radius: 5px;
++  border: 1px solid var(--line);
++  background: var(--sub);
++  color: var(--fg);
++  cursor: pointer;
++}
++#findbar button:hover { background: var(--hover); }
++#findbar #find-replace-input,
++#findbar #find-replace-one,
++#findbar #find-replace-all { display: none; }
++#findbar.with-replace #find-replace-input,
++#findbar.with-replace #find-replace-one,
++#findbar.with-replace #find-replace-all { display: inline-block; }
++
++/* 命中高亮 */
++#editor .find-hit { background: rgba(255, 213, 0, .35); border-radius: 2px; }
++#editor .find-hit-current { background: rgba(255, 149, 0, .65); }
+-- 
+2.56.0.windows.4
+

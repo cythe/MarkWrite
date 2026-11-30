@@ -69,9 +69,9 @@
         // :: (string, string, any) → OrderedMap
         // Add a key after the given key. If `place` is not found, the new
         // key is added to the end.
-        addBefore: function(place, key, value) {
+        addBefore: function(place2, key, value) {
           var without = this.remove(key), content = without.content.slice();
-          var found2 = without.find(place);
+          var found2 = without.find(place2);
           content.splice(found2 == -1 ? content.length : found2, 0, key, value);
           return new OrderedMap(content);
         },
@@ -890,11 +890,11 @@
         replaced by the given node.
         */
         replaceChild(index, node) {
-          let current = this.content[index];
-          if (current == node)
+          let current2 = this.content[index];
+          if (current2 == node)
             return this;
           let copy2 = this.content.slice();
-          let size = this.size + node.nodeSize - current.nodeSize;
+          let size = this.size + node.nodeSize - current2.nodeSize;
           copy2[index] = node;
           return new _Fragment(copy2, size);
         }
@@ -2185,17 +2185,17 @@
         computeWrapping(target) {
           let seen = /* @__PURE__ */ Object.create(null), active2 = [{ match: this, type: null, via: null }];
           while (active2.length) {
-            let current = active2.shift(), match2 = current.match;
+            let current2 = active2.shift(), match2 = current2.match;
             if (match2.matchType(target)) {
               let result = [];
-              for (let obj = current; obj.type; obj = obj.via)
+              for (let obj = current2; obj.type; obj = obj.via)
                 result.push(obj.type);
               return result.reverse();
             }
             for (let i = 0; i < match2.next.length; i++) {
               let { type, next } = match2.next[i];
-              if (!type.isLeaf && !type.hasRequiredAttrs() && !(type.name in seen) && (!current.type || next.validEnd)) {
-                active2.push({ match: type.contentMatch, type, via: current });
+              if (!type.isLeaf && !type.hasRequiredAttrs() && !(type.name in seen) && (!current2.type || next.validEnd)) {
+                active2.push({ match: type.contentMatch, type, via: current2 });
                 seen[type.name] = true;
               }
             }
@@ -11237,7 +11237,7 @@
         document container. If it is `null`, the editor will not be
         added to the document.
         */
-        constructor(place, props) {
+        constructor(place2, props) {
           this._root = null;
           this.focused = false;
           this.trackWrites = null;
@@ -11255,13 +11255,13 @@
           this.directPlugins = props.plugins || [];
           this.directPlugins.forEach(checkStateComponent);
           this.dispatch = this.dispatch.bind(this);
-          this.dom = place && place.mount || document.createElement("div");
-          if (place) {
-            if (place.appendChild)
-              place.appendChild(this.dom);
-            else if (typeof place == "function")
-              place(this.dom);
-            else if (place.mount)
+          this.dom = place2 && place2.mount || document.createElement("div");
+          if (place2) {
+            if (place2.appendChild)
+              place2.appendChild(this.dom);
+            else if (typeof place2 == "function")
+              place2(this.dom);
+            else if (place2.mount)
               this.mounted = true;
           }
           this.editable = getEditable(this);
@@ -13294,16 +13294,16 @@
       exclude = decode.defaultChars;
     }
     const cache = getDecodeCache(exclude);
-    return string.replace(/(%[a-f0-9]{2})+/gi, function(seq) {
+    return string.replace(/(%[a-f0-9]{2})+/gi, function(seq2) {
       let result = "";
-      for (let i = 0, l = seq.length; i < l; i += 3) {
-        const b1 = parseInt(seq.slice(i + 1, i + 3), 16);
+      for (let i = 0, l = seq2.length; i < l; i += 3) {
+        const b1 = parseInt(seq2.slice(i + 1, i + 3), 16);
         if (b1 < 128) {
           result += cache[b1];
           continue;
         }
         if ((b1 & 224) === 192 && i + 3 < l) {
-          const b2 = parseInt(seq.slice(i + 4, i + 6), 16);
+          const b2 = parseInt(seq2.slice(i + 4, i + 6), 16);
           if ((b2 & 192) === 128) {
             const chr = b1 << 6 & 1984 | b2 & 63;
             if (chr < 128) {
@@ -13316,8 +13316,8 @@
           }
         }
         if ((b1 & 240) === 224 && i + 6 < l) {
-          const b2 = parseInt(seq.slice(i + 4, i + 6), 16);
-          const b3 = parseInt(seq.slice(i + 7, i + 9), 16);
+          const b2 = parseInt(seq2.slice(i + 4, i + 6), 16);
+          const b3 = parseInt(seq2.slice(i + 7, i + 9), 16);
           if ((b2 & 192) === 128 && (b3 & 192) === 128) {
             const chr = b1 << 12 & 61440 | b2 << 6 & 4032 | b3 & 63;
             if (chr < 2048 || chr >= 55296 && chr <= 57343) {
@@ -13330,9 +13330,9 @@
           }
         }
         if ((b1 & 248) === 240 && i + 9 < l) {
-          const b2 = parseInt(seq.slice(i + 4, i + 6), 16);
-          const b3 = parseInt(seq.slice(i + 7, i + 9), 16);
-          const b4 = parseInt(seq.slice(i + 10, i + 12), 16);
+          const b2 = parseInt(seq2.slice(i + 4, i + 6), 16);
+          const b3 = parseInt(seq2.slice(i + 7, i + 9), 16);
+          const b4 = parseInt(seq2.slice(i + 10, i + 12), 16);
           if ((b2 & 192) === 128 && (b3 & 192) === 128 && (b4 & 192) === 128) {
             let chr = b1 << 18 & 1835008 | b2 << 12 & 258048 | b3 << 6 & 4032 | b4 & 63;
             if (chr < 65536 || chr > 1114111) {
@@ -13558,9 +13558,9 @@
           if (rest[hostEnd - 1] === ":") {
             hostEnd--;
           }
-          const host2 = rest.slice(0, hostEnd);
+          const host3 = rest.slice(0, hostEnd);
           rest = rest.slice(hostEnd);
-          this.parseHost(host2);
+          this.parseHost(host3);
           this.hostname = this.hostname || "";
           const ipv6Hostname = this.hostname[0] === "[" && this.hostname[this.hostname.length - 1] === "]";
           if (!ipv6Hostname) {
@@ -13621,17 +13621,17 @@
         }
         return this;
       };
-      Url.prototype.parseHost = function(host2) {
-        let port = portPattern.exec(host2);
+      Url.prototype.parseHost = function(host3) {
+        let port = portPattern.exec(host3);
         if (port) {
           port = port[0];
           if (port !== ":") {
             this.port = port.substr(1);
           }
-          host2 = host2.substr(0, host2.length - port.length);
+          host3 = host3.substr(0, host3.length - port.length);
         }
-        if (host2) {
-          this.hostname = host2;
+        if (host3) {
+          this.hostname = host3;
         }
       };
       parse_default = urlParse;
@@ -13841,9 +13841,9 @@
       return result;
     };
   }
-  function determineBranch(decodeTree, current, nodeIdx, char) {
-    const branchCount = (current & BinTrieFlags.BRANCH_LENGTH) >> 7;
-    const jumpOffset = current & BinTrieFlags.JUMP_TABLE;
+  function determineBranch(decodeTree, current2, nodeIdx, char) {
+    const branchCount = (current2 & BinTrieFlags.BRANCH_LENGTH) >> 7;
+    const jumpOffset = current2 & BinTrieFlags.JUMP_TABLE;
     if (branchCount === 0) {
       return jumpOffset !== 0 && char === jumpOffset ? nodeIdx : -1;
     }
@@ -14086,19 +14086,19 @@
          */
         stateNamedEntity(str, offset) {
           const { decodeTree } = this;
-          let current = decodeTree[this.treeIndex];
-          let valueLength = (current & BinTrieFlags.VALUE_LENGTH) >> 14;
+          let current2 = decodeTree[this.treeIndex];
+          let valueLength = (current2 & BinTrieFlags.VALUE_LENGTH) >> 14;
           for (; offset < str.length; offset++, this.excess++) {
             const char = str.charCodeAt(offset);
-            this.treeIndex = determineBranch(decodeTree, current, this.treeIndex + Math.max(1, valueLength), char);
+            this.treeIndex = determineBranch(decodeTree, current2, this.treeIndex + Math.max(1, valueLength), char);
             if (this.treeIndex < 0) {
               return this.result === 0 || // If we are parsing an attribute
               this.decodeMode === DecodingMode.Attribute && // We shouldn't have consumed any characters after the entity,
               (valueLength === 0 || // And there should be no invalid characters.
               isEntityInAttributeInvalidEnd(char)) ? 0 : this.emitNotTerminatedNamedEntity();
             }
-            current = decodeTree[this.treeIndex];
-            valueLength = (current & BinTrieFlags.VALUE_LENGTH) >> 14;
+            current2 = decodeTree[this.treeIndex];
+            valueLength = (current2 & BinTrieFlags.VALUE_LENGTH) >> 14;
             if (valueLength !== 0) {
               if (char === CharCodes.SEMI) {
                 return this.emitNamedEntityData(this.treeIndex, valueLength, this.consumed + this.excess);
@@ -15792,15 +15792,15 @@
     let ch = str.charCodeAt(pos);
     let isEscaped = false;
     let lastPos = 0;
-    let current = "";
+    let current2 = "";
     while (pos < max) {
       if (ch === 124) {
         if (!isEscaped) {
-          result.push(current + str.substring(lastPos, pos));
-          current = "";
+          result.push(current2 + str.substring(lastPos, pos));
+          current2 = "";
           lastPos = pos + 1;
         } else {
-          current += str.substring(lastPos, pos - 1);
+          current2 += str.substring(lastPos, pos - 1);
           lastPos = pos;
         }
       }
@@ -15808,7 +15808,7 @@
       pos++;
       ch = str.charCodeAt(pos);
     }
-    result.push(current + str.substring(lastPos));
+    result.push(current2 + str.substring(lastPos));
     return result;
   }
   function table(state, startLine, endLine, silent) {
@@ -22329,7 +22329,7 @@
     if (JSON.stringify(aligns) === JSON.stringify(cur)) return;
     view2.dispatch(state.tr.setNodeMarkup(found2.start - 1, null, { ...found2.node.attrs, aligns }));
   }
-  function buildTableMenu(view2, closeAll, place) {
+  function buildTableMenu(view2, closeAll, place2) {
     const box = document.createElement("div");
     box.className = "cm";
     box.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -22391,9 +22391,9 @@
     box.appendChild(alignRow);
     return { box, isTableMenu: true, inTable: isInTable(view2.state) };
   }
-  function openTableMenu(view2, x, y, closeAll, place) {
-    const { box } = buildTableMenu(view2, closeAll, place);
-    place(box, x, y);
+  function openTableMenu(view2, x, y, closeAll, place2) {
+    const { box } = buildTableMenu(view2, closeAll, place2);
+    place2(box, x, y);
     return box;
   }
 
@@ -22487,7 +22487,7 @@
   }
   var TABLE_GRID_MAX = 8;
   function openTablePicker(view2, closeAll) {
-    const panel2 = mk("div", "cm-table-picker");
+    const panel3 = mk("div", "cm-table-picker");
     const label = mk("div", "cm-table-label", "\u63D2\u5165\u8868\u683C");
     const hint = mk("div", "cm-table-hint", "\u9009\u62E9\u884C\u5217\u6570");
     const grid = mk("div", "cm-table-grid");
@@ -22521,9 +22521,9 @@
       }
       hint.textContent = rows2 + " \u884C \xD7 " + cols + " \u5217";
     };
-    panel2.append(label, hint, grid);
+    panel3.append(label, hint, grid);
     grid.addEventListener("mouseleave", () => paint(0, 0));
-    return panel2;
+    return panel3;
   }
   function insertBlock(view2, node) {
     const { state } = view2;
@@ -22560,7 +22560,7 @@
       }
       linkInput = null;
     };
-    const place = (el, x, y) => {
+    const place2 = (el, x, y) => {
       el.style.left = "0px";
       el.style.top = "0px";
       document.body.appendChild(el);
@@ -22575,7 +22575,7 @@
         submenu.remove();
         submenu = null;
       }
-      const panel2 = mk("div", "cm-sub");
+      const panel3 = mk("div", "cm-sub");
       for (const it of items) {
         const row = mk("button", "cm-sub-item", it.label);
         row.type = "button";
@@ -22591,21 +22591,21 @@
           if (!it.keepOpen) close2();
           it.run();
         });
-        panel2.appendChild(row);
+        panel3.appendChild(row);
       }
       const r = anchor.getBoundingClientRect();
-      place(panel2, r.right + 2, r.top);
-      submenu = panel2;
+      place2(panel3, r.right + 2, r.top);
+      submenu = panel3;
     };
     const sep = () => mk("div", "cm-sep");
     const openTablePickerInline = (v) => {
       if (!submenu) return;
-      const panel2 = openTablePicker(v, close2);
+      const panel3 = openTablePicker(v, close2);
       const r = submenu.getBoundingClientRect();
       submenu.remove();
       submenu = null;
-      place(panel2, r.left, r.top);
-      submenu = panel2;
+      place2(panel3, r.left, r.top);
+      submenu = panel3;
     };
     const build = () => {
       const box = mk("div", "cm");
@@ -22757,7 +22757,7 @@
     const open = (x, y) => {
       close2();
       menu = build();
-      place(menu, x, y);
+      place2(menu, x, y);
     };
     const openLinkInput = (v, box, anchorBtn) => {
       const input = document.createElement("input");
@@ -22812,7 +22812,7 @@
         }
       }
       if (isInTable(view2.state)) {
-        menu = openTableMenu(view2, e.clientX, e.clientY, close2, place);
+        menu = openTableMenu(view2, e.clientX, e.clientY, close2, place2);
         return;
       }
       open(e.clientX, e.clientY);
@@ -22865,19 +22865,19 @@
     }
   }
   function showTablePicker(view2) {
-    let panel2 = null;
+    let panel3 = null;
     let closed = false;
     const close2 = () => {
       if (closed) return;
       closed = true;
-      if (panel2) panel2.remove();
+      if (panel3) panel3.remove();
       document.removeEventListener("mousedown", outside, true);
     };
     function outside(e) {
-      if (panel2 && !panel2.contains(e.target)) close2();
+      if (panel3 && !panel3.contains(e.target)) close2();
     }
-    panel2 = openTablePicker(view2, close2);
-    document.body.appendChild(panel2);
+    panel3 = openTablePicker(view2, close2);
+    document.body.appendChild(panel3);
     const anchor = (() => {
       try {
         return view2.coordsAtPos(view2.state.selection.from);
@@ -22885,13 +22885,13 @@
         return null;
       }
     })();
-    const r = panel2.getBoundingClientRect();
+    const r = panel3.getBoundingClientRect();
     const x = anchor ? anchor.left : window.innerWidth / 2 - r.width / 2;
     const y = anchor ? anchor.bottom + 6 : window.innerHeight / 2 - r.height / 2;
-    panel2.style.left = Math.max(8, Math.min(x, window.innerWidth - r.width - 8)) + "px";
-    panel2.style.top = Math.max(8, Math.min(y, window.innerHeight - r.height - 8)) + "px";
+    panel3.style.left = Math.max(8, Math.min(x, window.innerWidth - r.width - 8)) + "px";
+    panel3.style.top = Math.max(8, Math.min(y, window.innerHeight - r.height - 8)) + "px";
     setTimeout(() => document.addEventListener("mousedown", outside, true), 0);
-    return panel2;
+    return panel3;
   }
 
   // Resources/editor/src/wikiauto.js
@@ -23280,6 +23280,128 @@
     });
   }
 
+  // Resources/editor/src/wikipreview.js
+  var seq = 0;
+  var hoverTimer = null;
+  var hideTimer = null;
+  var current = null;
+  var panel2 = null;
+  var pending = /* @__PURE__ */ new Map();
+  function post2(msg) {
+    try {
+      window.chrome.webview.postMessage(msg);
+    } catch {
+    }
+  }
+  function ensurePanel() {
+    if (panel2) return panel2;
+    panel2 = document.createElement("div");
+    panel2.className = "wiki-prev";
+    panel2.addEventListener("mouseenter", () => clearTimeout(hideTimer));
+    panel2.addEventListener("mouseleave", () => scheduleHide());
+    document.body.appendChild(panel2);
+    return panel2;
+  }
+  function hide(immediate = false) {
+    clearTimeout(hoverTimer);
+    const p = panel2;
+    if (!p) return;
+    if (immediate) {
+      p.classList.remove("show");
+      p.textContent = "";
+      return;
+    }
+    scheduleHide();
+  }
+  function scheduleHide() {
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => {
+      if (!panel2) return;
+      panel2.classList.remove("show");
+      setTimeout(() => {
+        if (panel2 && !panel2.classList.contains("show")) panel2.textContent = "";
+      }, 120);
+    }, 220);
+  }
+  function place(el) {
+    const p = ensurePanel();
+    const r = el.getBoundingClientRect();
+    p.style.visibility = "hidden";
+    p.classList.add("show");
+    const pr = p.getBoundingClientRect();
+    const gap = 8;
+    let top = r.bottom + gap;
+    if (top + pr.height > window.innerHeight - 8) top = Math.max(8, r.top - gap - pr.height);
+    let left = Math.min(r.left, window.innerWidth - pr.width - 12);
+    left = Math.max(12, left);
+    p.style.top = Math.round(top) + "px";
+    p.style.left = Math.round(left) + "px";
+    p.style.visibility = "visible";
+  }
+  function render(el, msg) {
+    const p = ensurePanel();
+    p.textContent = "";
+    const head = document.createElement("div");
+    head.className = "wiki-prev-head";
+    head.textContent = msg.title + (msg.anchor ? "#" + msg.anchor : "");
+    p.appendChild(head);
+    const body = document.createElement("div");
+    body.className = "wiki-prev-body";
+    if (msg.missing) {
+      body.classList.add("muted");
+      body.textContent = "\u8FD8\u6CA1\u6709\u8FD9\u7BC7\u7B14\u8BB0\uFF08\u70B9\u4E00\u4E0B\u53EF\u4EE5\u65B0\u5EFA\uFF09";
+    } else if (!msg.body || !msg.body.trim()) {
+      body.classList.add("muted");
+      body.textContent = msg.anchor ? "\u8FD9\u4E2A\u6807\u9898\u4E0B\u9762\u8FD8\u6CA1\u6709\u5185\u5BB9" : "\u8FD9\u7BC7\u7B14\u8BB0\u8FD8\u662F\u7A7A\u7684";
+    } else {
+      body.textContent = msg.body;
+    }
+    p.appendChild(body);
+    place(el);
+  }
+  var WIKI_SEL = ".wikilink";
+  function startHover(el) {
+    const target = el.dataset.target || "";
+    if (!target) return;
+    const id = ++seq;
+    current = { id, el, target, anchor: el.dataset.anchor || "" };
+    pending.set(id, current);
+    clearTimeout(hoverTimer);
+    hoverTimer = setTimeout(() => {
+      post2({ type: "wikiHover", id, target, anchor: current.anchor });
+    }, 250);
+  }
+  document.addEventListener("mouseover", (e) => {
+    const el = e.target && e.target.closest ? e.target.closest(WIKI_SEL) : null;
+    if (!el) return;
+    clearTimeout(hideTimer);
+    if (current && current.el === el) return;
+    startHover(el);
+  }, true);
+  document.addEventListener("mouseout", (e) => {
+    const el = e.target && e.target.closest ? e.target.closest(WIKI_SEL) : null;
+    if (!el) return;
+    const to = e.relatedTarget;
+    if (to && to.closest && to.closest(".wiki-prev")) return;
+    current = null;
+    hide();
+  }, true);
+  window.addEventListener("scroll", () => hide(true), true);
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") hide(true);
+  }, true);
+  document.addEventListener("mousedown", () => hide(true), true);
+  var host = window.chrome && window.chrome.webview;
+  if (host && host.addEventListener) host.addEventListener("message", (e) => {
+    const msg = typeof e.data === "string" ? JSON.parse(e.data) : e.data;
+    if (!msg || msg.type !== "wikiPreview") return;
+    const req = pending.get(msg.id);
+    if (!req) return;
+    pending.delete(msg.id);
+    if (!current || current.id !== msg.id) return;
+    render(req.el, msg);
+  });
+
   // Resources/editor/src/main.js
   var editorEl = document.getElementById("editor");
   var S = {
@@ -23288,11 +23410,11 @@
     lastSent: "",
     theme: "light"
   };
-  var host = window.chrome && window.chrome.webview;
-  function post2(msg) {
-    if (!host || !host.postMessage) return;
+  var host2 = window.chrome && window.chrome.webview;
+  function post3(msg) {
+    if (!host2 || !host2.postMessage) return;
     if (S.loadSeq != null && msg && msg.loadSeq === void 0) msg.loadSeq = S.loadSeq;
-    host.postMessage(msg);
+    host2.postMessage(msg);
   }
   function statsOf(doc3) {
     const text2 = doc3.textBetween(0, doc3.content.size, "\n", "\n");
@@ -23501,33 +23623,33 @@
       "Mod-Shift-z": redo,
       // 保存/打开/关闭标签交给宿主（WebView 里 Ctrl+S 自己不会冒泡到 WPF）
       "Mod-s": () => {
-        post2({ type: "shortcut", key: "s" });
+        post3({ type: "shortcut", key: "s" });
         return true;
       },
       "Mod-Shift-s": () => {
-        post2({ type: "shortcut", key: "shift+s" });
+        post3({ type: "shortcut", key: "shift+s" });
         return true;
       },
       "Mod-o": () => {
-        post2({ type: "shortcut", key: "o" });
+        post3({ type: "shortcut", key: "o" });
         return true;
       },
       "Mod-w": () => {
-        post2({ type: "shortcut", key: "w" });
+        post3({ type: "shortcut", key: "w" });
         return true;
       },
       // Ctrl+Tab / Ctrl+Shift+Tab 切标签（焦点在 WebView 里时宿主收不到，必须页面转发）
       "Mod-Tab": () => {
-        post2({ type: "shortcut", key: "tabNext" });
+        post3({ type: "shortcut", key: "tabNext" });
         return true;
       },
       "Mod-Shift-Tab": () => {
-        post2({ type: "shortcut", key: "tabPrev" });
+        post3({ type: "shortcut", key: "tabPrev" });
         return true;
       },
       // Ctrl+Shift+F：全目录搜索（宿主实现）
       "Mod-Shift-f": () => {
-        post2({ type: "shortcut", key: "shift+f" });
+        post3({ type: "shortcut", key: "shift+f" });
         return true;
       },
       "Mod-f": () => {
@@ -23662,7 +23784,7 @@
       e.preventDefault();
       e.stopPropagation();
       const cur = el.dataset.target || "";
-      post2({ type: "openWiki", target: cur, anchor: el.dataset.anchor || "" });
+      post3({ type: "openWiki", target: cur, anchor: el.dataset.anchor || "" });
     });
     return {
       dom: el,
@@ -23741,10 +23863,10 @@
     const dom = document.createElement(display ? "div" : "span");
     dom.className = display ? "math-block" : "math-inline";
     dom.setAttribute("contenteditable", "false");
-    let current = node;
+    let current2 = node;
     let editing = false;
     const paint = () => {
-      const text2 = current.attrs.text || "";
+      const text2 = current2.attrs.text || "";
       const html = katexHtml(text2, display);
       dom.textContent = "";
       if (html) dom.innerHTML = html;
@@ -23768,7 +23890,7 @@
       editing = true;
       const input = document.createElement(display ? "textarea" : "input");
       input.className = "math-edit";
-      input.value = current.attrs.text || "";
+      input.value = current2.attrs.text || "";
       input.spellcheck = false;
       if (display) input.rows = Math.min(6, Math.max(2, input.value.split("\n").length || 1));
       dom.appendChild(input);
@@ -23806,7 +23928,7 @@
       dom,
       update(nd) {
         if (nd.type !== node.type) return false;
-        current = nd;
+        current2 = nd;
         if (!editing) paint();
         return true;
       },
@@ -23986,7 +24108,7 @@
     badge.type = "button";
     badge.className = "code-lang";
     const langOf = (n) => (n.attrs.params || "").trim().split(/\s+/)[0] || "";
-    let current = node;
+    let current2 = node;
     const paint = (n) => {
       const lang = langOf(n);
       const text2 = n.textContent;
@@ -24011,8 +24133,8 @@
     let mermaidTimer = null;
     let mermaidSeq = 0;
     const renderMermaid = () => {
-      preview.dataset.lang = langOf(current) || "(empty)";
-      if (langOf(current) !== "mermaid") {
+      preview.dataset.lang = langOf(current2) || "(empty)";
+      if (langOf(current2) !== "mermaid") {
         preview.textContent = "";
         preview.style.display = "none";
         return;
@@ -24023,10 +24145,10 @@
         return;
       }
       preview.style.display = "";
-      const text2 = current.textContent;
-      const seq = ++mermaidSeq;
+      const text2 = current2.textContent;
+      const seq2 = ++mermaidSeq;
       const finish2 = (svg) => {
-        if (seq !== mermaidSeq) return;
+        if (seq2 !== mermaidSeq) return;
         if (typeof svg === "string" && svg.indexOf("<svg") >= 0) {
           preview.innerHTML = svg;
         } else if (svg && svg.svg) {
@@ -24036,7 +24158,7 @@
         }
       };
       const fail = (err) => {
-        if (seq !== mermaidSeq) return;
+        if (seq2 !== mermaidSeq) return;
         preview.innerHTML = "";
         const msg = document.createElement("div");
         msg.className = "mermaid-error";
@@ -24047,7 +24169,7 @@
       try {
         const theme = document.documentElement.classList.contains("dark") ? "dark" : "default";
         mm.initialize({ startOnLoad: false, theme, securityLevel: "loose" });
-        const id = "mmd-" + seq + "-" + Math.random().toString(36).slice(2);
+        const id = "mmd-" + seq2 + "-" + Math.random().toString(36).slice(2);
         const ret = mm.render(id, text2);
         if (ret && typeof ret.then === "function") ret.then(finish2).catch(fail);
         else if (typeof ret === "string") finish2(ret);
@@ -24103,7 +24225,7 @@
       closeLangList();
       langList = document.createElement("div");
       langList.className = "code-lang-pop";
-      const render = () => {
+      const render2 = () => {
         const q = input.value.trim().toLowerCase();
         const items = LANGS.filter((l) => !q || l.indexOf(q) >= 0);
         langList.textContent = "";
@@ -24125,9 +24247,9 @@
           langList.appendChild(row);
         }
       };
-      render();
+      render2();
       wrap2.appendChild(langList);
-      input.addEventListener("input", render);
+      input.addEventListener("input", render2);
     };
     const applyLang = (raw) => {
       if (typeof getPos !== "function") return;
@@ -24135,7 +24257,7 @@
       const n = view2.state.doc.nodeAt(pos);
       if (!n) return;
       const next = String(raw || "").trim();
-      if (next === langOf(current)) return;
+      if (next === langOf(current2)) return;
       view2.dispatch(view2.state.tr.setNodeMarkup(pos, null, { ...n.attrs, params: next }));
     };
     const ensureParagraphBelow = () => {
@@ -24160,7 +24282,7 @@
       const input = document.createElement("input");
       input.className = "code-lang-input";
       input.type = "text";
-      input.value = langOf(current);
+      input.value = langOf(current2);
       input.placeholder = "js / python / text";
       input.spellcheck = false;
       badge.style.display = "none";
@@ -24223,9 +24345,9 @@
       contentDOM: code2,
       update(nd) {
         if (nd.type !== node.type) return false;
-        const sameText = nd.textContent === current.textContent;
-        const sameLang = langOf(nd) === langOf(current);
-        current = nd;
+        const sameText = nd.textContent === current2.textContent;
+        const sameLang = langOf(nd) === langOf(current2);
+        current2 = nd;
         if (!sameLang) syncChrome(nd);
         if (!sameText) paint(nd);
         if (!sameLang || !sameText) scheduleMermaid();
@@ -24407,7 +24529,7 @@
       const imgFile = files.find((f) => (f.type || "").indexOf("image/") === 0);
       if (imgFile) {
         const reader = new FileReader();
-        reader.onload = () => post2({ type: "imagePaste", dataUrl: String(reader.result || "") });
+        reader.onload = () => post3({ type: "imagePaste", dataUrl: String(reader.result || "") });
         reader.readAsDataURL(imgFile);
         return true;
       }
@@ -24444,11 +24566,11 @@
       noteCompositionMeta(tr.getMeta("composition"));
       view.updateState(next);
       if (tr.docChanged || tr.selectionSet) scheduleSync();
-      if (tr.docChanged && wikiTouchedBy(tr)) post2({ type: "forwardLinks", links: wikiTargets(next.doc) });
+      if (tr.docChanged && wikiTouchedBy(tr)) post3({ type: "forwardLinks", links: wikiTargets(next.doc) });
     },
     handleClickOn(_, __, node) {
       if (node.type.name === "table_raw") {
-        post2({ type: "toast", text: "\u8868\u683C\u76EE\u524D\u662F\u53EA\u8BFB\u7684\uFF08\u4E0B\u4E00\u6B65\u63A5\u53EF\u7F16\u8F91\u8868\u683C\uFF09" });
+        post3({ type: "toast", text: "\u8868\u683C\u76EE\u524D\u662F\u53EA\u8BFB\u7684\uFF08\u4E0B\u4E00\u6B65\u63A5\u53EF\u7F16\u8F91\u8868\u683C\uFF09" });
       }
       return false;
     }
@@ -24484,9 +24606,9 @@
       const md2 = currentMarkdown();
       if (md2 !== S.lastSent) {
         S.lastSent = md2;
-        post2({ type: "change", md: md2, dirty: true });
+        post3({ type: "change", md: md2, dirty: true });
       }
-      post2({ type: "stats", stats: statsOf(view.state.doc) });
+      post3({ type: "stats", stats: statsOf(view.state.doc) });
     }, 120);
   }
   function currentMarkdown() {
@@ -24512,8 +24634,8 @@
     const state = EditorState.create({ doc: doc3, plugins: buildPlugins() });
     view.updateState(state);
     S.lastSent = view.state.doc.childCount ? currentMarkdown() : "";
-    post2({ type: "stats", stats: statsOf(doc3) });
-    post2({ type: "outlineNow", outline: outlineOf(doc3) });
+    post3({ type: "stats", stats: statsOf(doc3) });
+    post3({ type: "outlineNow", outline: outlineOf(doc3) });
     requestAnimationFrame(() => view.focus());
   }
   function applyPrefs(m) {
@@ -24547,7 +24669,7 @@
     sourceEl.addEventListener("keydown", (e) => {
       if (e.key === "Tab" && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
-        post2({ type: "shortcut", key: e.shiftKey ? "tabPrev" : "tabNext" });
+        post3({ type: "shortcut", key: e.shiftKey ? "tabPrev" : "tabNext" });
       } else if (e.key === "Tab") {
         e.preventDefault();
         const el = sourceEl;
@@ -24581,15 +24703,15 @@
       sourceEl.focus();
       sourceEl.scrollTop = 0;
       applyScrollRatio(sourceEl, ratio);
-      post2({ type: "mode", mode: "source" });
+      post3({ type: "mode", mode: "source" });
     } else {
       const ratio = scrollRatioOf(sourceEl);
       const text2 = sourceEl.value;
       root.setAttribute("data-mode", "wysiwyg");
       setDoc(text2);
       applyScrollRatio(document.scrollingElement || document.documentElement, ratio);
-      post2({ type: "mode", mode: "wysiwyg" });
-      post2({ type: "change", md: currentMarkdown(), dirty: true });
+      post3({ type: "mode", mode: "wysiwyg" });
+      post3({ type: "change", md: currentMarkdown(), dirty: true });
     }
   }
   function blankClickToCaret() {
@@ -24621,7 +24743,7 @@
         setWikiCandidates(m.items || []);
         break;
       case "getContent":
-        post2({ type: "content", md: currentMarkdown() });
+        post3({ type: "content", md: currentMarkdown() });
         break;
       case "exec":
         if (m.op === "undo") undo(view.state, view.dispatch);
@@ -24641,7 +24763,7 @@
         break;
       case "replaceInDoc": {
         const n = replaceInDoc(String(m.find || ""), String(m.replace == null ? "" : m.replace));
-        post2({ type: "replaceDone", count: n });
+        post3({ type: "replaceDone", count: n });
         break;
       }
       case "gotoText": {
@@ -24664,7 +24786,7 @@
           view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, found2, found2 + q.length)).scrollIntoView());
           view.focus();
         } else {
-          post2({ type: "toast", text: "\u8FD9\u4E2A\u6587\u4EF6\u91CC\u6CA1\u627E\u5230\u300C" + q + "\u300D" });
+          post3({ type: "toast", text: "\u8FD9\u4E2A\u6587\u4EF6\u91CC\u6CA1\u627E\u5230\u300C" + q + "\u300D" });
         }
         break;
       }
@@ -24718,7 +24840,7 @@
         break;
     }
   }
-  if (host && host.addEventListener) host.addEventListener("message", (e) => onHost(e.data));
+  if (host2 && host2.addEventListener) host2.addEventListener("message", (e) => onHost(e.data));
   function replaceInDoc(find, repl) {
     if (!find) return 0;
     const needle = find.toLowerCase();
@@ -24751,7 +24873,7 @@
     scrollTimer = setTimeout(() => {
       scrollTimer = null;
       const max = Math.max(1, scroller.scrollHeight - window.innerHeight);
-      post2({ type: "scroll", ratio: scroller.scrollTop / max });
+      post3({ type: "scroll", ratio: scroller.scrollTop / max });
     }, 150);
   });
   {
@@ -24944,5 +25066,5 @@
     view: () => view,
     schema: schema2
   };
-  post2({ type: "ready" });
+  post3({ type: "ready" });
 })();

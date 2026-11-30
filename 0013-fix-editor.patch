@@ -1,0 +1,408 @@
+From 34c15171c3ce21516cf7db06859ef1c1caaebf65 Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Fri, 20 Nov 2026 18:16:57 +0800
+Subject: [PATCH 013/111] =?UTF-8?q?fix(editor):=20=E6=96=9C=E4=BD=93/?=
+ =?UTF-8?q?=E8=A1=8C=E5=86=85=E4=BB=A3=E7=A0=81=E5=9C=A8=E8=A1=A8=E6=A0=BC?=
+ =?UTF-8?q?=E9=87=8C=E4=B9=9F=E8=BD=AC=EF=BC=9B=E8=AF=AD=E8=A8=80=E6=A0=87?=
+ =?UTF-8?q?=E8=AE=B0=E8=83=BD=E7=82=B9=E5=BC=80=E3=80=81=E4=B8=8D=E5=86=8D?=
+ =?UTF-8?q?=E9=97=AA?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+1. *斜* / `代码` 在单元格里不转，是 markRule 的实现有 bug：
+   正则用 (?:^|[^*_]) 防词中匹配时会把前一个普通字符一起吃进 match[0]，
+   而旧实现按"删到内容起点"来删，等于把那个字符也删了 ——
+   在单元格里表现为整张表被搞坏（"no td"），正文里则像是没反应。
+   现在只删标记本身：开标记长度从捕获组拿，内容位置从 match[0].indexOf 取，
+   前面的字符原样保留。
+   实测（真机逐字输入，单元格 x1 末尾）：
+     x1**粗** → <p>x1<strong>粗</strong></p>
+     x1*斜*   → <p>x1<em>斜</em></p>
+     x1`代码` → <p>x1<code>代码</code></p>
+     x1~~删~~ → <p>x1<del>删</del></p>
+   正文同样正常。
+
+2. 右下角语言标记"点了没反应 / 闪一下"：两点原因
+   - 用 click 触发：PM 在 mousedown 时会重画这个 node view，badge 元素被换掉，
+     mouseup 落在新元素上 → 浏览器不派发 click。改成 mousedown 直接打开。
+   - ignoreMutation 只忽略高亮层，badge/下拉/输入框这些外壳的 DOM 变化
+     被 PM 当成外部改动 → 整个 node view 重建，输入框刚出现就被拆掉（"闪一下"）。
+     现在只把 contentDOM 里的改动交回 PM，其余外壳全部忽略；
+     另外加了 stopEvent，外壳上的事件不给 PM。
+   实测（真鼠标点 badge）：输入框出现、自动聚焦、下拉 3 项，
+   输入 py 过滤剩 python，回车后 badge 与 markdown 围栏都变成 py。
+
+回归：代码块里打字/回车仍正常（``` + hello 保存进 markdown）；
+表格拖拽选词 + Ctrl+B / 菜单加粗仍即时渲染；sample 6 个文件 node 与真机逐字节一致；
+dotnet build 0 警告 0 错误。
+---
+ Resources/editor/app.bundle.js |  44 +++++++----
+ Resources/editor/src/main.js   |  56 ++++++++++----
+ tests/cell-typing.mjs          |  20 ++++-
+ tests/lang-click.mjs           | 135 +++++++++++++++++++++++++++++++++
+ 4 files changed, 226 insertions(+), 29 deletions(-)
+ create mode 100644 tests/lang-click.mjs
+
+diff --git a/Resources/editor/app.bundle.js b/Resources/editor/app.bundle.js
+index e355472..da8708a 100644
+--- a/Resources/editor/app.bundle.js
++++ b/Resources/editor/app.bundle.js
+@@ -21332,10 +21332,10 @@
+         textblockTypeInputRule(/^(#{1,6})\s$/, schema2.nodes.heading, (m) => ({ level: m[1].length })),
+         textblockTypeInputRule(/^```$/, schema2.nodes.code_block),
+         // 手打 markdown 标记就地转换：**粗** *斜* `行内代码` ~~删~~
+-        markRule(/(?:\*\*|__)([^*_]+)(?:\*\*|__)$/, schema2.marks.strong),
+-        markRule(/(?:^|[^*_])(?:\*|_)([^*_]+)(?:\*|_)$/, schema2.marks.em),
+-        markRule(/(?:~~)([^~]+)(?:~~)$/, schema2.marks.strike),
+-        markRule(/(?:`)([^`]+)(?:`)$/, schema2.marks.code),
++        markRule(/(\*\*|__)([^*_]+)(?:\*\*|__)$/, schema2.marks.strong),
++        markRule(/(?:^|[^*_])(\*|_)([^*_]+)(?:\*|_)$/, schema2.marks.em),
++        markRule(/(~~)([^~]+)(?:~~)$/, schema2.marks.strike),
++        markRule(/(`)([^`]+)(?:`)$/, schema2.marks.code),
+         wrappingInputRule(/^\s*([-+*])\s$/, schema2.nodes.bullet_list),
+         wrappingInputRule(/^(\d+)\.\s$/, schema2.nodes.ordered_list, (m) => ({ order: +m[1] })),
+         wrappingInputRule(/^\s*>\s$/, schema2.nodes.blockquote)
+@@ -21500,14 +21500,17 @@
+   }
+   function markRule(regexp, markType, getAttrs) {
+     return new InputRule(regexp, (state, match2, start, end) => {
++      const marker = match2[1];
++      const text2 = match2[2];
++      if (!text2) return null;
+       const attrs2 = getAttrs instanceof Function ? getAttrs(match2) : getAttrs;
+       const tr = state.tr;
+-      const textStart = start + match2[0].indexOf(match2[1]);
+-      const textEnd = textStart + match2[1].length;
+-      if (textEnd < end) tr.delete(textEnd, end);
+-      if (textStart > start) tr.delete(start, textStart);
+-      const newEnd = start + match2[1].length;
+-      tr.addMark(start, newEnd, markType.create(attrs2));
++      const contentStart = start + match2[0].indexOf(text2);
++      const contentEnd = contentStart + text2.length;
++      const openStart = contentStart - marker.length;
++      if (contentEnd < end) tr.delete(contentEnd, end);
++      if (contentStart > openStart) tr.delete(openStart, contentStart);
++      tr.addMark(openStart, openStart + text2.length, markType.create(attrs2));
+       tr.removeStoredMark(markType);
+       return tr;
+     });
+@@ -21675,12 +21678,21 @@
+           move(-1);
+         }
+       });
+-      input.addEventListener("blur", () => setTimeout(() => finish(true), 120));
+       openLangList(input);
++      const onDocDown = (e) => {
++        if (input.contains(e.target) || langList && langList.contains(e.target)) return;
++        finish(true);
++        document.removeEventListener("mousedown", onDocDown, true);
++      };
++      document.addEventListener("mousedown", onDocDown, true);
+       input.focus();
+       input.select();
+     };
+-    badge.addEventListener("mousedown", (e) => e.preventDefault());
++    badge.addEventListener("mousedown", (e) => {
++      e.preventDefault();
++      e.stopPropagation();
++      startLangEdit();
++    });
+     badge.addEventListener("click", startLangEdit);
+     return {
+       dom: wrap3,
+@@ -21694,11 +21706,17 @@
+         if (!sameText) paint(nd);
+         return true;
+       },
++      // badge / 下拉 / 输入框这些外壳不归 PM 管：不让它接事件，也别因为它重画 node view
++      stopEvent(e) {
++        const t = e.target;
++        if (!t || !t.closest) return false;
++        return !!(t.closest(".code-lang") || t.closest(".code-lang-pop") || t.closest(".code-lang-input"));
++      },
+       // 只忽略高亮层（.code-hl）里我们自己动的 DOM。
+       // 千万别整体返回 true —— 那样连 contentDOM 里的输入都会被 PM 忽略，
+       // 字只落在 DOM 上、更新不进模型（现象：光标在动但代码不显示，保存也丢）
+       ignoreMutation(m) {
+-        return !!hl && hl.contains(m.target);
++        return !(code2 === m.target || code2.contains(m.target));
+       }
+     };
+   }
+diff --git a/Resources/editor/src/main.js b/Resources/editor/src/main.js
+index 2b15bc0..887c13c 100644
+--- a/Resources/editor/src/main.js
++++ b/Resources/editor/src/main.js
+@@ -208,10 +208,10 @@ function buildPlugins() {
+       textblockTypeInputRule(/^(#{1,6})\s$/, schema.nodes.heading, (m) => ({ level: m[1].length })),
+       textblockTypeInputRule(/^```$/, schema.nodes.code_block),
+       // 手打 markdown 标记就地转换：**粗** *斜* `行内代码` ~~删~~
+-      markRule(/(?:\*\*|__)([^*_]+)(?:\*\*|__)$/, schema.marks.strong),
+-      markRule(/(?:^|[^*_])(?:\*|_)([^*_]+)(?:\*|_)$/, schema.marks.em),
+-      markRule(/(?:~~)([^~]+)(?:~~)$/, schema.marks.strike),
+-      markRule(/(?:`)([^`]+)(?:`)$/, schema.marks.code),
++      markRule(/(\*\*|__)([^*_]+)(?:\*\*|__)$/, schema.marks.strong),
++      markRule(/(?:^|[^*_])(\*|_)([^*_]+)(?:\*|_)$/, schema.marks.em),
++      markRule(/(~~)([^~]+)(?:~~)$/, schema.marks.strike),
++      markRule(/(`)([^`]+)(?:`)$/, schema.marks.code),
+       wrappingInputRule(/^\s*([-+*])\s$/, schema.nodes.bullet_list),
+       wrappingInputRule(/^(\d+)\.\s$/, schema.nodes.ordered_list, (m) => ({ order: +m[1] })),
+       wrappingInputRule(/^\s*>\s$/, schema.nodes.blockquote),
+@@ -401,15 +401,22 @@ function enterInTable(state, dispatch, view) {
+ /* 行内 mark 的输入规则：手打 **粗** / *斜* / ~~删~~ / `代码` 就地转换。
+    prosemirror-inputrules 只给块级规则，mark 规则得自己写（官方示例里那个 markInputRule）。 */
+ function markRule(regexp, markType, getAttrs) {
++  // match[1] = 开标记，match[2] = 内容；开标记前面可能还粘着一个普通字符
++  // （正则里的 (?:^|[^*_]) 用来防止匹配到词中间），那个字符必须留着，
++  // 只删标记本身 —— 早先按"删到内容起点"的写法会把前一个字一起吞掉，
++  // 在单元格里就会把整张表搞坏。
+   return new InputRule(regexp, (state, match, start, end) => {
++    const marker = match[1];
++    const text = match[2];
++    if (!text) return null;
+     const attrs = getAttrs instanceof Function ? getAttrs(match) : getAttrs;
+     const tr = state.tr;
+-    const textStart = start + match[0].indexOf(match[1]);
+-    const textEnd = textStart + match[1].length;
+-    if (textEnd < end) tr.delete(textEnd, end);
+-    if (textStart > start) tr.delete(start, textStart);
+-    const newEnd = start + match[1].length;
+-    tr.addMark(start, newEnd, markType.create(attrs));
++    const contentStart = start + match[0].indexOf(text);
++    const contentEnd = contentStart + text.length;
++    const openStart = contentStart - marker.length;
++    if (contentEnd < end) tr.delete(contentEnd, end);
++    if (contentStart > openStart) tr.delete(openStart, contentStart);
++    tr.addMark(openStart, openStart + text.length, markType.create(attrs));
+     tr.removeStoredMark(markType);
+     return tr;
+   });
+@@ -546,13 +553,26 @@ function codeView(node, view, getPos) {
+       else if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
+       else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
+     });
+-    input.addEventListener('blur', () => setTimeout(() => finish(true), 120));
+     openLangList(input);
++    // 点别处关闭（不再靠 blur：WebView 里点一下 badge 常常立刻失焦，表现为"闪一下"）
++    const onDocDown = (e) => {
++      if (input.contains(e.target) || (langList && langList.contains(e.target))) return;
++      finish(true);
++      document.removeEventListener('mousedown', onDocDown, true);
++    };
++    document.addEventListener('mousedown', onDocDown, true);
+     input.focus();
+     input.select();
+   };
+ 
+-  badge.addEventListener('mousedown', (e) => e.preventDefault());
++  // 用 mousedown 而不是 click 打开：点在 badge 上时 PM 会重画这个 node view
++  // （元素被换掉），mouseup 落在新元素上，click 事件根本不会触发 ——
++  // 这就是"点一下没反应 / 有时候只闪一下"的原因。
++  badge.addEventListener('mousedown', (e) => {
++    e.preventDefault();
++    e.stopPropagation();
++    startLangEdit();
++  });
+   badge.addEventListener('click', startLangEdit);
+ 
+   return {
+@@ -567,11 +587,21 @@ function codeView(node, view, getPos) {
+       if (!sameText) paint(nd);
+       return true;
+     },
++    // badge / 下拉 / 输入框这些外壳不归 PM 管：不让它接事件，也别因为它重画 node view
++    stopEvent(e) {
++      const t = e.target;
++      if (!t || !t.closest) return false;
++      return !!(t.closest('.code-lang') || t.closest('.code-lang-pop') || t.closest('.code-lang-input'));
++    },
+     // 只忽略高亮层（.code-hl）里我们自己动的 DOM。
+     // 千万别整体返回 true —— 那样连 contentDOM 里的输入都会被 PM 忽略，
+     // 字只落在 DOM 上、更新不进模型（现象：光标在动但代码不显示，保存也丢）
+     ignoreMutation(m) {
+-      return !!hl && hl.contains(m.target);
++      // 编辑层（contentDOM）里的改动要交给 PM —— 早先整体返回 true，
++      // 结果打字只落在 DOM 上、更新不进模型（"光标在动但不显示"）。
++      // 其余都是我们自己的外壳：高亮层、badge、下拉、输入框，PM 不用管；
++      // 不忽略的话 PM 会把整个 node view 重画掉（输入框刚出来就被拆）。
++      return !(code === m.target || code.contains(m.target));
+     },
+   };
+ }
+diff --git a/tests/cell-typing.mjs b/tests/cell-typing.mjs
+index 4a53b10..ec264b7 100644
+--- a/tests/cell-typing.mjs
++++ b/tests/cell-typing.mjs
+@@ -85,10 +85,24 @@ const box2 = await evaluate(`(() => {
+   const r = el.getBoundingClientRect();
+   return { x: r.left + ${Number(process.env.DX || 6)}, y: r.top + r.height / 2 };
+ })()`);
+-for (const type of ['mousePressed', 'mouseReleased']) {
+-  await send('Input.dispatchMouseEvent', { type, x: box2.x, y: box2.y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1, pointerType: 'mouse' });
++if (process.env.END) {
++  await evaluate(`(() => {
++    const v = window.MW.view();
++    const el = [...document.querySelectorAll('#editor ' + ${JSON.stringify(SEL)})].find((c) => c.textContent.trim() === ${JSON.stringify(cellText)});
++    const tn = el.querySelector('p') ? el.querySelector('p').lastChild : el.lastChild;
++    const pos = v.posAtDOM(tn, (tn.nodeValue || '').length);
++    const TS = window.MW.pm.TextSelection;
++    v.dispatch(v.state.tr.setSelection(TS.create(v.state.doc, pos)));
++    v.focus();
++    return pos;
++  })()`);
++  await sleep(200);
++} else {
++  for (const type of ['mousePressed', 'mouseReleased']) {
++    await send('Input.dispatchMouseEvent', { type, x: box2.x, y: box2.y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1, pointerType: 'mouse' });
++  }
++  await sleep(200);
+ }
+-await sleep(200);
+ if (process.env.CHARMODE) {
+   for (const ch of typed) {
+     await send('Input.insertText', { text: ch });
+diff --git a/tests/lang-click.mjs b/tests/lang-click.mjs
+new file mode 100644
+index 0000000..24ed643
+--- /dev/null
++++ b/tests/lang-click.mjs
+@@ -0,0 +1,135 @@
++/**
++ * 真鼠标点代码块右下角的语言标记：看输入框和候选框有没有出来、能不能改成功。
++ * 用法: node tests/lang-click.mjs <md> [语言 badge 文字，默认 js]
++ */
++import { spawn, execSync } from 'node:child_process';
++import { fileURLToPath } from 'node:url';
++import path from 'node:path';
++import WebSocket from 'ws';
++
++const HERE = path.dirname(fileURLToPath(import.meta.url));
++const ROOT = path.resolve(HERE, '..');
++const EXE = process.env.MW_EXE || path.join(ROOT, 'bin', 'Release', 'net10.0-windows', 'MarkWrite.exe');
++const PORT = 9235;
++const mdFile = process.argv[2];
++const want = process.argv[3] || 'js';
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
++
++async function portAlive() {
++  try { await fetch('http://127.0.0.1:' + PORT + '/json/version'); return true; } catch { return false; }
++}
++if (await portAlive()) {
++  try { execSync('taskkill /IM MarkWrite.exe /F', { stdio: 'ignore' }); } catch { /* 没在跑 */ }
++  for (let i = 0; i < 40 && (await portAlive()); i++) await sleep(250);
++}
++spawn(EXE, [mdFile], {
++  env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + PORT },
++  stdio: 'ignore',
++});
++
++let page = null;
++for (let i = 0; i < 80; i++) {
++  try {
++    const list = await (await fetch('http://127.0.0.1:' + PORT + '/json/list')).json();
++    page = (list || []).find((t) => /app\.local/.test(t.url || ''));
++    if (page) break;
++  } catch { /* 还没起来 */ }
++  await sleep(250);
++}
++if (!page) throw new Error('没等到编辑器页面');
++
++const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false });
++await new Promise((r) => ws.on('open', r));
++let seq = 0;
++const pending = new Map();
++ws.on('message', (b) => {
++  const m = JSON.parse(b.toString());
++  if (m.id && pending.has(m.id)) {
++    const { resolve, reject } = pending.get(m.id);
++    pending.delete(m.id);
++    if (m.error) reject(new Error(JSON.stringify(m.error)));
++    else resolve(m.result);
++  }
++});
++const send = (method, params = {}) => new Promise((resolve, reject) => {
++  const id = ++seq;
++  pending.set(id, { resolve, reject });
++  ws.send(JSON.stringify({ id, method, params }));
++});
++const evaluate = async (expr) => {
++  const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
++  if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails.exception));
++  return r.result.value;
++};
++
++await send('Runtime.enable');
++await sleep(2200);
++for (let i = 0; i < 40; i++) {
++  if (await evaluate('!!(window.MW && window.MW.view)')) break;
++  await sleep(250);
++}
++
++const box = await evaluate(`(() => {
++  const b = [...document.querySelectorAll('#editor .code-lang')].find((x) => x.textContent === ${JSON.stringify(want)});
++  if (!b) return null;
++  b.scrollIntoView({ block: 'center' });
++  const r = b.getBoundingClientRect();
++  return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
++})()`);
++if (!box) throw new Error('找不到语言标记: ' + want);
++await sleep(200);
++const box2 = await evaluate(`(() => {
++  const b = [...document.querySelectorAll('#editor .code-lang')].find((x) => x.textContent === ${JSON.stringify(want)});
++  const r = b.getBoundingClientRect();
++  return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
++})()`);
++
++await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box2.x, y: box2.y, button: 'none', buttons: 0, pointerType: 'mouse' });
++await evaluate(`(() => { const b = [...document.querySelectorAll('#editor .code-lang')].find((x) => x.textContent === ${JSON.stringify(want)}); if (b) b.dataset.mk = '1'; return 1; })()`);
++await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: box2.x, y: box2.y, button: 'left', buttons: 1, clickCount: 1, pointerType: 'mouse' });
++await sleep(200);
++const afterDown = await evaluate(`(() => ({
++  survived: !!([...document.querySelectorAll('#editor .code-lang')].find((x) => x.textContent === ${JSON.stringify(want)}) || {}).dataset?.mk,
++  input: !!document.querySelector('#editor .code-lang-input'),
++  pop: !!document.querySelector('#editor .code-lang-pop'),
++  active: document.activeElement ? document.activeElement.className : null,
++}))()`);
++console.log('按下后:', afterDown);
++await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: box2.x, y: box2.y, button: 'left', buttons: 0, clickCount: 1, pointerType: 'mouse' });
++await sleep(350);
++
++const opened = await evaluate(`(() => {
++  const i = document.querySelector('#editor .code-lang-input');
++  const pop = document.querySelector('#editor .code-lang-pop');
++  const b2 = [...document.querySelectorAll('#editor .code-lang')].find((x) => x.textContent === ${JSON.stringify(want)});
++  return {
++    badgeSurvived: !!(b2 && b2.dataset.mk),
++    activeNow: document.activeElement ? document.activeElement.className : null,
++    input: !!i,
++    value: i ? i.value : null,
++    focused: i ? document.activeElement === i : false,
++    pop: !!pop,
++    popItems: pop ? pop.querySelectorAll('.code-lang-item').length : 0,
++  };
++})()`);
++
++if (opened.input) {
++  await send('Input.insertText', { text: 'py' });
++  await sleep(250);
++  const filtered = await evaluate(`[...document.querySelectorAll('#editor .code-lang-item')].map((r) => r.textContent)`);
++  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
++  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
++  await sleep(300);
++  const after = await evaluate(`(() => {
++    const md = window.MW.toMarkdown();
++    const i = md.indexOf('\`\`\`', md.indexOf('\`\`\`') + 3);
++    return { badges: [...document.querySelectorAll('#editor .code-lang')].map((x) => x.textContent), fence: md.slice(0, 40) };
++  })()`);
++  console.log('打开后:', opened);
++  console.log('过滤 "py":', filtered);
++  console.log('确认后:', after);
++} else {
++  console.log('打开后:', opened);
++}
++ws.close();
++try { execSync('taskkill /IM MarkWrite.exe /F', { stdio: 'ignore' }); } catch { /* 已关 */ }
+-- 
+2.56.0.windows.4
+

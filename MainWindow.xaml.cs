@@ -607,6 +607,27 @@ public partial class MainWindow : Window
                     }
                     break;
 
+                case "wikiHover": {
+                    // 鼠标停在 [[x]] / [[x#y]] 上：把目标的预览内容发回页面，页面自己浮出来
+                    var hid = root.TryGetProperty("id", out var hidEl) && hidEl.TryGetInt32(out var hv) ? hv : 0;
+                    var hTarget = root.TryGetProperty("target", out var htEl) ? (htEl.GetString() ?? "") : "";
+                    var hAnchor = root.TryGetProperty("anchor", out var haEl) ? (haEl.GetString() ?? "") : "";
+                    var hPath = ResolveWikiPath(hTarget);
+                    if (string.IsNullOrEmpty(hPath))
+                        Send(new { type = "wikiPreview", id = hid, missing = true, title = hTarget, body = "" });
+                    else
+                        Send(new
+                        {
+                            type = "wikiPreview",
+                            id = hid,
+                            missing = false,
+                            title = Path.GetFileNameWithoutExtension(hPath),
+                            anchor = hAnchor,
+                            body = Services.WikiPreview.Body(hPath, hAnchor),
+                        });
+                    break;
+                }
+
                 case "pickImage":
                     _ = PickImageAsync();
                     break;
@@ -1040,51 +1061,7 @@ public partial class MainWindow : Window
             Toast("链接目标为空");
             return;
         }
-        var bases = new List<string>();
-        if (_current?.FilePath != null)
-        {
-            var d = Path.GetDirectoryName(_current.FilePath);
-            if (!string.IsNullOrEmpty(d)) bases.Add(d);
-        }
-        if (!string.IsNullOrEmpty(_folderRoot)) bases.Add(_folderRoot);
-        foreach (var t in _tabs)
-        {
-            if (t.FilePath == null) continue;
-            var d = Path.GetDirectoryName(t.FilePath);
-            if (!string.IsNullOrEmpty(d) && !bases.Contains(d, StringComparer.OrdinalIgnoreCase)) bases.Add(d);
-        }
-
-        var names = target.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
-            ? new[] { target }
-            : new[] { target + ".md", target + ".markdown", target };
-
-        var found = "";
-        foreach (var b in bases)
-        {
-            foreach (var n in names)
-            {
-                var p = Path.GetFullPath(Path.Combine(b, n));
-                if (File.Exists(p)) { found = p; break; }
-            }
-            if (found.Length > 0) break;
-        }
-
-        if (found.Length == 0 && bases.Count > 0)
-        {
-            // 退一步：在所辖目录里按文件名（不含扩展名）找
-            var want = Path.GetFileNameWithoutExtension(target);
-            try
-            {
-                foreach (var b in bases)
-                {
-                    if (!Directory.Exists(b)) continue;
-                    var hit = Directory.EnumerateFiles(b, "*.md", SearchOption.AllDirectories)
-                        .FirstOrDefault(f => string.Equals(Path.GetFileNameWithoutExtension(f), want, StringComparison.OrdinalIgnoreCase));
-                    if (hit != null) { found = hit; break; }
-                }
-            }
-            catch { /* 忽略 */ }
-        }
+        var found = ResolveWikiPath(target);
 
         if (found.Length == 0)
         {

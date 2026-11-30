@@ -1,0 +1,45 @@
+From af0e2685dd6c6a698ceb56d4923cdb1211587698 Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Wed, 25 Nov 2026 12:16:32 +0800
+Subject: [PATCH 070/111] =?UTF-8?q?fix(shell):=20=E6=A0=87=E7=AD=BE?=
+ =?UTF-8?q?=E6=A0=8F=E9=AB=98=E5=BA=A6=E6=94=B9=20Auto=EF=BC=8C=E6=BB=9A?=
+ =?UTF-8?q?=E5=8A=A8=E6=9D=A1=E4=B8=8D=E5=86=8D=E5=8E=8B=E4=BD=8F=E6=A0=87?=
+ =?UTF-8?q?=E7=AD=BE?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+标签行原本固定 34px，装不下「标签 + 横向滚动条」，滚动条就叠在标签上。
+改成 Row Height=Auto + Border MinHeight=34：没有滚动条时高度不变，
+出现滚动条时整行长高，4px 的滚动条落在标签下方独立一条。
+---
+ MainWindow.xaml | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/MainWindow.xaml b/MainWindow.xaml
+index d8873fe..42ed897 100644
+--- a/MainWindow.xaml
++++ b/MainWindow.xaml
+@@ -377,7 +377,9 @@
+     <Grid>
+       <Grid.RowDefinitions>
+         <RowDefinition Height="40" />
+-        <RowDefinition Height="34" />
++        <!-- 标签栏高度改 Auto：出现横向滚动条时整行长高，滚动条落在标签下方，
++             而不是压在标签上（原来固定 34，34 装不下 标签+滚动条） -->
++        <RowDefinition Height="Auto" />
+         <RowDefinition Height="*" />
+         <RowDefinition Height="26" />
+       </Grid.RowDefinitions>
+@@ -416,7 +418,7 @@
+       </Grid>
+ 
+       <!-- 标签栏 -->
+-      <Border Grid.Row="1" Background="{DynamicResource SubBg}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
++      <Border Grid.Row="1" MinHeight="34" Background="{DynamicResource SubBg}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
+         <Grid>
+           <!-- 标签多了会出横向滚动条；默认 ScrollViewer 模板把它的高度写死成系统高度（约 17px），
+                样式里的 Height=6 被本地值盖掉，所以这里自己给模板，只放一条细滚动条 -->
+-- 
+2.56.0.windows.4
+

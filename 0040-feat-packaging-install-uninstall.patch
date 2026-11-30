@@ -1,0 +1,577 @@
+From e103c7dd5363573fcad118c27a3d552296aa71d3 Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Tue, 24 Nov 2026 10:21:13 +0800
+Subject: [PATCH 040/111] =?UTF-8?q?feat(packaging):=20=E5=85=B3=E8=81=94?=
+ =?UTF-8?q?=E6=94=B9=E7=94=B1=E5=8F=91=E5=B8=83=E5=8C=85=E9=87=8C=E7=9A=84?=
+ =?UTF-8?q?=20install/uninstall=20=E8=84=9A=E6=9C=AC=E8=B4=9F=E8=B4=A3?=
+ =?UTF-8?q?=EF=BC=8C=E7=A8=8B=E5=BA=8F=E4=B8=8D=E5=86=8D=E5=86=99=E6=B3=A8?=
+ =?UTF-8?q?=E5=86=8C=E8=A1=A8?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+程序侧：
+- 删掉 Services/ShellIntegration.cs、启动时的自动登记、菜单里的"设为默认 /
+  取消关联"两项 —— 程序运行期间完全不碰注册表
+
+发布包侧（packaging/，dotnet publish 时自动复制到发布目录）：
+- install.cmd / install.ps1：登记 HKCU 三项（ProgID、Applications\MarkWrite.exe、
+  .md\OpenWithProgids），SHChangeNotify 刷新，然后问用户要不要弹系统"打开方式"
+  对话框设成默认
+- uninstall.cmd / uninstall.ps1：删掉这三项；如果 .md 的默认程序正好是 MarkWrite，
+  连 FileExts\.md\UserChoice 一起删（复位），避免"程序删了但双击 .md 没反应"
+- 使用说明.txt：第一次使用、设默认、搬家、卸载、数据目录都写清楚了
+
+坑：.ps1 必须存成 UTF-8 with BOM。Windows PowerShell 5.1 读无 BOM 的 UTF-8
+会按 ANSI 解析，中文注释里的引号会把脚本解析炸掉（第一次就踩到了）。
+
+实测：
+- publish 后 dist 里有 install/uninstall 的 cmd+ps1 和说明
+- 跑 install.cmd → ProgID/Applications/OpenWithProgids 三项写入且指向 dist 里的 exe
+- 人为造一个 ProgId=MarkWrite.md 的 UserChoice → 跑 uninstall.cmd → ProgID、
+  Applications 全删，UserChoice 那段被复位，OpenWithProgids 里的 MarkWrite.md 消失
+---
+ MainWindow.xaml.cs                            |  36 ----
+ MarkWrite.csproj                              |   8 +
+ README.md                                     |  26 ++-
+ Services/ShellIntegration.cs                  | 180 ------------------
+ packaging/install.cmd                         |   5 +
+ packaging/install.ps1                         |  85 +++++++++
+ packaging/uninstall.cmd                       |   5 +
+ packaging/uninstall.ps1                       |  55 ++++++
+ ...7\347\224\250\350\257\264\346\230\216.txt" |  42 ++++
+ 9 files changed, 211 insertions(+), 231 deletions(-)
+ delete mode 100644 Services/ShellIntegration.cs
+ create mode 100644 packaging/install.cmd
+ create mode 100644 packaging/install.ps1
+ create mode 100644 packaging/uninstall.cmd
+ create mode 100644 packaging/uninstall.ps1
+ create mode 100644 "packaging/\344\275\277\347\224\250\350\257\264\346\230\216.txt"
+
+diff --git a/MainWindow.xaml.cs b/MainWindow.xaml.cs
+index 16be83c..a938372 100644
+--- a/MainWindow.xaml.cs
++++ b/MainWindow.xaml.cs
+@@ -43,9 +43,6 @@ public partial class MainWindow : Window
+         if (argv.Length > 1 && !argv[1].StartsWith("-", StringComparison.Ordinal) && File.Exists(argv[1]))
+             _startupFile = argv[1];
+         _tabs.CollectionChanged += (_, _) => RebuildTabStrip();
+-        // 绿色版也能出现在"打开方式"列表里：只写 HKCU，不需要管理员，也不会抢占默认程序。
+-        // 调试运行（bin/Debug、bin/Release）跳过，免得开发副本把正式关联改跑偏
+-        if (!ShellIntegration.IsDevBuild()) ShellIntegration.Register();
+         Loaded += Window_Loaded;
+         Closing += Window_Closing;
+         StateChanged += (_, _) => UpdateMaxButton();
+@@ -1307,33 +1304,6 @@ public partial class MainWindow : Window
+         return mi;
+     }
+ 
+-    /// <summary>
+-    /// 设为 .md 的默认程序：先登记 ProgID，再唤起系统"打开方式"框让用户勾"始终使用"。
+-    /// Win10/11 不允许程序静默抢默认程序，最后一步必须用户点。
+-    /// </summary>
+-    private void SetDefaultMarkdownApp()
+-    {
+-        if (!ShellIntegration.Register())
+-        {
+-            Toast("无法写入文件关联（注册表被拒绝）");
+-            return;
+-        }
+-        var sample = _current?.FilePath;
+-        if (sample == null || !File.Exists(sample))
+-        {
+-            // 没有已打开的 .md 就给系统一个临时文件用，只为把对话框叫出来
+-            try
+-            {
+-                sample = Path.Combine(Path.GetTempPath(), "MarkWrite-关联示例.md");
+-                if (!File.Exists(sample)) File.WriteAllText(sample, "# MarkWrite" + Environment.NewLine);
+-            }
+-            catch { sample = null; }
+-        }
+-        var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+-        ShellIntegration.PromptUserToChoose(hwnd, sample);
+-        Toast("在弹窗里选择 MarkWrite 并勾选“始终使用此应用”即可");
+-    }
+-
+     private void MenuBtn_Click(object sender, RoutedEventArgs e)
+     {
+         var cm = new ContextMenu
+@@ -1356,12 +1326,6 @@ public partial class MainWindow : Window
+                 MI("导出 PDF…", "Ctrl+P", () => _ = ExportPdfAsync()),
+                 MI("导出 Word (docx)…", null, () => _ = ExportWordAsync())),
+             new Separator(),
+-            MI("设为默认打开方式（.md）…", null, SetDefaultMarkdownApp),
+-            MI("取消 .md 文件关联", null, () =>
+-            {
+-                if (ShellIntegration.Unregister()) Toast("已取消 .md 关联");
+-                else Toast("取消关联失败");
+-            }),
+             MI("关闭标签", "Ctrl+W", () => _ = CloseTabAsync(_current)),
+             MI("退出", null, Close)));
+ 
+diff --git a/MarkWrite.csproj b/MarkWrite.csproj
+index 8b4c2ba..7d8e33f 100644
+--- a/MarkWrite.csproj
++++ b/MarkWrite.csproj
+@@ -25,4 +25,12 @@
+     <Resource Include="Assets\markwrite-64.png" />
+   </ItemGroup>
+ 
++  <!-- 绿色版发布：把 packaging/ 里的安装、卸载脚本和说明一起放进 publish 目录 -->
++  <Target Name="CopyPackagingToPublish" AfterTargets="Publish">
++    <ItemGroup>
++      <PackagingFiles Include="packaging\**\*" />
++    </ItemGroup>
++    <Copy SourceFiles="@(PackagingFiles)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
++  </Target>
++
+ </Project>
+diff --git a/README.md b/README.md
+index 0cae542..ecd2d28 100644
+--- a/README.md
++++ b/README.md
+@@ -94,22 +94,18 @@ dotnet publish -c Release -r win-x64 --self-contained false -o dist/MarkWrite-po
+ - 用户数据（配置、标签列表、WebView2 缓存）写在 `%LOCALAPPDATA%\MarkWrite`，
+   不落在程序目录，所以整个文件夹可以随便挪
+ 
+-## 文件关联（不用 installer）
++## 文件关联（脚本，不用 installer）
+ 
+-启动时会往 `HKCU\Software\Classes` 写一份登记（不需要管理员、不写 HKLM）：
++程序**不写注册表**。关联由发布包里的脚本负责，`packaging/` 里的文件会在
++`dotnet publish` 时自动复制到发布目录：
+ 
+-```
+-HKCU\Software\Classes\MarkWrite.md\shell\open\command   ->  "…\MarkWrite.exe" "%1"
+-HKCU\Software\Classes\MarkWrite.md\DefaultIcon           ->  "…\MarkWrite.exe",0
+-HKCU\Software\Classes\Applications\MarkWrite.exe\...    ->  让"打开方式"里显示 MarkWrite
+-HKCU\Software\Classes\.md\OpenWithProgids\MarkWrite.md   ->  挂进 .md 的候选打开方式
+-```
+-
+-所以 MarkWrite 会固定出现在 .md 的"打开方式"列表里；exe 被搬走以后，
+-下次启动会按新路径重新登记。
++- `install.cmd` → 登记 `HKCU\Software\Classes` 下三项（ProgID / Applications /
++  `.md\OpenWithProgids`），然后问你要不要用系统对话框设成默认程序
++- `uninstall.cmd` → 删掉这三项；如果 `.md` 的默认程序正好是 MarkWrite，
++  连 `FileExts\.md\UserChoice` 一起删掉（复位），不会留下"双击没反应"的残留
+ 
+-想把 MarkWrite 设成**默认**程序：菜单 `☰ → 文件 → 设为默认打开方式（.md）…`，
+-程序会唤起系统的"打开方式"对话框，用户勾上"始终使用此应用"就成。
++只写 HKCU，不需要管理员。Win10/11 的默认程序是 `UserChoice` + 哈希保护，
++第三方程序不能静默设置，最后一步要用户在系统弹窗里点一次。
+ 
+-> Win10/11 起默认程序是 `UserChoice` + 哈希保护的，**第三方程序不允许静默设置**，
+-> 只能登记候选 + 让用户点一次。这也是绿色版唯一稳妥的做法，别去改 UserChoice 的哈希。
++`.ps1` 必须存成 **UTF-8 with BOM**：Windows PowerShell 5.1 读无 BOM 的 UTF-8
++会按 ANSI 解析，中文注释里的引号/花括号会直接把脚本解析炸掉。
+diff --git a/Services/ShellIntegration.cs b/Services/ShellIntegration.cs
+deleted file mode 100644
+index 73838ec..0000000
+--- a/Services/ShellIntegration.cs
++++ /dev/null
+@@ -1,180 +0,0 @@
+-using System;
+-using System.Diagnostics;
+-using System.IO;
+-using System.Runtime.InteropServices;
+-using Microsoft.Win32;
+-
+-namespace MarkWrite.Services;
+-
+-/// <summary>
+-/// 绿色（portable）版的 .md 文件关联。
+-///
+-/// 不写 HKLM、不需要管理员，全部落在 HKCU\Software\Classes：
+-///   HKCU\Software\Classes\MarkWrite.md\...         ProgID 本体（图标 + 打开命令）
+-///   HKCU\Software\Classes\Applications\MarkWrite.exe\...  让"打开方式"列表认得出应用名
+-///   HKCU\Software\Classes\.md\OpenWithProgids      把 ProgID 挂到 .md 的候选里
+-///
+-/// 注意：Win10/11 起系统用 UserChoice + 哈希保护默认程序，第三方程序**不允许**
+-/// 静默把自己设成默认。所以这里只做"登记 + 唤起系统选择框"，最后一步由用户在
+-/// 系统弹窗里勾"始终使用此应用"完成 —— 这也是 portable 程序唯一稳妥的做法。
+-/// </summary>
+-public static class ShellIntegration
+-{
+-    public const string ProgId = "MarkWrite.md";
+-    public const string Ext = ".md";
+-
+-    static string ExePath
+-    {
+-        get
+-        {
+-            // 单文件发布时 Assembly.Location 是空串，用 ProcessPath 才拿得到真实 exe
+-            var p = Environment.ProcessPath;
+-            if (!string.IsNullOrEmpty(p)) return p!;
+-            return Process.GetCurrentProcess().MainModule?.FileName ?? "";
+-        }
+-    }
+-
+-    static string OpenCommand => "\"" + ExePath + "\" \"%1\"";
+-
+-    /// <summary>登记（幂等）。已经在登记且路径没变就不动注册表。</summary>
+-    public static bool Register()
+-    {
+-        try
+-        {
+-            var exe = ExePath;
+-            if (string.IsNullOrEmpty(exe) || !File.Exists(exe)) return false;
+-
+-            using (var prog = Registry.CurrentUser.CreateSubKey(@"Software\Classes\" + ProgId))
+-            {
+-                prog.SetValue(null, "Markdown 文档");
+-                prog.SetValue("FriendlyTypeName", "Markdown 文档");
+-                prog.SetValue("AlwaysShowExt", "");
+-                prog.SetValue("PerceivedType", "text");
+-                using var icon = prog.CreateSubKey("DefaultIcon");
+-                icon.SetValue(null, "\"" + exe + "\",0");
+-                using var cmd = prog.CreateSubKey(@"shell\open\command");
+-                cmd.SetValue(null, OpenCommand);
+-                using var appName = prog.CreateSubKey(@"shell\open");
+-                appName.SetValue("FriendlyAppName", "MarkWrite");
+-            }
+-
+-            // 让"打开方式"里显示成 MarkWrite 而不是孤立路径
+-            using (var apps = Registry.CurrentUser.CreateSubKey(@"Software\Classes\Applications\MarkWrite.exe"))
+-            {
+-                apps.SetValue("FriendlyAppName", "MarkWrite");
+-                using (var icon = apps.CreateSubKey("DefaultIcon")) icon.SetValue(null, "\"" + exe + "\",0");
+-                using (var cmd = apps.CreateSubKey(@"shell\open\command")) cmd.SetValue(null, OpenCommand);
+-                using (var types = apps.CreateSubKey("SupportedTypes")) types.SetValue(Ext, "");
+-            }
+-
+-            // .md 的候选打开方式里挂上自己（不动 UserChoice，那是系统的）
+-            using (var owp = Registry.CurrentUser.CreateSubKey(@"Software\Classes\" + Ext + @"\OpenWithProgids"))
+-            {
+-                owp.SetValue(ProgId, Array.Empty<byte>(), RegistryValueKind.Binary);
+-            }
+-            return true;
+-        }
+-        catch (Exception ex)
+-        {
+-            Log("Register 失败: " + ex.Message);
+-            return false;
+-        }
+-    }
+-
+-    /// <summary>当前登记的命令是不是指向这个 exe（绿色版被搬走以后就会是 false）。</summary>
+-    public static bool IsRegisteredForThisExe()
+-    {
+-        try
+-        {
+-            using var cmd = Registry.CurrentUser.OpenSubKey(@"Software\Classes\" + ProgId + @"\shell\open\command");
+-            var v = cmd?.GetValue(null) as string;
+-            return string.Equals(v, OpenCommand, StringComparison.OrdinalIgnoreCase);
+-        }
+-        catch { return false; }
+-    }
+-
+-
+-    /// <summary>
+-    /// 撤销登记（绿色版"卸载"用）：删掉 ProgID、Applications 项和 .md 里的候选。
+-    /// 只动自己写的那几个键，不碰别的程序，也不碰系统 UserChoice。
+-    /// </summary>
+-    public static bool Unregister()
+-    {
+-        try
+-        {
+-            Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\" + ProgId, false);
+-            Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\Applications\MarkWrite.exe", false);
+-            using (var owp = Registry.CurrentUser.OpenSubKey(@"Software\Classes\" + Ext + @"\OpenWithProgids", true))
+-                owp?.DeleteValue(ProgId, false);
+-            return true;
+-        }
+-        catch (Exception ex)
+-        {
+-            Log("Unregister 失败: " + ex.Message);
+-            return false;
+-        }
+-    }
+-
+-    /// <summary>开发时（bin/Debug、bin/Release）别抢关联，免得调试版把绿色版的关联改跑偏。</summary>
+-    public static bool IsDevBuild()
+-    {
+-        var p = ExePath.Replace('/', '\\');
+-        return p.Contains(@"\bin\Debug\", StringComparison.OrdinalIgnoreCase)
+-            || p.Contains(@"\bin\Release\", StringComparison.OrdinalIgnoreCase);
+-    }
+-
+-    /// <summary>
+-    /// 唤起系统"打开方式"对话框（带"始终使用此应用"勾选框），
+-    /// 用户勾一下就真正变成默认程序。file 为空时退化成打开默认应用设置页。
+-    /// </summary>
+-    public static void PromptUserToChoose(IntPtr owner, string? file)
+-    {
+-        if (string.IsNullOrEmpty(file) || !File.Exists(file))
+-        {
+-            OpenDefaultAppsSettings();
+-            return;
+-        }
+-        var info = new OPENASINFO
+-        {
+-            pcszFile = file!,
+-            pcszClass = null,
+-            oaifInFlags = OAIF_ALLOW_REGISTRATION | OAIF_REGISTER_EXT | OAIF_HIDE_REGISTRATION,
+-        };
+-        var hr = SHOpenWithDialog(owner, ref info);
+-        if (hr != 0) OpenDefaultAppsSettings();
+-    }
+-
+-    public static void OpenDefaultAppsSettings()
+-    {
+-        try { Process.Start(new ProcessStartInfo("ms-settings:defaultapps") { UseShellExecute = true }); }
+-        catch (Exception ex) { Log("打开默认应用设置失败: " + ex.Message); }
+-    }
+-
+-    /* ---------------- shell32 ---------------- */
+-
+-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+-    private struct OPENASINFO
+-    {
+-        [MarshalAs(UnmanagedType.LPWStr)] public string? pcszFile;
+-        [MarshalAs(UnmanagedType.LPWStr)] public string? pcszClass;
+-        public uint oaifInFlags;
+-    }
+-
+-    private const uint OAIF_ALLOW_REGISTRATION = 0x00000001;
+-    private const uint OAIF_REGISTER_EXT = 0x00000002;
+-    private const uint OAIF_HIDE_REGISTRATION = 0x00000020;
+-
+-    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+-    private static extern int SHOpenWithDialog(IntPtr hwndParent, ref OPENASINFO poainfo);
+-
+-    static void Log(string msg)
+-    {
+-        try
+-        {
+-            if (Environment.GetEnvironmentVariable("MW_DEBUG") != "1") return;
+-            File.AppendAllText(Path.Combine(Path.GetTempPath(), "mw-debug.log"),
+-                DateTime.Now.ToString("HH:mm:ss.fff") + " SHELL " + msg + Environment.NewLine);
+-        }
+-        catch { }
+-    }
+-}
+diff --git a/packaging/install.cmd b/packaging/install.cmd
+new file mode 100644
+index 0000000..289791a
+--- /dev/null
++++ b/packaging/install.cmd
+@@ -0,0 +1,5 @@
++@echo off
++chcp 65001 >nul
++powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1"
++echo.
++pause
+diff --git a/packaging/install.ps1 b/packaging/install.ps1
+new file mode 100644
+index 0000000..466da01
+--- /dev/null
++++ b/packaging/install.ps1
+@@ -0,0 +1,85 @@
++﻿# MarkWrite 绿色版：登记 .md 文件关联
++#
++# 只写 HKCU（当前用户），不需要管理员权限，不装任何服务、不写 HKLM，也不复制文件。
++# 想撤销请运行同目录的 uninstall.cmd。
++#
++# 用法：双击 install.cmd，或在 PowerShell 里跑：
++#   powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
++
++$ErrorActionPreference = 'Stop'
++# 控制台按 UTF-8 输出，中文提示在 cmd 窗口里才不会乱码
++try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
++
++$root = Split-Path -Parent $MyInvocation.MyCommand.Path
++$exe = Join-Path $root 'MarkWrite.exe'
++if (-not (Test-Path $exe)) {
++    Write-Host "找不到 MarkWrite.exe —— 请把本脚本和 MarkWrite.exe 放在同一个文件夹里。" -ForegroundColor Red
++    exit 1
++}
++
++$progId = 'MarkWrite.md'
++$classes = 'HKCU:\Software\Classes'
++$openCmd = '"' + $exe + '" "%1"'
++
++function Set-Key($path) {
++    if (-not (Test-Path $path)) { New-Item -Path $path -Force | Out-Null }
++}
++function Set-Default($path, $value) {
++    Set-Key $path
++    Set-Item -Path $path -Value $value -Force
++}
++
++Write-Host "登记 MarkWrite 到 .md 的打开方式…" -ForegroundColor Cyan
++Write-Host "  程序：$exe"
++
++# 1) ProgID 本体：类型名、图标、打开命令
++Set-Default "$classes\$progId" 'Markdown 文档'
++Set-Key "$classes\$progId"
++Set-ItemProperty "$classes\$progId" -Name 'FriendlyTypeName' -Value 'Markdown 文档'
++Set-ItemProperty "$classes\$progId" -Name 'PerceivedType' -Value 'text'
++Set-Default "$classes\$progId\DefaultIcon" ('"' + $exe + '",0')
++Set-Default "$classes\$progId\shell\open\command" $openCmd
++Set-ItemProperty "$classes\$progId\shell\open" -Name 'FriendlyAppName' -Value 'MarkWrite'
++
++# 2) 让"打开方式"列表里显示成 MarkWrite，而不是一条裸路径
++Set-Key "$classes\Applications\MarkWrite.exe"
++Set-ItemProperty "$classes\Applications\MarkWrite.exe" -Name 'FriendlyAppName' -Value 'MarkWrite'
++Set-Default "$classes\Applications\MarkWrite.exe\DefaultIcon" ('"' + $exe + '",0')
++Set-Default "$classes\Applications\MarkWrite.exe\shell\open\command" $openCmd
++Set-Key "$classes\Applications\MarkWrite.exe\SupportedTypes"
++Set-ItemProperty "$classes\Applications\MarkWrite.exe\SupportedTypes" -Name '.md' -Value ''
++
++# 3) 挂到 .md 的候选打开方式（不动系统 UserChoice，那是用户的选择）
++Set-Key "$classes\.md\OpenWithProgids"
++New-ItemProperty -Path "$classes\.md\OpenWithProgids" -Name $progId -PropertyType Binary -Value ([byte[]]@()) -Force | Out-Null
++
++# 4) 通知资源管理器刷新关联
++Add-Type -Namespace Win32 -Name Shell -MemberDefinition @'
++[DllImport("shell32.dll")] public static extern void SHChangeNotify(int eventId, int flags, IntPtr item1, IntPtr item2);
++'@
++[Win32.Shell]::SHChangeNotify(0x08000000, 0x0000, [IntPtr]::Zero, [IntPtr]::Zero)
++
++Write-Host "完成：MarkWrite 已经出现在 .md 的『打开方式』列表里。" -ForegroundColor Green
++Write-Host ""
++Write-Host "要不要现在把 MarkWrite 设成 .md 的默认程序？"
++Write-Host "（Windows 只允许用户自己确认：接下来弹出的对话框里选 MarkWrite，"
++Write-Host "  并勾上『始终使用此应用打开 .md 文件』）"
++$answer = Read-Host "现在设置？[y/N]"
++
++if ($answer -match '^[Yy]') {
++    $sample = Join-Path $env:TEMP 'MarkWrite-关联示例.md'
++    if (-not (Test-Path $sample)) { Set-Content -Path $sample -Value '# MarkWrite' -Encoding UTF8 }
++
++    Add-Type -Namespace Win32 -Name Assoc -MemberDefinition @'
++[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
++public struct OPENASINFO { public string pcszFile; public string pcszClass; public uint oaifInFlags; }
++[DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
++public static extern int SHOpenWithDialog(IntPtr hwndParent, ref OPENASINFO poainfo);
++'@
++    $info = New-Object Win32.Assoc+OPENASINFO
++    $info.pcszFile = $sample
++    $info.oaifInFlags = 0x00000001 -bor 0x00000002 -bor 0x00000020   # 允许登记 + 登记扩展名 + 隐藏"浏览"
++    [void][Win32.Assoc]::SHOpenWithDialog([IntPtr]::Zero, [ref]$info)
++} else {
++    Write-Host "已跳过。以后想设默认：右键任意 .md → 打开方式 → 选择其他应用 → MarkWrite → 勾『始终使用』。"
++}
+diff --git a/packaging/uninstall.cmd b/packaging/uninstall.cmd
+new file mode 100644
+index 0000000..402bac2
+--- /dev/null
++++ b/packaging/uninstall.cmd
+@@ -0,0 +1,5 @@
++@echo off
++chcp 65001 >nul
++powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0uninstall.ps1"
++echo.
++pause
+diff --git a/packaging/uninstall.ps1 b/packaging/uninstall.ps1
+new file mode 100644
+index 0000000..26993b8
+--- /dev/null
++++ b/packaging/uninstall.ps1
+@@ -0,0 +1,55 @@
++﻿# MarkWrite 绿色版：撤销 .md 文件关联
++#
++# 只删 MarkWrite 自己写的那几项（HKCU），不动别的程序。
++# 如果 .md 的默认程序正好被设成了 MarkWrite，会顺手把这个"默认"复位，
++# 免得残留一个指向已删除程序的关联（双击 .md 变成没反应）。
++#
++# 用法：双击 uninstall.cmd。
++
++$ErrorActionPreference = 'Stop'
++# 控制台按 UTF-8 输出，中文提示在 cmd 窗口里才不会乱码
++try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
++
++$progId = 'MarkWrite.md'
++$classes = 'HKCU:\Software\Classes'
++
++Write-Host "正在撤销 MarkWrite 的 .md 关联…" -ForegroundColor Cyan
++
++# 1) 默认程序是不是指向我们：是的话把这个 UserChoice 复位
++#    （UserChoice 带哈希保护，正规做法只能整条删除让系统重新问用户）
++$userChoice = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.md\UserChoice'
++if (Test-Path $userChoice) {
++    $cur = (Get-ItemProperty -Path $userChoice -ErrorAction SilentlyContinue).ProgId
++    if ($cur -eq $progId) {
++        Remove-Item -Path $userChoice -Recurse -Force
++        Write-Host "  已复位 .md 的默认程序（下次双击会重新询问）"
++    }
++}
++
++# 2) 删 ProgID、Applications 项、候选列表里的自己
++foreach ($key in @(
++    "$classes\$progId",
++    "$classes\Applications\MarkWrite.exe"
++)) {
++    if (Test-Path $key) {
++        Remove-Item -Path $key -Recurse -Force
++        Write-Host "  删除 $key"
++    }
++}
++
++$owp = "$classes\.md\OpenWithProgids"
++if (Test-Path $owp) {
++    $names = (Get-Item -Path $owp).Property
++    if ($names -contains $progId) {
++        Remove-ItemProperty -Path $owp -Name $progId -Force
++        Write-Host "  从 .md 候选打开方式里移除 MarkWrite"
++    }
++}
++
++# 3) 刷新资源管理器
++Add-Type -Namespace Win32 -Name Shell -MemberDefinition @'
++[DllImport("shell32.dll")] public static extern void SHChangeNotify(int eventId, int flags, IntPtr item1, IntPtr item2);
++'@
++[Win32.Shell]::SHChangeNotify(0x08000000, 0x0000, [IntPtr]::Zero, [IntPtr]::Zero)
++
++Write-Host "完成：关联已撤销。现在可以直接删掉 MarkWrite 文件夹了。" -ForegroundColor Green
+diff --git "a/packaging/\344\275\277\347\224\250\350\257\264\346\230\216.txt" "b/packaging/\344\275\277\347\224\250\350\257\264\346\230\216.txt"
+new file mode 100644
+index 0000000..f07f503
+--- /dev/null
++++ "b/packaging/\344\275\277\347\224\250\350\257\264\346\230\216.txt"
+@@ -0,0 +1,42 @@
++MarkWrite 绿色版（portable）
++============================
++
++这是一个免安装版本：解压到任意文件夹就能用，删文件夹就等于卸载（先跑一次 uninstall.cmd）。
++
++第一次使用
++----------
++
++1. 双击 MarkWrite.exe 直接使用（不需要安装）。
++
++2. 想让 .md 文件双击就用 MarkWrite 打开，按顺序做：
++
++   a. 双击 install.cmd
++      —— 它只往"当前用户"的注册表里登记，不需要管理员权限，不改系统任何设置；
++         跑完 MarkWrite 就会出现在 .md 的"打开方式"列表里。
++
++   b. 脚本最后会问要不要设成默认程序，选 y，系统会弹出"打开方式"对话框，
++      在里面选 MarkWrite，并勾上"始终使用此应用打开 .md 文件"。
++
++      也可以自己来：右键任意 .md → 打开方式 → 选择其他应用 → MarkWrite → 勾"始终使用"。
++
++     （Windows 10/11 不允许程序自己偷改默认程序，必须由你在系统弹窗里点一次，
++       这是系统限制，不是脚本偷懒。）
++
++卸载 / 搬走
++-----------
++
++- 只是不用了：双击 uninstall.cmd 撤销文件关联，然后删掉整个文件夹。
++  如果你之前把 .md 的默认程序设成了 MarkWrite，脚本会顺手把这个默认设置复位，
++  不会留下"双击 .md 没反应"的残留。
++
++- 想搬到别的路径：先 uninstall.cmd，移动文件夹后重新 install.cmd
++  （登记里存的是 exe 的绝对路径）。
++
++其他说明
++--------
++
++- 配置、打开过的文件列表、WebView2 缓存在 %LOCALAPPDATA%\MarkWrite，
++  不在程序目录里；删文件夹不会清掉它们，要清可以手动删那个目录。
++
++- 运行需要 .NET 10 桌面运行时；WebView2 运行时 Win10/11 一般自带。
++  如果双击提示缺运行时，装一下 .NET Desktop Runtime 10 即可。
+-- 
+2.56.0.windows.4
+

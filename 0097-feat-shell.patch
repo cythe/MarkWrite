@@ -1,0 +1,39 @@
+From 71f25ba995192fb21f86c0ff3fc124ddb289c156 Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Thu, 26 Nov 2026 15:08:31 +0800
+Subject: [PATCH 097/111] =?UTF-8?q?feat(shell):=20=E5=8E=86=E5=8F=B2?=
+ =?UTF-8?q?=E7=89=88=E6=9C=AC=E7=A1=AE=E8=AE=A4=E6=A1=86=E6=8C=89=E9=92=AE?=
+ =?UTF-8?q?=E6=94=B9=E4=B8=BA=E3=80=8C=E4=BF=9D=E5=AD=98=E5=B9=B6=E6=B5=8F?=
+ =?UTF-8?q?=E8=A7=88=20/=20=E4=B8=8D=E4=BF=9D=E5=AD=98=20/=20=E5=8F=96?=
+ =?UTF-8?q?=E6=B6=88=E3=80=8D?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+按用户要求把第一个和第三个按钮互换：主操作放到最左边，默认按钮（Enter）和强调色
+跟着移到「保存并浏览」上，Esc 仍是「取消」。
+---
+ MainWindow.History.cs | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/MainWindow.History.cs b/MainWindow.History.cs
+index 0357863..18f0d1c 100644
+--- a/MainWindow.History.cs
++++ b/MainWindow.History.cs
+@@ -288,11 +288,11 @@ public partial class MainWindow
+         var pick = AskDialog("有未保存的修改",
+             "「" + name + "」还有没保存的改动。" + Environment.NewLine + Environment.NewLine +
+             "保存的话，当前内容会成为最新的一份历史；不保存就直接浏览，未保存的部分会丢掉。",
+-            new[] { "取消", "不保存", "保存并浏览" }, defaultIndex: 2, cancelIndex: 0);
++            new[] { "保存并浏览", "不保存", "取消" }, defaultIndex: 0, cancelIndex: 2);
+         return pick switch
+         {
++            0 => HistoryEnterDecision.SaveFirst,
+             1 => HistoryEnterDecision.Discard,
+-            2 => HistoryEnterDecision.SaveFirst,
+             _ => HistoryEnterDecision.Cancel,
+         };
+     }
+-- 
+2.56.0.windows.4
+

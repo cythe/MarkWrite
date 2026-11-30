@@ -1,0 +1,339 @@
+From 9d1db25ed6c3f5bb23e10002cfc0172596039b26 Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Mon, 23 Nov 2026 09:43:02 +0800
+Subject: [PATCH 019/111] =?UTF-8?q?fix(shell,editor):=20=E6=89=93=E5=BC=80?=
+ =?UTF-8?q?=E6=96=87=E4=BB=B6=E8=A2=AB=E5=90=AF=E5=8A=A8=E6=96=87=E4=BB=B6?=
+ =?UTF-8?q?=E6=8A=A2=E5=9B=9E=E5=8E=BB=EF=BC=9B=E6=A0=BC=E5=BC=8F=E6=A0=87?=
+ =?UTF-8?q?=E8=AE=B0=E9=80=80=E6=A0=BC=E8=83=BD=E5=88=A0=EF=BC=9B=E8=A7=A3?=
+ =?UTF-8?q?=E6=9E=90=E5=A4=B1=E8=B4=A5=E4=B8=8D=E5=86=8D=E7=95=99=E6=97=A7?=
+ =?UTF-8?q?=E5=86=85=E5=AE=B9?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+1. "选了另一个文件，打开的却是 try-now.md"：启动时
+   Window_Loaded 里 `_ = OpenPathAsync(_startupFile)` 是后台跑的，
+   它要 await 读文件 + SwitchToAsync（里面还会等最多 800ms 取旧内容），
+   这段时间用户自己打开的文件先切过去了，启动那次最后完成又把界面抢回来。
+   - 加 _switchSeq 代次：SwitchToAsync 先自增，排队/取内容回来后
+     若代次已经变了就直接放弃；
+   - SwitchToAsync 用 SemaphoreSlim 串行化，避免两次切换交错把
+     标签内容和界面搞乱；
+   - 启动那次 OpenPathAsync 带上启动代次，读文件期间用户已经切过标签就整次放弃。
+   （这条是按代码路径推出来的修复；文件对话框没法自动化点，未实机复现。）
+
+2. 页面侧换文档加固：setDoc 里把"上一个文字块位置"清空（旧位置套在新文档上
+   会改错地方）；parseMarkdown 失败时退化成"整篇纯文本"并 toast 报错，
+   不再默默停在旧内容上；空文档序列化成空串而不是一个换行。
+   实测连续 load A → B → 空 → A2，内容都正确切换。
+
+3. 带格式文字的边界上按退格：光标进来时标记是显示出来的（**粗体**），
+   用户会以为退格能删标记，实际删掉的是前一个字。现在
+   unmarkAtBoundary 接管：光标右边紧邻带 mark 的文字、左边没有同一个 mark 时，
+   退格去掉整段的那个格式（"这是**加粗**的" + 退格 → "这是加粗的"），
+   其它位置仍是普通退格。
+
+回归：sample 6 个文件 node 与真机逐字节一致；dotnet build 0 警告 0 错误。
+---
+ MainWindow.xaml.cs             | 49 ++++++++++++++++++++-----
+ Resources/editor/app.bundle.js | 57 +++++++++++++++++++++++++----
+ Resources/editor/src/main.js   | 66 ++++++++++++++++++++++++++++++----
+ 3 files changed, 151 insertions(+), 21 deletions(-)
+
+diff --git a/MainWindow.xaml.cs b/MainWindow.xaml.cs
+index 9a54929..c56b15c 100644
+--- a/MainWindow.xaml.cs
++++ b/MainWindow.xaml.cs
+@@ -22,6 +22,8 @@ public partial class MainWindow : Window
+     private readonly string? _startupFile;
+     private DocTab? _current;
+     private bool _ready;
++    // 每次切换标签自增，用来判断"这次切换是不是已经被更新的操作取代了"
++    private int _switchSeq;
+     private readonly List<string> _pending = new();
+     private string? _folderRoot;
+     private List<OutlineItem> _outline = new();
+@@ -60,7 +62,10 @@ public partial class MainWindow : Window
+         UpdateModeButton();
+         BuildOutlinePanel();
+         _ = InitWebAsync();
+-        if (_startupFile != null) _ = OpenPathAsync(_startupFile);
++        // 启动时要打开的文档放到后台做；如果这期间用户已经自己打开了别的文件，
++        // 就不要再把界面抢回启动文件（之前"选了另一个文件，打开的却是 try-now.md"
++        // 就是这个竞态：启动的 OpenPathAsync 比用户的操作后完成）
++        if (_startupFile != null) _ = OpenStartupFileAsync(_startupFile);
+     }
+ 
+     private void RestoreWindow()
+@@ -427,17 +432,40 @@ public partial class MainWindow : Window
+ 
+     private void NewTab_Click(object sender, RoutedEventArgs e) => CreateNewTab();
+ 
++    private readonly SemaphoreSlim _switchLock = new(1, 1);
++
+     private async Task SwitchToAsync(DocTab? tab)
+     {
+         if (tab == null) return;
+-        if (_current != null && _current != tab)
+-            _current.Content = await GetContentAsync();
++        var seq = ++_switchSeq;
++        await _switchLock.WaitAsync();
++        try
++        {
++            // 排队期间又有人切了别的标签：这次就不做了，免得把界面拉回旧文件
++            if (seq != _switchSeq) return;
+ 
+-        _current = tab;
+-        RebuildTabStrip();
+-        UpdateChrome();
+-        ShowWelcome(false);
+-        LoadTabIntoEditor(tab);
++            if (_current != null && _current != tab)
++                _current.Content = await GetContentAsync();
++
++            // 取旧内容可能等了最多 800ms，期间可能又点了别的文件
++            if (seq != _switchSeq) return;
++
++            _current = tab;
++            RebuildTabStrip();
++            UpdateChrome();
++            ShowWelcome(false);
++            LoadTabIntoEditor(tab);
++        }
++        finally
++        {
++            _switchLock.Release();
++        }
++    }
++
++    private async Task OpenStartupFileAsync(string path)
++    {
++        var seq = _switchSeq;
++        await OpenPathAsync(path, seq);
+     }
+ 
+     private void LoadTabIntoEditor(DocTab tab)
+@@ -510,8 +538,10 @@ public partial class MainWindow : Window
+         }
+     }
+ 
+-    private async Task OpenPathAsync(string path)
++    private async Task OpenPathAsync(string path, int? startupSeq = null)
+     {
++        // startupSeq：启动时那次打开，读文件期间如果用户已经自己切过标签，就不抢界面
++        if (startupSeq.HasValue && _switchSeq != startupSeq.Value) return;
+         try { path = Path.GetFullPath(path); } catch { /* 路径非法则保持原样 */ }
+         var existing = _tabs.FirstOrDefault(t => t.FilePath != null &&
+             string.Equals(t.FilePath, path, StringComparison.OrdinalIgnoreCase));
+@@ -520,6 +550,7 @@ public partial class MainWindow : Window
+         try
+         {
+             var content = await File.ReadAllTextAsync(path, Encoding.UTF8);
++            if (startupSeq.HasValue && _switchSeq != startupSeq.Value) return;
+             var tab = new DocTab { FilePath = path, Content = content };
+             _tabs.Add(tab);
+             await SwitchToAsync(tab);
+diff --git a/Resources/editor/app.bundle.js b/Resources/editor/app.bundle.js
+index 756ce19..aed6d6e 100644
+--- a/Resources/editor/app.bundle.js
++++ b/Resources/editor/app.bundle.js
+@@ -21266,6 +21266,45 @@
+     });
+     return out;
+   }
++  function unmarkAtBoundary(state, dispatch) {
++    const sel = state.selection;
++    if (!sel.empty) return false;
++    const $pos = sel.$from;
++    const parent = $pos.parent;
++    if (!parent.isTextblock || parent.type.name === "code_block") return false;
++    const off = $pos.parentOffset;
++    if (off <= 0) return false;
++    const before = $pos.nodeBefore;
++    const after = $pos.nodeAfter;
++    if (!before || !before.isText) return false;
++    const rightMarks = after && after.isText ? after.marks : [];
++    const leftTypes = new Set(before.marks.map((m) => m.type));
++    const hit = rightMarks.find((m) => !leftTypes.has(m.type));
++    if (!hit) return false;
++    const markType = hit.type;
++    const blockStart = $pos.start($pos.depth);
++    const blockEnd = $pos.end($pos.depth);
++    const hasMark = (n) => !!(n && n.isText && n.marks.some((m) => m.type === markType));
++    let start = $pos.pos;
++    let end = $pos.pos;
++    while (start > blockStart) {
++      const prev = state.doc.resolve(start).nodeBefore;
++      if (!hasMark(prev)) break;
++      start -= prev.nodeSize;
++    }
++    while (end < blockEnd) {
++      const next = state.doc.resolve(end).nodeAfter;
++      if (!hasMark(next)) break;
++      end += next.nodeSize;
++    }
++    if (end <= start) return false;
++    if (dispatch) {
++      const tr = state.tr.removeMark(start, end, markType);
++      tr.setSelection(TextSelection.create(tr.doc, Math.min($pos.pos, tr.doc.content.size)));
++      dispatch(tr.scrollIntoView());
++    }
++    return true;
++  }
+   function quoteBackspace(state, dispatch) {
+     const { $from, empty: empty2 } = state.selection;
+     if (!empty2 || $from.parentOffset !== 0) return false;
+@@ -21391,7 +21430,7 @@
+         return true;
+       },
+       // 表格里 Tab 走下一个单元格（prosemirror-tables），列表里才是缩进
+-      Backspace: chainCommands(quoteBackspace, baseKeymap.Backspace),
++      Backspace: chainCommands(unmarkAtBoundary, quoteBackspace, baseKeymap.Backspace),
+       Tab: (state, dispatch) => {
+         if (goToNextCell(1)(state, dispatch)) return true;
+         return sinkListItem(listItem)(state, dispatch);
+@@ -22242,7 +22281,7 @@
+     const doc3 = parseMarkdown(md2 || "");
+     const state = EditorState.create({ doc: doc3, plugins: buildPlugins() });
+     view.updateState(state);
+-    S.lastSent = currentMarkdown();
++    S.lastSent = view.state.doc.childCount ? currentMarkdown() : "";
+     post({ type: "stats", stats: statsOf(doc3) });
+     post({ type: "outlineNow", outline: outlineOf(doc3) });
+     requestAnimationFrame(() => view.focus());
+@@ -22496,6 +22535,7 @@
+     return null;
+   }
+   function normalizeMarksInBlock(pos) {
++    if (!Number.isFinite(pos) || pos < 0 || pos >= view.state.doc.content.size) return false;
+     const node = view.state.doc.nodeAt(pos);
+     if (!node || !node.isTextblock || node.type.name === "code_block") return false;
+     const text2 = node.textContent;
+@@ -22537,10 +22577,15 @@
+       const at = base3 + f.markStart;
+       tr = tr.addMark(at, at + (f.end - f.start), f.markType.create());
+     }
+-    const cur = view.state.selection;
+-    const mapped = tr.mapping.map(cur.from);
+-    tr = tr.setSelection(selectionNear(tr.doc, mapped, 1));
+-    view.dispatch(tr);
++    try {
++      const cur = view.state.selection;
++      const mapped = tr.mapping.map(cur.from);
++      tr = tr.setSelection(selectionNear(tr.doc, mapped, 1));
++      view.dispatch(tr);
++    } catch (err) {
++      console.warn("\u8865\u6807\u8BB0\u5931\u8D25\uFF08\u5FFD\u7565\u8FD9\u4E00\u5757\uFF09", err);
++      return false;
++    }
+     return true;
+   }
+   var lastTextblockPos = null;
+diff --git a/Resources/editor/src/main.js b/Resources/editor/src/main.js
+index def8cac..7bca365 100644
+--- a/Resources/editor/src/main.js
++++ b/Resources/editor/src/main.js
+@@ -62,6 +62,54 @@ function outlineOf(doc) {
+    默认行为是 lift 整个 blockquote —— 第一行删掉后第二行也跟着没引用了。
+    做法：在行首按退格时，把引用第一段按第一个硬换行切开，前半段变成引用外面的
+    普通段落，后半段留在引用里。 */
++/* 在带格式的文字边界上按退格：把这一段的格式去掉，而不是吃掉前一个字。
++   因为光标进来时标记是"显示出来的"（**粗体**），用户看到的退格位置就在标记之后，
++   按退格期望删掉标记 —— 模型里标记是 mark，所以等价于"去掉这个 mark"。 */
++function unmarkAtBoundary(state, dispatch) {
++  const sel = state.selection;
++  if (!sel.empty) return false;
++  const $pos = sel.$from;
++  const parent = $pos.parent;
++  if (!parent.isTextblock || parent.type.name === 'code_block') return false;
++  const off = $pos.parentOffset;
++  if (off <= 0) return false;
++
++  const before = $pos.nodeBefore;
++  const after = $pos.nodeAfter;
++  if (!before || !before.isText) return false;
++  // 光标右边必须紧邻带格式的文字，左边不带同一个格式 —— 否则就是普通退格
++  const rightMarks = after && after.isText ? after.marks : [];
++  const leftTypes = new Set(before.marks.map((m) => m.type));
++  const hit = rightMarks.find((m) => !leftTypes.has(m.type));
++  if (!hit) return false;
++
++  const markType = hit.type;
++  const blockStart = $pos.start($pos.depth);
++  const blockEnd = $pos.end($pos.depth);
++  const hasMark = (n) => !!(n && n.isText && n.marks.some((m) => m.type === markType));
++
++  let start = $pos.pos;
++  let end = $pos.pos;
++  while (start > blockStart) {
++    const prev = state.doc.resolve(start).nodeBefore;
++    if (!hasMark(prev)) break;
++    start -= prev.nodeSize;
++  }
++  while (end < blockEnd) {
++    const next = state.doc.resolve(end).nodeAfter;
++    if (!hasMark(next)) break;
++    end += next.nodeSize;
++  }
++  if (end <= start) return false;
++
++  if (dispatch) {
++    const tr = state.tr.removeMark(start, end, markType);
++    tr.setSelection(TextSelection.create(tr.doc, Math.min($pos.pos, tr.doc.content.size)));
++    dispatch(tr.scrollIntoView());
++  }
++  return true;
++}
++
+ function quoteBackspace(state, dispatch) {
+   const { $from, empty } = state.selection;
+   if (!empty || $from.parentOffset !== 0) return false;
+@@ -178,7 +226,7 @@ function buildPlugins() {
+       return true;
+     },
+     // 表格里 Tab 走下一个单元格（prosemirror-tables），列表里才是缩进
+-    Backspace: chainCommands(quoteBackspace, baseKeymap.Backspace),
++    Backspace: chainCommands(unmarkAtBoundary, quoteBackspace, baseKeymap.Backspace),
+     Tab: (state, dispatch) => {
+       if (goToNextCell(1)(state, dispatch)) return true;
+       return sinkListItem(listItem)(state, dispatch);
+@@ -1055,7 +1103,7 @@ function setDoc(md) {
+   const doc = parseMarkdown(md || '');
+   const state = EditorState.create({ doc, plugins: buildPlugins() });
+   view.updateState(state);
+-  S.lastSent = currentMarkdown();
++  S.lastSent = view.state.doc.childCount ? currentMarkdown() : '';
+   post({ type: 'stats', stats: statsOf(doc) });
+   post({ type: 'outlineNow', outline: outlineOf(doc) });
+   requestAnimationFrame(() => view.focus());
+@@ -1350,6 +1398,7 @@ function textblockAt(selection) {
+ }
+ 
+ function normalizeMarksInBlock(pos) {
++  if (!Number.isFinite(pos) || pos < 0 || pos >= view.state.doc.content.size) return false;
+   const node = view.state.doc.nodeAt(pos);
+   if (!node || !node.isTextblock || node.type.name === 'code_block') return false;
+   const text = node.textContent;
+@@ -1396,10 +1445,15 @@ function normalizeMarksInBlock(pos) {
+     const at = base + f.markStart;
+     tr = tr.addMark(at, at + (f.end - f.start), f.markType.create());
+   }
+-  const cur = view.state.selection;
+-  const mapped = tr.mapping.map(cur.from);
+-  tr = tr.setSelection(selectionNear(tr.doc, mapped, 1));
+-  view.dispatch(tr);
++  try {
++    const cur = view.state.selection;
++    const mapped = tr.mapping.map(cur.from);
++    tr = tr.setSelection(selectionNear(tr.doc, mapped, 1));
++    view.dispatch(tr);
++  } catch (err) {
++    console.warn('补标记失败（忽略这一块）', err);
++    return false;
++  }
+   return true;
+ }
+ 
+-- 
+2.56.0.windows.4
+

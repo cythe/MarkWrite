@@ -1,0 +1,36 @@
+From 02a0fc8e6ed605c464a16d18fe872c4463ac5efc Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Fri, 27 Nov 2026 11:37:56 +0800
+Subject: [PATCH 108/111] =?UTF-8?q?docs:=20README=20=E8=A1=A5=E5=A4=9A?=
+ =?UTF-8?q?=E5=85=89=E6=A0=87=E7=94=A8=E6=B3=95=E3=80=81=E8=BE=93=E5=85=A5?=
+ =?UTF-8?q?=E6=B3=95=E6=B3=A8=E6=84=8F=E7=82=B9=E4=B8=8E=E6=96=B0=E5=A2=9E?=
+ =?UTF-8?q?=E7=9A=84=E5=AE=BF=E4=B8=BB=E5=8D=8F=E8=AE=AE=E6=B6=88=E6=81=AF?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ README.md | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/README.md b/README.md
+index 506784e..adf7d0d 100644
+--- a/README.md
++++ b/README.md
+@@ -66,7 +66,12 @@ tests/
+ - 主题：四套配色（简约/夜间/纸张/日光）按 `ThemePalette.cs` 的颜色落成 CSS 变量，
+   字号、页宽、正文字体、代码字体都跟宿主设置走
+ - 宿主协议：ready / load / change / stats / content / exec / format / insert / insertImage /
+-  setPrefs / scroll / outlineNow / mode
++  setPrefs / scroll / outlineNow / mode / replaceInDoc / replaceDone / forwardLinks
++- 多光标：`Ctrl + 左键` 加/取消一个插入点（`Esc` 清空，普通点击自动收起）。
++  打字、Backspace、Delete、Enter 同步到所有光标，一个事务一次撤销。
++  中文走输入法上屏后再同步（compositionend 后用 diff 算出上屏文字补到其它光标），
++  撤销/重做也是一组。额外光标画在文档之外的浮层里（`plugin view()` + `coordsAtPos`），
++  不碰 ProseMirror 的 DOM —— 用 decoration 画会打断中文组词（见「界面约定」下的说明）。
+ 
+ ## 还没做（按优先级）
+ 
+-- 
+2.56.0.windows.4
+

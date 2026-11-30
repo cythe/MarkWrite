@@ -1,0 +1,104 @@
+From 076b237be1a3d9878fd3e061ba1363b6d0e85e05 Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Tue, 24 Nov 2026 10:53:01 +0800
+Subject: [PATCH 042/111] =?UTF-8?q?fix(shell):=20=E6=96=87=E4=BB=B6?=
+ =?UTF-8?q?=E6=A0=91=E7=9A=84=E5=9B=BE=E6=A0=87=E4=B8=8D=E5=86=8D=E6=98=BE?=
+ =?UTF-8?q?=E7=A4=BA=E6=88=90=E6=96=B9=E6=A1=86=EF=BC=8C=E6=96=87=E4=BB=B6?=
+ =?UTF-8?q?=E5=A4=B9/markdown/=E6=96=87=E6=9C=AC=E5=90=84=E6=9C=89?=
+ =?UTF-8?q?=E5=9B=BE=E5=BD=A2?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+现象：打开文件夹后，文件名左边全是 □。
+
+根因：图标是 Segoe MDL2 Assets 的私有区字形（E8B7 / E7C3），而那个 TextBlock
+没有指定 FontFamily，落到微软雅黑上就缺字形。补 FontFamily 之后仍然是方框
+——这台机器上该字体的私有区映射对不上（字体装了，字形不出来）。
+
+改成矢量：不再依赖图标字体，用 Path 的 Geometry 画，任何系统/DPI/主题都不会坏。
+
+- Models/DocTab.cs：FileNode.IconGeometry → 目录是开口文件夹，
+  .md/.markdown/.mdown 是带折角页面 + 两行文字，.txt 是页面 + 三行文字，
+  .json/.yml/.yaml 是页面 + <> 代码符号，其它扩展名是空白页面
+- MainWindow.xaml：图标 TextBlock 换成 15px 的 Path，Stroke 用 FgMuted、
+  圆角连接线，随主题变色
+
+实测：打开含子文件夹、a.md、b.txt 的目录，侧栏显示文件夹轮廓和两种页面图标，
+不再是方框。
+---
+ MainWindow.xaml  |  5 ++++-
+ Models/DocTab.cs | 42 +++++++++++++++++++++++++++++++++++++++++-
+ 2 files changed, 45 insertions(+), 2 deletions(-)
+
+diff --git a/MainWindow.xaml b/MainWindow.xaml
+index ff3b1c2..e320dea 100644
+--- a/MainWindow.xaml
++++ b/MainWindow.xaml
+@@ -90,7 +90,10 @@
+ 
+     <HierarchicalDataTemplate x:Key="FileNodeTemplate" ItemsSource="{Binding Children}">
+       <StackPanel Orientation="Horizontal" Margin="0,1">
+-        <TextBlock Text="{Binding Icon}" FontSize="12" Foreground="{DynamicResource FgMuted}" Margin="0,0,5,0" />
++        <!-- 图标用矢量路径画（文件夹 / 页面 / 代码），不依赖图标字体 -->
++        <Path Data="{Binding IconGeometry}" Width="15" Height="15" Stretch="Uniform"
++              Stroke="{DynamicResource FgMuted}" StrokeThickness="1.25" StrokeLineJoin="Round"
++              Fill="Transparent" VerticalAlignment="Center" Margin="0,0,6,0" />
+         <TextBlock Text="{Binding Name}" FontSize="12.5" Foreground="{DynamicResource Fg}" MouseLeftButtonUp="FileNode_Click" />
+       </StackPanel>
+     </HierarchicalDataTemplate>
+diff --git a/Models/DocTab.cs b/Models/DocTab.cs
+index 9cb9bd0..e057e4d 100644
+--- a/Models/DocTab.cs
++++ b/Models/DocTab.cs
+@@ -37,6 +37,46 @@ public class FileNode
+     public string? Path { get; set; }
+     public bool IsDir { get; set; }
+     public bool IsExpanded { get; set; }
+-    public string Icon => IsDir ? "\uE8B7" : "\uE7C3";
++    /// <summary>
++    /// 文件树图标：用矢量路径画，不走图标字体。
++    /// 之前用 Segoe MDL2 Assets 的私有区字形，在这台机器上渲染成方框（字体在，
++    /// 但字形映射不上），换成 Geometry 就与字体无关了，任何主题/语言都不会坏。
++    /// </summary>
++    public System.Windows.Media.Geometry IconGeometry => IsDir ? FolderIcon : FileIconFor(ExtOfNode);
++
++    string ExtOfNode
++    {
++        get
++        {
++            var p = Path ?? Name;
++            return System.IO.Path.GetExtension(p).ToLowerInvariant();
++        }
++    }
++
++    // 目录：开口朝上的文件夹
++    static readonly System.Windows.Media.Geometry FolderIcon = System.Windows.Media.Geometry.Parse(
++        "M3 19V7.5h6.3l1.9 2.1H21V19H3z");
++
++    // 文档：一页纸 + 右上角折角
++    const string PagePath = "M6.6 3h7.1l5 5v13H6.6z M13.7 3v5.1h4.9";
++
++    static readonly Dictionary<string, System.Windows.Media.Geometry> FileIcons = new()
++    {
++        [".md"] = Parse(PagePath + " M9.6 13.2h5.8 M9.6 16.6h4.2"),
++        [".markdown"] = Parse(PagePath + " M9.6 13.2h5.8 M9.6 16.6h4.2"),
++        [".mdown"] = Parse(PagePath + " M9.6 13.2h5.8 M9.6 16.6h4.2"),
++        [".txt"] = Parse(PagePath + " M9.6 13h5.8 M9.6 16.5h5.8"),
++        [".json"] = Parse(PagePath + " M11.4 13l-2 2.3 2 2.3 M13.6 13l2 2.3-2 2.3"),
++        [".yml"] = Parse(PagePath + " M11.4 13l-2 2.3 2 2.3 M13.6 13l2 2.3-2 2.3"),
++        [".yaml"] = Parse(PagePath + " M11.4 13l-2 2.3 2 2.3 M13.6 13l2 2.3-2 2.3"),
++    };
++
++    static readonly System.Windows.Media.Geometry DefaultFileIcon = Parse(PagePath);
++
++    static System.Windows.Media.Geometry Parse(string d) => System.Windows.Media.Geometry.Parse(d);
++
++    static System.Windows.Media.Geometry FileIconFor(string ext) =>
++        ext != null && FileIcons.TryGetValue(ext, out var g) ? g : DefaultFileIcon;
++
+     public List<FileNode> Children { get; } = new();
+ }
+-- 
+2.56.0.windows.4
+

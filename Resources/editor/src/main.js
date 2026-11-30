@@ -23,6 +23,7 @@ import { parseMarkdown, serializeMarkdown, renderTableHTML, IND } from './md.js'
 import { installContextMenu, showTablePicker } from './contextmenu.js';
 import { installWikiAutocomplete, setWikiCandidates } from './wikiauto.js';
 import { multiCursorPlugin, addCursor, clearCursors, extraRanges, isComposing, noteCompositionMeta } from './multicursor.js';
+import { hideWikiPreview } from './wikipreview.js';
 
 const editorEl = document.getElementById('editor');
 const S = {

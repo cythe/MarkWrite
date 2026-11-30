@@ -1,0 +1,191 @@
+From 623a12b521b12e37015548a8981aa3f290a5374a Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Mon, 23 Nov 2026 16:48:49 +0800
+Subject: [PATCH 032/111] =?UTF-8?q?fix(editor):=20=E8=A1=A8=E6=A0=BC?=
+ =?UTF-8?q?=E5=88=97=E5=AF=B9=E9=BD=90=E7=9C=9F=E6=AD=A3=E7=94=9F=E6=95=88?=
+ =?UTF-8?q?=EF=BC=88data-align=20=E2=86=92=20text-align=EF=BC=89?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+现象：右键菜单里选"居中/右对齐"，markdown 里 |:---:| 写对了，但屏幕上看不出来。
+
+根因：schema 只把 alignment 映射成单元格的 data-align 属性，
+样式表里没有任何 data-align 规则，而 #editor th, #editor td 写死了 text-align: left，
+所以属性被存在了、渲染没跟上。
+
+修：给 data-align="center"/"right"/"left" 补 text-align 规则（选择器比
+#editor th, #editor td 更具体，能压过那条 text-align: left）。
+
+验证：
+- computed textAlign：center / right / left 与设置一致
+- 实测文字包围盒：居中列左右留白相等（14/14），右对齐列右侧只剩内边距（11）
+- markdown 往返：| :--- | :---: | ---: | 解析出 left/center/right，再序列化逐字节一致
+---
+ Resources/editor/styles.css |  5 ++++
+ tests/align-visual.mjs      | 46 +++++++++++++++++++++++++++++++++++++
+ tests/align-visual2.mjs     | 25 ++++++++++++++++++++
+ tests/align-visual3.mjs     | 21 +++++++++++++++++
+ tests/align-visual4.mjs     | 21 +++++++++++++++++
+ 5 files changed, 118 insertions(+)
+ create mode 100644 tests/align-visual.mjs
+ create mode 100644 tests/align-visual2.mjs
+ create mode 100644 tests/align-visual3.mjs
+ create mode 100644 tests/align-visual4.mjs
+
+diff --git a/Resources/editor/styles.css b/Resources/editor/styles.css
+index 2f87980..ad6f570 100644
+--- a/Resources/editor/styles.css
++++ b/Resources/editor/styles.css
+@@ -209,6 +209,11 @@ html, body {
+   min-width: 3em;
+ }
+ #editor th { background: var(--sub); font-weight: 600; }
++/* 列对齐：schema 把 alignment 写成 data-align（GFM 的 |:---:| 那一位），
++   这里真正把它变成 text-align，否则右键菜单里改了也看不出变化 */
++#editor th[data-align="center"], #editor td[data-align="center"] { text-align: center; }
++#editor th[data-align="right"], #editor td[data-align="right"] { text-align: right; }
++#editor th[data-align="left"], #editor td[data-align="left"] { text-align: left; }
+ #editor td > p, #editor th > p { margin: 0; }
+ #editor .selectedCell::after {
+   content: "";
+diff --git a/tests/align-visual.mjs b/tests/align-visual.mjs
+new file mode 100644
+index 0000000..381ca9d
+--- /dev/null
++++ b/tests/align-visual.mjs
+@@ -0,0 +1,46 @@
++import fs from 'node:fs';
++import WebSocket from 'ws';
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
++const list = await (await fetch('http://127.0.0.1:9241/json/list')).json();
++const page = (list || []).find((t) => /app\.local/.test(t.url || ''));
++const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false });
++await new Promise((r) => ws.on('open', r));
++let seq = 0; const pending = new Map();
++ws.on('message', (b) => { const m = JSON.parse(b.toString()); if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.reject(new Error(JSON.stringify(m.error))) : p.resolve(m.result); } });
++const send = (method, params = {}) => new Promise((resolve, reject) => { const id = ++seq; pending.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params })); });
++const ev = async (expr) => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails.exception)); return r.result.value; };
++
++await ev(`(() => { const v = window.MW.view(); const S = v.state.schema;
++  v.dispatch(v.state.tr.replaceWith(0, v.state.doc.content.size, S.nodes.paragraph.create()));
++  const cell = (type, t) => type.create(null, S.nodes.paragraph.create(null, S.text(t)));
++  const rows = [S.nodes.table_row.create(null, ['长标题A','长标题B','长标题C'].map(t => cell(S.nodes.table_header, t)))];
++  for (let r = 1; r <= 2; r++) rows.push(S.nodes.table_row.create(null, ['a','b','c'].map((_, i) => cell(S.nodes.table_cell, 'row' + r + 'col' + (i + 1)))));
++  v.dispatch(v.state.tr.insert(0, S.nodes.table.create({aligns: []}, rows))); return 1; })()`);
++await sleep(250);
++const out = await ev(`(async () => {
++  const v = window.MW.view();
++  const wait = ms => new Promise(r => setTimeout(r, ms));
++  const res = [];
++  const clickAlign = async (cellText, label) => {
++    const td = [...document.querySelectorAll('#editor td, #editor th')].find(t => t.textContent === cellText);
++    const r = td.getBoundingClientRect();
++    td.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 8, clientY: r.top + 8 }));
++    const cm = document.querySelector('.cm');
++    [...cm.querySelectorAll('.cm-btn')].find(b => b.textContent === label).click();
++    await wait(200);
++  };
++  const check = (cellText) => {
++    const td = [...document.querySelectorAll('#editor td, #editor th')].find(t => t.textContent === cellText);
++    const cs = getComputedStyle(td);
++    return { cell: cellText, dataAlign: td.getAttribute('data-align'), textAlign: cs.textAlign };
++  };
++  res.push(check('长标题A'));
++  await clickAlign('长标题A', '中'); res.push(check('长标题A'));
++  await clickAlign('长标题B', '右'); res.push(check('长标题B'));
++  await clickAlign('row1col3', '右'); res.push(check('row1col3'));
++  return { res, md: window.MW.toMarkdown() };
++})()`);
++console.log(JSON.stringify(out, null, 1));
++const shot = await send('Page.captureScreenshot', { format: 'png' });
++fs.writeFileSync('<tmp>/n-align.png', Buffer.from(shot.data, 'base64'));
++ws.close();
+diff --git a/tests/align-visual2.mjs b/tests/align-visual2.mjs
+new file mode 100644
+index 0000000..0f03aa2
+--- /dev/null
++++ b/tests/align-visual2.mjs
+@@ -0,0 +1,25 @@
++import fs from 'node:fs';
++import WebSocket from 'ws';
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
++const list = await (await fetch('http://127.0.0.1:9241/json/list')).json();
++const page = (list || []).find((t) => /app\.local/.test(t.url || ''));
++const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false });
++await new Promise((r) => ws.on('open', r));
++let seq = 0; const pending = new Map();
++ws.on('message', (b) => { const m = JSON.parse(b.toString()); if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.reject(new Error(JSON.stringify(m.error))) : p.resolve(m.result); } });
++const send = (method, params = {}) => new Promise((resolve, reject) => { const id = ++seq; pending.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params })); });
++const ev = async (expr) => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails.exception)); return r.result.value; };
++// 临时把表格拉宽，看对齐是否有视觉差别（只改 style，不动文档）
++await ev(`(() => { const t = document.querySelector('#editor table'); if (t) { t.style.width = '100%'; } return !!t; })()`);
++await sleep(200);
++const out = await ev(`(() => {
++  const cells = [...document.querySelectorAll('#editor td, #editor th')].slice(0, 3).map(td => {
++    const p = td.querySelector('p'); const pr = p.getBoundingClientRect(); const tr = td.getBoundingClientRect();
++    return { text: td.textContent, align: getComputedStyle(td).textAlign, leftGap: Math.round(pr.left - tr.left), rightGap: Math.round(tr.right - pr.right) };
++  });
++  return cells;
++})()`);
++console.log(JSON.stringify(out, null, 1));
++const shot = await send('Page.captureScreenshot', { format: 'png' });
++fs.writeFileSync('<tmp>/n-align2.png', Buffer.from(shot.data, 'base64'));
++ws.close();
+diff --git a/tests/align-visual3.mjs b/tests/align-visual3.mjs
+new file mode 100644
+index 0000000..5fe07b2
+--- /dev/null
++++ b/tests/align-visual3.mjs
+@@ -0,0 +1,21 @@
++import fs from 'node:fs';
++import WebSocket from 'ws';
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
++const list = await (await fetch('http://127.0.0.1:9241/json/list')).json();
++const page = (list || []).find((t) => /app\.local/.test(t.url || ''));
++const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false });
++await new Promise((r) => ws.on('open', r));
++let seq = 0; const pending = new Map();
++ws.on('message', (b) => { const m = JSON.parse(b.toString()); if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.reject(new Error(JSON.stringify(m.error))) : p.resolve(m.result); } });
++const send = (method, params = {}) => new Promise((resolve, reject) => { const id = ++seq; pending.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params })); });
++const ev = async (expr) => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails.exception)); return r.result.value; };
++await ev(`(() => { document.querySelectorAll('#editor td, #editor th').forEach(c => { c.style.minWidth = '150px'; }); return 1; })()`);
++await sleep(200);
++const out = await ev(`(() => [...document.querySelectorAll('#editor td, #editor th')].slice(0,3).map(td => {
++  const p = td.querySelector('p'); const pr = p.getBoundingClientRect(); const tr = td.getBoundingClientRect();
++  return { text: td.textContent, align: getComputedStyle(td).textAlign, leftGap: Math.round(pr.left - tr.left), rightGap: Math.round(tr.right - pr.right) };
++}))()`);
++console.log(JSON.stringify(out, null, 1));
++const shot = await send('Page.captureScreenshot', { format: 'png' });
++fs.writeFileSync('<tmp>/n-align3.png', Buffer.from(shot.data, 'base64'));
++ws.close();
+diff --git a/tests/align-visual4.mjs b/tests/align-visual4.mjs
+new file mode 100644
+index 0000000..60720ad
+--- /dev/null
++++ b/tests/align-visual4.mjs
+@@ -0,0 +1,21 @@
++import fs from 'node:fs';
++import WebSocket from 'ws';
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
++const list = await (await fetch('http://127.0.0.1:9241/json/list')).json();
++const page = (list || []).find((t) => /app\.local/.test(t.url || ''));
++const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false });
++await new Promise((r) => ws.on('open', r));
++let seq = 0; const pending = new Map();
++ws.on('message', (b) => { const m = JSON.parse(b.toString()); if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.reject(new Error(JSON.stringify(m.error))) : p.resolve(m.result); } });
++const send = (method, params = {}) => new Promise((resolve, reject) => { const id = ++seq; pending.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params })); });
++const ev = async (expr) => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails.exception)); return r.result.value; };
++const out = await ev(`(() => [...document.querySelectorAll('#editor td, #editor th')].slice(0,3).map(td => {
++  const p = td.querySelector('p');
++  const rng = document.createRange(); rng.selectNodeContents(p);
++  const t = rng.getBoundingClientRect(); const tr = td.getBoundingClientRect();
++  return { text: td.textContent, align: getComputedStyle(td).textAlign, cellW: Math.round(tr.width), textW: Math.round(t.width), leftGap: Math.round(t.left - tr.left), rightGap: Math.round(tr.right - t.right) };
++}))()`);
++console.log(JSON.stringify(out, null, 1));
++const shot = await send('Page.captureScreenshot', { format: 'png' });
++fs.writeFileSync('<tmp>/n-align4.png', Buffer.from(shot.data, 'base64'));
++ws.close();
+-- 
+2.56.0.windows.4
+

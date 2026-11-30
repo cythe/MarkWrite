@@ -1,0 +1,105 @@
+From 64fd6cd9c3cbc0c0a1da975fbc06b3751365c7eb Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Thu, 26 Nov 2026 14:23:51 +0800
+Subject: [PATCH 092/111] =?UTF-8?q?fix(shell):=20=E6=9C=AA=E4=BF=9D?=
+ =?UTF-8?q?=E5=AD=98=E6=94=B9=E5=8A=A8=E6=94=B9=E6=88=90=E3=80=8C=E8=BF=9B?=
+ =?UTF-8?q?=E5=85=A5=E5=8E=86=E5=8F=B2=E7=89=88=E6=9C=AC=E4=B9=8B=E5=89=8D?=
+ =?UTF-8?q?=E3=80=8D=E9=97=AE=E4=B8=80=E6=AC=A1=EF=BC=8C=E6=B5=8F=E8=A7=88?=
+ =?UTF-8?q?=E8=BF=87=E7=A8=8B=E4=B8=AD=E4=B8=8D=E5=86=8D=E6=89=93=E6=89=B0?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+用户指出的问题：提示位置错了。
+- 保存三次后敲入 mn（未保存）→ 点「当前版本」直接把 mn 丢了，没有提示；
+- 点版本3 也不提示（那时文档还是干净的）；
+- 反而在点版本1/2 时才提示 —— 那时的「脏」其实是我们载入历史造成的。
+
+改成：
+- 打开「历史版本…」时，如果文档有真实的未保存改动，先问一次：
+  是 = 先保存再浏览 / 否 = 不保存直接浏览 / 取消 = 先不看了；
+- 浏览过程中不再弹任何提示：载入历史只把 _historyPreview 置位，表示这次「脏」是预览造成的；
+- 点「当前版本」（或保存成功）清掉这个标记，恢复成普通文档。
+
+实测：
+- 保存三次 + 敲入 mn → 打开历史版本 → 弹出「MarkWrite — 有未保存的改动」；
+- 选「是」→ 磁盘写入 startabcdefghimn、多一份快照，然后打开历史窗口（4 条）；
+- 点第一条历史 → 编辑器 startabcdefghi，不再弹框；点「当前版本」→ 回到 startabcdefghimn。
+---
+ MainWindow.History.cs | 26 +++++++++++++++++---------
+ MainWindow.xaml.cs    |  1 +
+ 2 files changed, 18 insertions(+), 9 deletions(-)
+
+diff --git a/MainWindow.History.cs b/MainWindow.History.cs
+index cf6cc10..4945e9a 100644
+--- a/MainWindow.History.cs
++++ b/MainWindow.History.cs
+@@ -16,13 +16,27 @@ public partial class MainWindow
+     /* ===================== 历史版本 ===================== */
+ 
+     private Window? _historyWindow;
++    // 当前文档里的「脏」是不是由浏览历史造成的：这种变化不需要再提示保存
++    private bool _historyPreview;
+ 
+-    private void ShowHistory()
++    private async void ShowHistory()
+     {
+         var tab = _current;
+         if (tab?.FilePath == null) { Toast("这个标签还没有对应文件"); return; }
+         if (_historyWindow != null) { _historyWindow.Activate(); return; }
+ 
++        // 进入历史浏览之前问一次就够了：之后在版本之间来回翻，
++        // 内容都来自磁盘，没必要每次再问（预览产生的「脏」是我们自己造的）
++        if (tab.Dirty && !_historyPreview)
++        {
++            var r = MessageBox.Show(
++                "这篇文档还有未保存的改动。" + Environment.NewLine + Environment.NewLine + "是：先保存再浏览历史" + Environment.NewLine + Environment.NewLine + "否：不保存，直接浏览（未保存的内容会丢）" + Environment.NewLine + Environment.NewLine + "取消：先不看了",
++                "MarkWrite — 有未保存的改动", MessageBoxButton.YesNoCancel,
++                MessageBoxImage.Question, MessageBoxResult.Yes);
++            if (r == MessageBoxResult.Cancel) return;
++            if (r == MessageBoxResult.Yes && !await SaveTabAsync(tab, false)) return;
++        }
++
+         var items = HistoryStore.ListSnapshots(tab.FilePath!, _folderRoot);
+         if (items.Count == 0)
+         {
+@@ -202,6 +216,7 @@ public partial class MainWindow
+                 "重新从磁盘载入，放弃编辑器里未保存的改动",
+                 () =>
+                 {
++                    _historyPreview = false;
+                     _ = ReloadCurrentAsync();
+                     FillList();
+                     status.Text = "已回到磁盘上的最新版本。";
+@@ -257,15 +272,8 @@ public partial class MainWindow
+         var tab = _current;
+         if (tab == null) return;
+ 
+-        if (tab.Dirty && tab.Content != text)
+-        {
+-            var r = MessageBox.Show(
+-                "当前文档还有未保存的改动，载入历史版本会丢弃它们。继续？",
+-                "MarkWrite", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+-            if (r != MessageBoxResult.Yes) return;
+-        }
+-
+         tab.Content = text;
++        _historyPreview = true;
+         tab.Dirty = true;
+         if (ReferenceEquals(tab, _editorTab)) LoadTabIntoEditor(tab);
+         RefreshLinks(tab);
+diff --git a/MainWindow.xaml.cs b/MainWindow.xaml.cs
+index ad74021..25eb6a9 100644
+--- a/MainWindow.xaml.cs
++++ b/MainWindow.xaml.cs
+@@ -1306,6 +1306,7 @@ public partial class MainWindow : Window
+             }
+             catch { }
+             tab.Dirty = false;
++            _historyPreview = false;
+             // 已经落盘，快照没用了
+             _recovery.Remove(tab.Id);
+             _snapshotted.Remove(tab.Id);
+-- 
+2.56.0.windows.4
+

@@ -1,0 +1,174 @@
+From 42da65c6b41410c9a6127b0c921f23c2f2b9ab86 Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Wed, 25 Nov 2026 14:38:42 +0800
+Subject: [PATCH 076/111] =?UTF-8?q?fix(editor,shell):=20=E6=89=8B=E6=89=93?=
+ =?UTF-8?q?=20[[=E7=AC=94=E8=AE=B0]]=20=E7=AB=8B=E5=88=BB=E5=8F=98?=
+ =?UTF-8?q?=E5=8F=8C=E9=93=BE=E3=80=81=E4=BE=A7=E6=A0=8F=E6=AD=A3=E5=90=91?=
+ =?UTF-8?q?=E9=93=BE=E6=8E=A5=E5=AE=9E=E6=97=B6=E6=9B=B4=E6=96=B0?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+1) 手打进 [[note-xxx]] 之前只是纯文本，要切一次标签/模式才会被解析成 wikilink。
+   在输入规则里加一条：`[[...]]` 收尾（打第二个 ] 时）就地 replaceWith 成 wikilink 节点，
+   同 md.js 的解析口径（先按 | 切别名，再按 # 切锚点）。
+2) 侧栏「链接」页的正向链接以前只在切标签时重算，所以新的「＋ 新建」要切一下才出现。
+   现在 HandleChange 里只要当前标签内容变了就重算 _forwardLinks，面板开着就重建。
+
+验证：
+- 新增 tests/type-wikilink.mjs（CDP 真键逐字输入；InputRule 只在真实输入路径上触发，
+  用 tr.insertText 灌文本验不出来）：输入 [[note-zzz]] → doc 里立刻是 wikilink，
+  markdown 为 [[note-zzz]]；
+- 侧栏切到「链接」后在编辑区输入 [[fresh-note]]，不切标签，面板立刻显示
+  「正向链接 (1) fresh-note ＋ 新建」；
+- sample 6 文件逐字节一致。
+---
+ MainWindow.xaml.cs             | 10 +++++++
+ Resources/editor/app.bundle.js | 23 +++++++++++++++
+ Resources/editor/src/main.js   | 14 +++++++++
+ tests/type-wikilink.mjs        | 53 ++++++++++++++++++++++++++++++++++
+ 4 files changed, 100 insertions(+)
+ create mode 100644 tests/type-wikilink.mjs
+
+diff --git a/MainWindow.xaml.cs b/MainWindow.xaml.cs
+index d754ba6..ea08452 100644
+--- a/MainWindow.xaml.cs
++++ b/MainWindow.xaml.cs
+@@ -605,6 +605,16 @@ public partial class MainWindow : Window
+                 _editorTab.Content = md;
+                 _editorTab.Dirty = true;
+                 UpdateChrome();
++                // 正向链接实时更新：不然新敲的 [[笔记]] 要切一次标签，侧栏才冒出来
++                if (ReferenceEquals(_editorTab, _current))
++                {
++                    var links = ScanForwardLinks(md);
++                    if (!links.SequenceEqual(_forwardLinks))
++                    {
++                        _forwardLinks = links;
++                        if (LinkList.Visibility == Visibility.Visible) BuildLinkPanel();
++                    }
++                }
+             }
+         }
+         if (root.TryGetProperty("stats", out var st)) UpdateStats(st);
+diff --git a/Resources/editor/app.bundle.js b/Resources/editor/app.bundle.js
+index bd1e6bb..37a8add 100644
+--- a/Resources/editor/app.bundle.js
++++ b/Resources/editor/app.bundle.js
+@@ -23320,6 +23320,29 @@
+         markRule(/(~~)([^~]+)(?:~~)$/, schema2.marks.strike),
+         markRule(/(`)([^`]+)(?:`)$/, schema2.marks.code),
+         markRule(/(==)([^=]+)(?:==)$/, schema2.marks.highlight),
++        // 手打 [[笔记]] 收尾就转成双链节点；否则要切一次标签/模式才被解析成链接
++        new InputRule(/\[\[([^\[\]\n]+)\]\]$/, (state, match2, start, end) => {
++          const body = match2[1];
++          let target = body;
++          let alias = "";
++          let anchor = "";
++          const bar = body.indexOf("|");
++          if (bar >= 0) {
++            target = body.slice(0, bar);
++            alias = body.slice(bar + 1);
++          }
++          const hash = target.indexOf("#");
++          if (hash >= 0) {
++            anchor = target.slice(hash + 1).trim();
++            target = target.slice(0, hash);
++          }
++          if (!target.trim()) return null;
++          return state.tr.replaceWith(
++            start,
++            end,
++            schema2.nodes.wikilink.create({ target: target.trim(), alias: alias.trim(), anchor })
++          );
++        }),
+         wrappingInputRule(/^\s*([-+*])\s$/, schema2.nodes.bullet_list),
+         wrappingInputRule(/^(\d+)\.\s$/, schema2.nodes.ordered_list, (m) => ({ order: +m[1] })),
+         wrappingInputRule(/^\s*>\s$/, schema2.nodes.blockquote)
+diff --git a/Resources/editor/src/main.js b/Resources/editor/src/main.js
+index 4c66f1f..b24479b 100644
+--- a/Resources/editor/src/main.js
++++ b/Resources/editor/src/main.js
+@@ -292,6 +292,20 @@ function buildPlugins() {
+       markRule(/(~~)([^~]+)(?:~~)$/, schema.marks.strike),
+       markRule(/(`)([^`]+)(?:`)$/, schema.marks.code),
+       markRule(/(==)([^=]+)(?:==)$/, schema.marks.highlight),
++      // 手打 [[笔记]] 收尾就转成双链节点；否则要切一次标签/模式才被解析成链接
++      new InputRule(/\[\[([^\[\]\n]+)\]\]$/, (state, match, start, end) => {
++        const body = match[1];
++        let target = body;
++        let alias = '';
++        let anchor = '';
++        const bar = body.indexOf('|');
++        if (bar >= 0) { target = body.slice(0, bar); alias = body.slice(bar + 1); }
++        const hash = target.indexOf('#');
++        if (hash >= 0) { anchor = target.slice(hash + 1).trim(); target = target.slice(0, hash); }
++        if (!target.trim()) return null;
++        return state.tr.replaceWith(start, end,
++          schema.nodes.wikilink.create({ target: target.trim(), alias: alias.trim(), anchor }));
++      }),
+       wrappingInputRule(/^\s*([-+*])\s$/, schema.nodes.bullet_list),
+       wrappingInputRule(/^(\d+)\.\s$/, schema.nodes.ordered_list, (m) => ({ order: +m[1] })),
+       wrappingInputRule(/^\s*>\s$/, schema.nodes.blockquote),
+diff --git a/tests/type-wikilink.mjs b/tests/type-wikilink.mjs
+new file mode 100644
+index 0000000..9d4ceef
+--- /dev/null
++++ b/tests/type-wikilink.mjs
+@@ -0,0 +1,53 @@
++import WebSocket from 'ws';
++
++const port = process.argv[2] || '9241';
++const text = process.argv[3] || '[[note-zzz]]';
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
++
++const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
++const page = (list || []).find((t) => /app\.local/.test(t.url || ''));
++const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false });
++await new Promise((r) => ws.on('open', r));
++let seq = 0;
++const pending = new Map();
++ws.on('message', (b) => {
++  const m = JSON.parse(b.toString());
++  if (m.id && pending.has(m.id)) {
++    const p = pending.get(m.id);
++    pending.delete(m.id);
++    m.error ? p.reject(new Error(JSON.stringify(m.error))) : p.resolve(m.result);
++  }
++});
++const send = (method, params = {}) =>
++  new Promise((resolve, reject) => {
++    const id = ++seq;
++    pending.set(id, { resolve, reject });
++    ws.send(JSON.stringify({ id, method, params }));
++  });
++const ev = async (expr) => {
++  const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
++  if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails.exception));
++  return r.result.value;
++};
++
++// 清空文档并把光标放到第一段
++await ev(`(() => { window.MW.loadText("# t\\n\\n"); return 1; })()`);
++await sleep(700);
++await ev(`(() => { const v = window.MW.view(); v.focus(); const end = v.state.doc.content.size - 1; v.dispatch(v.state.tr.setSelection(window.MW.pm.TextSelection.create(v.state.doc, end))); return v.state.selection.from; })()`);
++await sleep(200);
++
++// 真键事件逐字敲（InputRule 只在真实输入路径上触发）
++for (const ch of text) {
++  await send('Input.dispatchKeyEvent', { type: 'char', text: ch, unmodifiedText: ch });
++  await sleep(40);
++}
++await sleep(300);
++
++const out = await ev(`(() => {
++  const v = window.MW.view();
++  const links = [];
++  v.state.doc.descendants((n) => { if (n.type.name === 'wikilink') links.push(n.attrs.target); });
++  return { links, md: window.MW.toMarkdown() };
++})()`);
++console.log(JSON.stringify(out));
++ws.close();
+-- 
+2.56.0.windows.4
+

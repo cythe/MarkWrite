@@ -1,0 +1,74 @@
+From fa9bb791334b104a574aa9661f687e2996b796ba Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Wed, 25 Nov 2026 09:05:42 +0800
+Subject: [PATCH 055/111] =?UTF-8?q?fix(shell):=20=E9=80=89=E4=B8=AD?=
+ =?UTF-8?q?=E8=89=B2=E5=88=86=E2=80=9C=E6=9C=89=E7=84=A6=E7=82=B9=E5=AE=9E?=
+ =?UTF-8?q?=E5=BF=83=E3=80=81=E5=A4=B1=E7=84=A6=E6=B7=A1=E8=89=B2=E2=80=9D?=
+ =?UTF-8?q?=E4=B8=A4=E6=A1=A3=EF=BC=9B=E8=8F=9C=E5=8D=95=E6=96=87=E5=AD=97?=
+ =?UTF-8?q?=E6=9B=B4=E8=B4=B4=E5=B7=A6=E8=BE=B9?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+1) 上一版把活动和失焦硬统一成同一个淡色，读起来像“选中丢了”。改成两档：
+   - 有焦点：Highlight = Accent（实心蓝），文字用反色（夜间主题用近黑）
+   - 失焦（弹右键菜单、切走焦点）：Inactive = AccentSoft（淡色），文字用 Fg
+2) 菜单左侧间距：ContextMenu 外框 Padding 4 → 2，MenuItem Padding 8,5 → 6,5，
+   文字离左边框从约 12px 收到约 8px（“一溜空白”就是 item padding + 外框 padding
+   叠出来的）。
+---
+ MainWindow.xaml    |  4 ++--
+ MainWindow.xaml.cs | 15 +++++++++------
+ 2 files changed, 11 insertions(+), 8 deletions(-)
+
+diff --git a/MainWindow.xaml b/MainWindow.xaml
+index 2ab8ff6..0b9be12 100644
+--- a/MainWindow.xaml
++++ b/MainWindow.xaml
+@@ -221,7 +221,7 @@
+         <Setter.Value>
+           <ControlTemplate TargetType="ContextMenu">
+             <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+-                    BorderThickness="1" CornerRadius="8" Padding="4" Margin="0,4,2,4">
++                    BorderThickness="1" CornerRadius="8" Padding="2" Margin="0,4,2,4">
+               <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle" />
+             </Border>
+           </ControlTemplate>
+@@ -232,7 +232,7 @@
+     <Style TargetType="MenuItem">
+       <Setter Property="Foreground" Value="{DynamicResource Fg}" />
+       <Setter Property="Background" Value="Transparent" />
+-      <Setter Property="Padding" Value="8,5" />
++      <Setter Property="Padding" Value="6,5" />
+       <Setter Property="FontSize" Value="12.5" />
+       <Setter Property="Template">
+         <Setter.Value>
+diff --git a/MainWindow.xaml.cs b/MainWindow.xaml.cs
+index 7e42b05..fa332ad 100644
+--- a/MainWindow.xaml.cs
++++ b/MainWindow.xaml.cs
+@@ -1115,12 +1115,15 @@ public partial class MainWindow : Window
+         // 把活动和非活动两套键都指向同一个主题色。
+         if (Application.Current != null)
+         {
+-            var selBg = new SolidColorBrush((Color)ColorConverter.ConvertFromString(p.AccentSoft));
+-            var selFg = new SolidColorBrush((Color)ColorConverter.ConvertFromString(p.Fg));
+-            Application.Current.Resources[SystemColors.HighlightBrushKey] = selBg;
+-            Application.Current.Resources[SystemColors.InactiveSelectionHighlightBrushKey] = selBg;
+-            Application.Current.Resources[SystemColors.HighlightTextBrushKey] = selFg;
+-            Application.Current.Resources[SystemColors.InactiveSelectionHighlightTextBrushKey] = selFg;
++            // 有焦点：实心强调色 + 反色文字；失去焦点（弹菜单/切走）：淡一点
++            var activeBg = new SolidColorBrush((Color)ColorConverter.ConvertFromString(p.Accent));
++            var activeFg = new SolidColorBrush((Color)ColorConverter.ConvertFromString(p.IsDark ? "#101216" : "#FFFFFF"));
++            var idleBg = new SolidColorBrush((Color)ColorConverter.ConvertFromString(p.AccentSoft));
++            var idleFg = new SolidColorBrush((Color)ColorConverter.ConvertFromString(p.Fg));
++            Application.Current.Resources[SystemColors.HighlightBrushKey] = activeBg;
++            Application.Current.Resources[SystemColors.HighlightTextBrushKey] = activeFg;
++            Application.Current.Resources[SystemColors.InactiveSelectionHighlightBrushKey] = idleBg;
++            Application.Current.Resources[SystemColors.InactiveSelectionHighlightTextBrushKey] = idleFg;
+         }
+ 
+         StatTheme.Text = ThemePalette.DisplayName(theme);
+-- 
+2.56.0.windows.4
+

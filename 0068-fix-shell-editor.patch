@@ -1,0 +1,199 @@
+From 934aafed37aa7cfc87ab7fb98ad0a87473187e54 Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Wed, 25 Nov 2026 11:56:12 +0800
+Subject: [PATCH 068/111] =?UTF-8?q?fix(shell,editor):=20=E6=96=87=E4=BB=B6?=
+ =?UTF-8?q?=E6=A0=91=E9=80=89=E4=B8=AD=E6=96=87=E5=AD=97=E5=8F=AF=E8=AF=BB?=
+ =?UTF-8?q?=E3=80=81=E7=82=B9=E7=A9=BA=E7=99=BD=E5=9B=9E=E5=88=B0=E5=85=89?=
+ =?UTF-8?q?=E6=A0=87=E3=80=81=E6=A0=87=E7=AD=BE=E6=A0=8F=E6=BB=9A=E5=8A=A8?=
+ =?UTF-8?q?=E6=9D=A1=E5=8E=8B=E7=BB=86?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 文件树：当前文件固定加粗；强调色只在“未选中”时用。选中时窗口在前台→白字（配深蓝底），
+  窗口失活→回到 Fg 深色（此时 WPF 把选中底换成浅色，白字会看不见）。
+- 编辑区留白：点在文档下方/两侧空白（#page/body）时，用 posAtCoords 找最近位置并把光标
+  放过去、拿回焦点，不再“失焦”。
+- 标签栏横向滚动条：ScrollViewer 换成自定义模板（PART_ScrollContentPresenter + 一条
+  Horizontal ScrollBar）。滚动条本体被系统模板撑到 13px 且 Height 属性被忽略，所以
+  改成把“看得见的那条线”固定 4px 并垂直居中，宽度仍是满宽。
+
+实测：
+- 截图核对：选中行（b.txt）蓝底白字清晰；当前文件（a.md）蓝字加粗
+- CDP：点在 #page 下方留白 → activeElement 是编辑器、光标在文档最后一个可写点(pos 4/5)
+- 15 个标签时截图像素测量：滚动条可见部分 4px（原 13px）
+- sample 6 文件逐字节一致
+---
+ MainWindow.xaml                | 62 ++++++++++++++++++++++++++++++++--
+ Resources/editor/app.bundle.js | 17 ++++++++++
+ Resources/editor/src/main.js   | 25 ++++++++++++++
+ 3 files changed, 101 insertions(+), 3 deletions(-)
+
+diff --git a/MainWindow.xaml b/MainWindow.xaml
+index 88715c6..663d0a7 100644
+--- a/MainWindow.xaml
++++ b/MainWindow.xaml
+@@ -201,10 +201,34 @@
+               <Setter Property="Foreground" Value="{DynamicResource Fg}" />
+               <!-- 当前编辑的文件：加粗 + 强调色，比"选中底色"更容易一眼看到 -->
+               <Style.Triggers>
++                <!-- 当前编辑的文件：一定加粗；但选中（蓝底）时不能再用强调色，
++                     否则蓝字压蓝底看不见，改用选中态的高对比前景 -->
+                 <DataTrigger Binding="{Binding IsActive}" Value="True">
+                   <Setter Property="FontWeight" Value="SemiBold" />
+-                  <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+                 </DataTrigger>
++                <MultiDataTrigger>
++                  <MultiDataTrigger.Conditions>
++                    <Condition Binding="{Binding IsActive}" Value="True" />
++                    <Condition Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=TreeViewItem}}" Value="False" />
++                  </MultiDataTrigger.Conditions>
++                  <Setter Property="Foreground" Value="{DynamicResource Accent}" />
++                </MultiDataTrigger>
++                <!-- 选中态：窗口在前台时用亮色（配深蓝底），窗口失活时 WPF 把选中底
++                     换成浅色，这时必须回到深色文字，否则白字压浅底看不见 -->
++                <MultiDataTrigger>
++                  <MultiDataTrigger.Conditions>
++                    <Condition Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=TreeViewItem}}" Value="True" />
++                    <Condition Binding="{Binding IsActive, RelativeSource={RelativeSource AncestorType=Window}}" Value="True" />
++                  </MultiDataTrigger.Conditions>
++                  <Setter Property="Foreground" Value="White" />
++                </MultiDataTrigger>
++                <MultiDataTrigger>
++                  <MultiDataTrigger.Conditions>
++                    <Condition Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=TreeViewItem}}" Value="True" />
++                    <Condition Binding="{Binding IsActive, RelativeSource={RelativeSource AncestorType=Window}}" Value="False" />
++                  </MultiDataTrigger.Conditions>
++                  <Setter Property="Foreground" Value="{DynamicResource Fg}" />
++                </MultiDataTrigger>
+               </Style.Triggers>
+             </Style>
+           </TextBlock.Style>
+@@ -404,12 +428,44 @@
+                     <RowDefinition Height="*" />
+                     <RowDefinition Height="Auto" />
+                   </Grid.RowDefinitions>
+-                  <ScrollContentPresenter Grid.Row="0" Margin="6,0" />
++                  <!-- 名字必须叫 PART_ScrollContentPresenter，否则 ScrollViewer 连不上内容区 -->
++                  <ScrollContentPresenter x:Name="PART_ScrollContentPresenter" Grid.Row="0" Margin="6,0"
++                                          Content="{TemplateBinding Content}"
++                                          ContentTemplate="{TemplateBinding ContentTemplate}" />
++                  <!-- Height 直接写死在这里：系统模板给横向滚动条设的是本地高度，
++                       样式里的 Height 压不住，只有本地值能压回去 -->
+                   <ScrollBar Grid.Row="1" x:Name="PART_HorizontalScrollBar" Orientation="Horizontal"
++                             Height="6"
+                              Minimum="0" Maximum="{TemplateBinding ScrollableWidth}"
+                              ViewportSize="{TemplateBinding ViewportWidth}"
+                              Value="{TemplateBinding HorizontalOffset}"
+-                             Visibility="{TemplateBinding ComputedHorizontalScrollBarVisibility}" />
++                             Visibility="{TemplateBinding ComputedHorizontalScrollBarVisibility}">
++                    <ScrollBar.Template>
++                      <ControlTemplate TargetType="ScrollBar">
++                        <Grid Background="Transparent" Margin="4,2,4,2">
++                          <Track x:Name="PART_Track" Orientation="Horizontal">
++                            <Track.DecreaseRepeatButton>
++                              <RepeatButton Command="ScrollBar.PageLeftCommand" Opacity="0" Focusable="False" />
++                            </Track.DecreaseRepeatButton>
++                            <Track.Thumb>
++                              <Thumb>
++                                <Thumb.Template>
++                                  <ControlTemplate TargetType="Thumb">
++                                    <!-- 滚动条本体被系统模板撑到 17px 上下，这里只把“看得见的那条线”压到 4px 并居中 -->
++                                    <Border Background="{DynamicResource ScrollThumb}" CornerRadius="2"
++                                            Height="4" VerticalAlignment="Center" />
++                                  </ControlTemplate>
++                                </Thumb.Template>
++                              </Thumb>
++                            </Track.Thumb>
++                            <Track.IncreaseRepeatButton>
++                              <RepeatButton Command="ScrollBar.PageRightCommand" Opacity="0" Focusable="False" />
++                            </Track.IncreaseRepeatButton>
++                          </Track>
++                        </Grid>
++                      </ControlTemplate>
++                    </ScrollBar.Template>
++                  </ScrollBar>
+                 </Grid>
+               </ControlTemplate>
+             </ScrollViewer.Template>
+diff --git a/Resources/editor/app.bundle.js b/Resources/editor/app.bundle.js
+index 56c731a..d029d7c 100644
+--- a/Resources/editor/app.bundle.js
++++ b/Resources/editor/app.bundle.js
+@@ -24151,6 +24151,22 @@
+       post2({ type: "change", md: currentMarkdown(), dirty: true });
+     }
+   }
++  function blankClickToCaret() {
++    document.addEventListener("mousedown", (e) => {
++      if (inSourceMode()) return;
++      const t = e.target;
++      if (!(t instanceof Element)) return;
++      if (t.closest("#editor") || t.closest(".cm") || t.closest(".code-lang") || t.closest("input, textarea, button, select, a, .mw-tip")) return;
++      const blank = t === document.body || t === document.documentElement || t.id === "wrap" || t.id === "app" || t.id === "page" || t.classList.contains("page") || t.classList.contains("editor-wrap");
++      if (!blank) return;
++      const hit = view.posAtCoords({ left: e.clientX, top: e.clientY });
++      const pos = hit ? hit.pos : view.state.doc.content.size;
++      const sel = Selection.near(view.state.doc.resolve(pos));
++      view.dispatch(view.state.tr.setSelection(sel));
++      view.focus();
++      e.preventDefault();
++    }, true);
++  }
+   function onHost(msg) {
+     const m = typeof msg === "string" ? JSON.parse(msg) : msg;
+     if (!m || !m.cmd) return;
+@@ -24396,6 +24412,7 @@
+     if (lastTextblockPos != null) normalizeMarksInBlock(lastTextblockPos);
+   });
+   installContextMenu(view);
++  blankClickToCaret();
+   window.MW = {
+     nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
+     // 排查用：暴露 prosemirror-tables 的几个定位工具
+diff --git a/Resources/editor/src/main.js b/Resources/editor/src/main.js
+index 3890390..140f1f3 100644
+--- a/Resources/editor/src/main.js
++++ b/Resources/editor/src/main.js
+@@ -1341,6 +1341,30 @@ function toggleSource() {
+   }
+ }
+ 
++/* ---------------- 点空白处 → 光标落到最近的编辑点 ----------------
++   原来点在文档末尾下方的留白上，ProseMirror 不处理，浏览器就把焦点给了 body，
++   看起来像“失焦”。这里手动把光标放到离点击点最近的位置（下方就是最后一个可写点）。 */
++function blankClickToCaret() {
++  document.addEventListener('mousedown', (e) => {
++    if (inSourceMode()) return;
++    const t = e.target;
++    if (!(t instanceof Element)) return;
++    if (t.closest('#editor') || t.closest('.cm') || t.closest('.code-lang') ||
++        t.closest('input, textarea, button, select, a, .mw-tip')) return;
++    // 只处理“页面留白”：body / html / 外层容器
++    const blank = t === document.body || t === document.documentElement ||
++      t.id === 'wrap' || t.id === 'app' || t.id === 'page' ||
++      t.classList.contains('page') || t.classList.contains('editor-wrap');
++    if (!blank) return;
++    const hit = view.posAtCoords({ left: e.clientX, top: e.clientY });
++    const pos = hit ? hit.pos : view.state.doc.content.size;
++    const sel = PMSelection.near(view.state.doc.resolve(pos));
++    view.dispatch(view.state.tr.setSelection(sel));
++    view.focus();
++    e.preventDefault();
++  }, true);
++}
++
+ /* ---------------- 宿主 → 页面 ---------------- */
+ 
+ function onHost(msg) {
+@@ -1618,6 +1642,7 @@ window.addEventListener('blur', () => {
+ });
+ 
+ installContextMenu(view);
++blankClickToCaret();
+ 
+ window.MW = {
+   nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
+-- 
+2.56.0.windows.4
+

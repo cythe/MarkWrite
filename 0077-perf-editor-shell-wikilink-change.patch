@@ -1,0 +1,167 @@
+From 10a10b9f28be8badd769704868d995f51e3632f2 Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Wed, 25 Nov 2026 14:53:13 +0800
+Subject: [PATCH 077/111] =?UTF-8?q?perf(editor,shell):=20=E6=AD=A3?=
+ =?UTF-8?q?=E5=90=91=E9=93=BE=E6=8E=A5=E6=94=B9=E6=88=90=E3=80=8Cwikilink?=
+ =?UTF-8?q?=20=E8=8A=82=E7=82=B9=E6=9C=89=E5=A2=9E=E5=88=A0=E6=89=8D?=
+ =?UTF-8?q?=E9=80=9A=E7=9F=A5=E3=80=8D=EF=BC=8C=E4=B8=8D=E5=86=8D=E6=AF=8F?=
+ =?UTF-8?q?=E6=AC=A1=20change=20=E5=85=A8=E9=87=8F=E6=89=AB?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+上一版在 HandleChange 里每次内容变化都跑一遍 ScanForwardLinks（用户指出：串到每条
+change 上，敲每个字都要全量扫文档）。
+
+改成增量：
+- 页面侧 dispatchTransaction 里检查这笔事务的 steps 里 slice 有没有 wikilink 节点，
+  有才扫一遍文档并 post({type:'forwardLinks', links})；普通打字零成本。
+- 宿主侧删掉 HandleChange 里的重算，改由 case "forwardLinks" 接（带 loadSeq 校验、
+  且只在当前标签时生效，链接页可见才重建面板）。
+
+验证：切到「链接」页，在编辑区真键输入 [[live-check]]（不切标签）→ 面板立刻显示
+「正向链接 (1) live-check ＋ 新建」；[[..]] 输入规则仍然即时成节点；sample 6 文件逐字节一致。
+---
+ MainWindow.xaml.cs             | 30 ++++++++++++++++++++----------
+ Resources/editor/app.bundle.js | 24 ++++++++++++++++++++++++
+ Resources/editor/src/main.js   | 27 +++++++++++++++++++++++++++
+ 3 files changed, 71 insertions(+), 10 deletions(-)
+
+diff --git a/MainWindow.xaml.cs b/MainWindow.xaml.cs
+index ea08452..807d318 100644
+--- a/MainWindow.xaml.cs
++++ b/MainWindow.xaml.cs
+@@ -535,6 +535,26 @@ public partial class MainWindow : Window
+                     HandleChange(root);
+                     break;
+ 
++                case "forwardLinks":
++                    // 页面只在插入/删除 wikilink 节点时发这条，平时不会打扰
++                    if (root.TryGetProperty("loadSeq", out var flSeq) && flSeq.TryGetInt32(out var fs2) && fs2 != _loadSeq) break;
++                    if (_editorTab == null || !ReferenceEquals(_editorTab, _current)) break;
++                    if (root.TryGetProperty("links", out var flEl) && flEl.ValueKind == JsonValueKind.Array)
++                    {
++                        var next = new List<string>();
++                        foreach (var it in flEl.EnumerateArray())
++                        {
++                            var t = it.GetString();
++                            if (!string.IsNullOrWhiteSpace(t)) next.Add(t);
++                        }
++                        if (!next.SequenceEqual(_forwardLinks))
++                        {
++                            _forwardLinks = next;
++                            if (LinkList.Visibility == Visibility.Visible) BuildLinkPanel();
++                        }
++                    }
++                    break;
++
+                 case "stats":
+                     if (root.TryGetProperty("stats", out var st)) UpdateStats(st);
+                     break;
+@@ -605,16 +625,6 @@ public partial class MainWindow : Window
+                 _editorTab.Content = md;
+                 _editorTab.Dirty = true;
+                 UpdateChrome();
+-                // 正向链接实时更新：不然新敲的 [[笔记]] 要切一次标签，侧栏才冒出来
+-                if (ReferenceEquals(_editorTab, _current))
+-                {
+-                    var links = ScanForwardLinks(md);
+-                    if (!links.SequenceEqual(_forwardLinks))
+-                    {
+-                        _forwardLinks = links;
+-                        if (LinkList.Visibility == Visibility.Visible) BuildLinkPanel();
+-                    }
+-                }
+             }
+         }
+         if (root.TryGetProperty("stats", out var st)) UpdateStats(st);
+diff --git a/Resources/editor/app.bundle.js b/Resources/editor/app.bundle.js
+index 37a8add..51f40b8 100644
+--- a/Resources/editor/app.bundle.js
++++ b/Resources/editor/app.bundle.js
+@@ -24205,6 +24205,7 @@
+       const next = view.state.apply(tr);
+       view.updateState(next);
+       if (tr.docChanged || tr.selectionSet) scheduleSync();
++      if (tr.docChanged && wikiTouchedBy(tr)) post2({ type: "forwardLinks", links: wikiTargets(next.doc) });
+     },
+     handleClickOn(_, __, node) {
+       if (node.type.name === "table_raw") {
+@@ -24213,6 +24214,29 @@
+       return false;
+     }
+   });
++  function wikiTouchedBy(tr) {
++    let hit = false;
++    tr.steps.forEach((step) => {
++      const slice2 = step.slice;
++      if (!slice2) return;
++      slice2.content.descendants((n) => {
++        if (n.type.name === "wikilink") {
++          hit = true;
++          return false;
++        }
++        return true;
++      });
++    });
++    return hit;
++  }
++  function wikiTargets(doc3) {
++    const out = [];
++    doc3.descendants((n) => {
++      if (n.type.name === "wikilink" && n.attrs.target) out.push(n.attrs.target);
++      return true;
++    });
++    return out;
++  }
+   var syncTimer = null;
+   function scheduleSync() {
+     if (syncTimer) return;
+diff --git a/Resources/editor/src/main.js b/Resources/editor/src/main.js
+index b24479b..e9e85c4 100644
+--- a/Resources/editor/src/main.js
++++ b/Resources/editor/src/main.js
+@@ -1205,6 +1205,9 @@ const view = new EditorView(editorEl, {
+     const next = view.state.apply(tr);
+     view.updateState(next);
+     if (tr.docChanged || tr.selectionSet) scheduleSync();
++    // 双链节点有增删才通知宿主重算正向链接：不要串到每次 change 上，
++    // 那样每敲一个字宿主都要全量扫一遍文档（用户明确问过这个性能问题）。
++    if (tr.docChanged && wikiTouchedBy(tr)) post({ type: 'forwardLinks', links: wikiTargets(next.doc) });
+   },
+   handleClickOn(_, __, node) {
+     if (node.type.name === 'table_raw') {
+@@ -1214,6 +1217,30 @@ const view = new EditorView(editorEl, {
+   },
+ });
+ 
++/* ---------------- 正向链接（[[..]]）增量通知 ----------------
++   只在这笔事务真的插入/删除了 wikilink 节点时才扫一遍文档，平时零成本。 */
++function wikiTouchedBy(tr) {
++  let hit = false;
++  tr.steps.forEach((step) => {
++    const slice = step.slice;
++    if (!slice) return;
++    slice.content.descendants((n) => {
++      if (n.type.name === 'wikilink') { hit = true; return false; }
++      return true;
++    });
++  });
++  return hit;
++}
++
++function wikiTargets(doc) {
++  const out = [];
++  doc.descendants((n) => {
++    if (n.type.name === 'wikilink' && n.attrs.target) out.push(n.attrs.target);
++    return true;
++  });
++  return out;
++}
++
+ /* ---------------- 同步给宿主 ---------------- */
+ 
+ let syncTimer = null;
+-- 
+2.56.0.windows.4
+

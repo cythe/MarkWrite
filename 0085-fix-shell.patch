@@ -1,0 +1,252 @@
+From 27cfb1542ef0d4c9f831e2490f3d839810dd6cef Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Thu, 26 Nov 2026 11:17:22 +0800
+Subject: [PATCH 085/111] =?UTF-8?q?fix(shell):=20=E9=87=8D=E5=91=BD?=
+ =?UTF-8?q?=E5=90=8D=E5=90=8E=E3=80=8C=E6=AD=A3=E5=9C=A8=E7=BC=96=E8=BE=91?=
+ =?UTF-8?q?=E7=9A=84=E6=96=87=E6=A1=A3=E3=80=8D=E9=87=8C=E7=9A=84=E5=8F=8C?=
+ =?UTF-8?q?=E9=93=BE=E4=B9=9F=E4=B8=80=E8=B5=B7=E6=9B=B4=E6=96=B0=EF=BC=88?=
+ =?UTF-8?q?=E6=AD=A3=E5=90=91=E9=93=BE=E6=8E=A5=E4=B8=8D=E5=86=8D=E6=98=BE?=
+ =?UTF-8?q?=E7=A4=BA=20=EF=BC=8B=20=E6=96=B0=E5=BB=BA=EF=BC=89?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+上一版为了不覆盖未保存内容，把「编辑器里打开着的文件」整个跳过写盘 —— 结果用户改完名，
+自己开着的笔记里还是 [[旧名]]，正向链接面板显示「＋ 新建」。
+
+现在两边都改：
+- LinkUpdater 抽出 ReplaceLinks(text, old, new, out hits)，磁盘和内存共用同一套替换逻辑，
+  三种精确形式（[[旧名]] / [[旧名|别名]] / [[旧名#锚点]]）一致，[[旧名2]] 不误伤；
+- RenameReferences 不再跳过打开的文件（磁盘该改就改）；
+- ApplyRename 里再对每个 tab.Content 做同样替换，当前标签重新 LoadTabIntoEditor 一次
+  （保持原来的脏标记和滚动位置），并 RefreshLinks 重算正向/反向链接；
+- RenameNode 拆成「对话框 + ApplyRename(路径, 是否目录, 新名)」，方便别的入口复用/测试。
+
+实测（临时环境变量钩子触发 ApplyRename，钩子已删）：
+打开 ref-open.md（里面写着 [[aa]] / [[aa|别名]] / [[aa#小节]] / [[aab]]），
+把 aa.md 改名成 bb.md 之后：
+- 编辑器里的内容立刻变成 [[bb]] / [[bb|别名]] / [[bb#小节]]，[[aab]] 未动；
+- 磁盘上的 ref-open.md 同步更新；bb.md 已生成。
+---
+ MainWindow.FileTree.cs  | 74 +++++++++++++++++++++++++++++------------
+ Services/LinkUpdater.cs | 59 +++++++++++++++++---------------
+ 2 files changed, 85 insertions(+), 48 deletions(-)
+
+diff --git a/MainWindow.FileTree.cs b/MainWindow.FileTree.cs
+index 3750fd4..3858d07 100644
+--- a/MainWindow.FileTree.cs
++++ b/MainWindow.FileTree.cs
+@@ -256,51 +256,81 @@ public partial class MainWindow
+         if (name.Length == 0 || name == n.Name) return;
+ 
+         // 只改名字，不允许输入路径分隔符
+-        if (name.IndexOfAny(new[] { '\\', '/', ':', '*', '?', '"', '<', '>', '|' }) >= 0)
++        if (name.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0)
+         {
+-            Toast("名字里不能包含 \\ / : * ? \" < > |");
++            Toast("名字里不能包含 \\ / : * ? 双引号 < > |");
+             return;
+         }
++
++        var msg = ApplyRename(p, n.IsDir, name);
++        Toast(msg);
++    }
++
++    /// <summary>
++    /// 执行重命名（不含对话框，方便别的入口复用/测试）。
++    /// 除了改磁盘文件名和全库 [[双链]]，还要同步「编辑器里打开着的文档」——
++    /// 只改磁盘的话，当前标签内容还是旧名字，正向链接面板就会显示「＋ 新建」。
++    /// </summary>
++    private string ApplyRename(string p, bool isDir, string name)
++    {
+         try
+         {
+             var dir = Path.GetDirectoryName(p)!;
+             var target = Path.Combine(dir, name);
+-            if (File.Exists(target) || Directory.Exists(target)) { Toast("同名文件已存在"); return; }
++            if (File.Exists(target) || Directory.Exists(target)) return "同名文件已存在";
+ 
+             var oldName = Path.GetFileNameWithoutExtension(p);
+             var newName = Path.GetFileNameWithoutExtension(target);
+-            var wasFile = !n.IsDir;
+ 
+-            if (n.IsDir) Directory.Move(p!, target);
+-            else File.Move(p!, target);
++            if (isDir) Directory.Move(p, target);
++            else File.Move(p, target);
+ 
+             // 开着的标签跟着改路径，否则保存会写回旧位置
+             foreach (var tab in _tabs)
+                 if (string.Equals(tab.FilePath, p, StringComparison.OrdinalIgnoreCase))
+                     tab.FilePath = target;
+ 
+-            // 双链是「按名字」引用的：不改全库，别人笔记里的 [[旧名]] 立刻变死链
+-            var upd = (Files: 0, Hits: 0, Skipped: new List<string>());
+-            if (wasFile && !string.Equals(oldName, newName, StringComparison.OrdinalIgnoreCase))
++            var files = 0;
++            var hits = 0;
++            if (!isDir && !string.Equals(oldName, newName, StringComparison.OrdinalIgnoreCase))
+             {
+-                var root = _folderRoot ?? Path.GetDirectoryName(target)!;
+-                var openPaths = new HashSet<string>(
+-                    _tabs.Where(t => t.FilePath != null).Select(t => Path.GetFullPath(t.FilePath!)),
+-                    StringComparer.OrdinalIgnoreCase);
+-                upd = LinkUpdater.RenameReferences(root, oldName, newName, (f) =>
++                var root = _folderRoot ?? dir;
++                var upd = LinkUpdater.RenameReferences(root, oldName, newName);
++                files = upd.Files;
++                hits = upd.Hits;
++
++                // 内存里的文档同样替换（保持脏标记不变：用户没动过就还是干净的）
++                var needReload = false;
++                foreach (var tab in _tabs)
++                {
++                    if (string.IsNullOrEmpty(tab.Content)) continue;
++                    var next = LinkUpdater.ReplaceLinks(tab.Content, oldName, newName, out var local);
++                    if (local == 0) continue;
++                    tab.Content = next;
++                    if (ReferenceEquals(tab, _current)) needReload = true;
++                }
++                if (needReload && _current != null)
+                 {
+-                    try { return openPaths.Contains(Path.GetFullPath(f)); } catch { return false; }
+-                });
++                    var dirty = _current.Dirty;
++                    var ratio = _current.ScrollRatio;
++                    LoadTabIntoEditor(_current);
++                    _current.Dirty = dirty;
++                    _current.ScrollRatio = ratio;
++                    RefreshLinks(_current);
++                }
+             }
+ 
++            RebuildTabStrip();
++            UpdateChrome();
+             ReloadTree();
+-            if (upd.Hits > 0)
+-                Toast($"已重命名，并更新了 {upd.Files} 个文件里的 {upd.Hits} 处 [[双链]]" +
+-                      (upd.Skipped.Count > 0 ? $"（{upd.Skipped.Count} 个正在编辑的文件跳过，请手动改）" : ""));
+-            else
+-                Toast("已重命名");
++
++            if (hits > 0) return $"已重命名，并更新了 {files} 个文件里的 {hits} 处 [[双链]]";
++            return "已重命名";
++        }
++        catch (Exception ex)
++        {
++            return "重命名失败：" + ex.Message;
+         }
+-        catch (Exception ex) { Toast("重命名失败：" + ex.Message); }
+     }
+ 
+     private void NewFileIn(FileNode dirNode)
+diff --git a/Services/LinkUpdater.cs b/Services/LinkUpdater.cs
+index 0825855..1f8ac43 100644
+--- a/Services/LinkUpdater.cs
++++ b/Services/LinkUpdater.cs
+@@ -7,22 +7,20 @@ using System.Text;
+ namespace MarkWrite.Services;
+ 
+ /// <summary>
+-/// 重命名笔记后，把全库里的 [[旧名]] 引用一起改掉。
++/// 重命名笔记后，把 [[旧名]] 引用改掉。
+ /// 只改「[[旧名]]」「[[旧名|别名]]」「[[旧名#锚点]]」这三种精确形式，
+ /// 所以 [[旧名称]] 不会被误伤。
+-/// 正在编辑器里打开的（且可能有未保存修改的）文件跳过 —— 那边内存里的内容
+-/// 一旦保存会把我们写盘的改动盖回去。
++/// 磁盘和「编辑器里打开着的 tab.Content」用的是同一个 ReplaceLinks，保证两边一致。
+ /// </summary>
+ public static class LinkUpdater
+ {
+-    public static (int Files, int Hits, List<string> Skipped) RenameReferences(
+-        string root, string oldName, string newName, Func<string, bool> isOpen)
++    /// <summary>把文本里的双链引用从 oldName 改成 newName，hits 返回改了几处</summary>
++    public static string ReplaceLinks(string text, string oldName, string newName, out int hits)
+     {
+-        var files = 0;
+-        var hits = 0;
+-        var skipped = new List<string>();
+-        if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) return (0, 0, skipped);
+-        if (string.IsNullOrWhiteSpace(oldName) || string.IsNullOrWhiteSpace(newName)) return (0, 0, skipped);
++        hits = 0;
++        if (string.IsNullOrEmpty(text) || string.IsNullOrWhiteSpace(oldName) ||
++            string.IsNullOrWhiteSpace(newName) || oldName == newName) return text;
++        if (!text.Contains("[[" + oldName, StringComparison.Ordinal)) return text;
+ 
+         var patterns = new[]
+         {
+@@ -31,6 +29,28 @@ public static class LinkUpdater
+             ("[[" + oldName + "#", "[[" + newName + "#"),
+         };
+ 
++        var next = text;
++        foreach (var (from, to) in patterns)
++        {
++            var idx = 0;
++            while ((idx = next.IndexOf(from, idx, StringComparison.Ordinal)) >= 0)
++            {
++                next = next.Substring(0, idx) + to + next.Substring(idx + from.Length);
++                idx += to.Length;
++                hits++;
++            }
++        }
++        return next;
++    }
++
++    /// <summary>扫目录，把所有文件里的引用改掉（打开着的文件也改，内存那份由调用方同步）</summary>
++    public static (int Files, int Hits) RenameReferences(string root, string oldName, string newName)
++    {
++        var files = 0;
++        var hits = 0;
++        if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) return (0, 0);
++        if (string.IsNullOrWhiteSpace(oldName) || string.IsNullOrWhiteSpace(newName)) return (0, 0);
++
+         IEnumerable<string> all;
+         try
+         {
+@@ -41,7 +61,7 @@ public static class LinkUpdater
+                 MaxRecursionDepth = 8,
+             });
+         }
+-        catch { return (0, 0, skipped); }
++        catch { return (0, 0); }
+ 
+         foreach (var f in all)
+         {
+@@ -49,24 +69,11 @@ public static class LinkUpdater
+             if (ext != ".md" && ext != ".markdown" && ext != ".mdown") continue;
+             if (f.Contains(Path.DirectorySeparatorChar + "assets" + Path.DirectorySeparatorChar)) continue;
+ 
+-            if (isOpen(f)) { skipped.Add(f); continue; }
+-
+             string text;
+             try { text = File.ReadAllText(f); } catch { continue; }
+             if (!text.Contains("[[" + oldName, StringComparison.Ordinal)) continue;
+ 
+-            var next = text;
+-            var local = 0;
+-            foreach (var (from, to) in patterns)
+-            {
+-                var idx = 0;
+-                while ((idx = next.IndexOf(from, idx, StringComparison.Ordinal)) >= 0)
+-                {
+-                    next = next.Substring(0, idx) + to + next.Substring(idx + from.Length);
+-                    idx += to.Length;
+-                    local++;
+-                }
+-            }
++            var next = ReplaceLinks(text, oldName, newName, out var local);
+             if (local == 0) continue;
+ 
+             try
+@@ -79,6 +86,6 @@ public static class LinkUpdater
+             }
+             catch { }
+         }
+-        return (files, hits, skipped);
++        return (files, hits);
+     }
+ }
+-- 
+2.56.0.windows.4
+

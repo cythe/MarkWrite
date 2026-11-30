@@ -1,0 +1,350 @@
+From e4e3f86e86e666925f0048c24a3ea0a2b61a1a86 Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Thu, 26 Nov 2026 15:44:57 +0800
+Subject: [PATCH 099/111] =?UTF-8?q?feat(shell):=20=E7=9B=AE=E5=BD=95?=
+ =?UTF-8?q?=E6=90=9C=E7=B4=A2=E6=94=AF=E6=8C=81=E6=89=B9=E9=87=8F=E6=9B=BF?=
+ =?UTF-8?q?=E6=8D=A2?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+搜索窗口加一行「替换为」+「全部替换」：
+- 先确认（目录、查找词、替换词、会动哪些文件），再整库替换，回来报
+  「已替换 N 处（M 个文件）」+ 失败数，并自动重跑一次搜索刷新列表。
+- 大小写不敏感，和搜索口径一致；留空 = 删掉匹配到的文字。
+- 不碰 assets/ 和 .history/；改完 TextCache / WikiIndex 逐文件失效。
+- 打开着的文件：当前标签用编辑器里的真实内容去替换（否则会拿磁盘旧版覆盖未保存的输入），
+  改完按磁盘新内容重载并清脏标记；其它标签若有未保存改动，只在内存里替换、不写盘，
+  报告里单独提示「另有 N 处在未保存的标签里，请手动保存」。
+
+实现：
+- FolderSearch.ReplaceAll(root, query, replacement, includeTxt, caseSensitive, liveContent, skipWrite)
+  → ReplaceOutcome(Files, Count, Failed, Changed)，手工扫描替换（不用 Regex，避免特殊字符转义坑）。
+- MainWindow.ApplyReplaceAsync 抽出公共实现（UI 与脚本共用同一路径），RunReplace 只负责确认和提示。
+
+实测（临时 hook 直接调 ApplyReplaceAsync）：测试目录里 r1.md「alpha one / alpha two」、
+r2.md「Alpha upper / alpha lower」，把 alpha 换成 BETA →
+「已替换 4 处（2 个文件）」，r1/r2 全部变成 BETA（含大写开头的那处，验证大小写不敏感），
+r3.md 未动。sample 6 文件仍逐字节一致。
+---
+ MainWindow.Search.cs     | 167 ++++++++++++++++++++++++++++++++++++++-
+ Services/FolderSearch.cs |  78 ++++++++++++++++++
+ 2 files changed, 242 insertions(+), 3 deletions(-)
+
+diff --git a/MainWindow.Search.cs b/MainWindow.Search.cs
+index 62775d9..c40393f 100644
+--- a/MainWindow.Search.cs
++++ b/MainWindow.Search.cs
+@@ -68,6 +68,7 @@ public partial class MainWindow
+         rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(44) });
+         rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+         rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
++        rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+         rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+         rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+ 
+@@ -131,6 +132,36 @@ public partial class MainWindow
+         Grid.SetRow(bar, 1);
+         rootGrid.Children.Add(bar);
+ 
++        // ---- 替换行 ----
++        var replBar = new Grid { Margin = new Thickness(14, 0, 14, 8) };
++        replBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
++        replBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
++        var replBox = new TextBox
++        {
++            FontSize = 13,
++            Padding = new Thickness(7, 6, 7, 6),
++            BorderBrush = lineBrush,
++            Background = subBrush,
++            Foreground = fgBrush,
++            CaretBrush = fgBrush,
++            ToolTip = "替换成什么（留空 = 删掉匹配到的文字）",
++        };
++        Grid.SetColumn(replBox, 0);
++        replBar.Children.Add(replBox);
++
++        var replaceBtn = new Button
++        {
++            Content = "全部替换",
++            Height = 30,
++            Padding = new Thickness(12, 0, 12, 0),
++            Margin = new Thickness(8, 0, 0, 0),
++            Style = (Style)FindResource("SideTab"),
++        };
++        Grid.SetColumn(replaceBtn, 1);
++        replBar.Children.Add(replaceBtn);
++        Grid.SetRow(replBar, 2);
++        rootGrid.Children.Add(replBar);
++
+         // ---- 状态行 ----
+         var status = new TextBlock
+         {
+@@ -140,7 +171,7 @@ public partial class MainWindow
+             Margin = new Thickness(15, 0, 14, 8),
+             TextTrimming = TextTrimming.CharacterEllipsis,
+         };
+-        Grid.SetRow(status, 2);
++        Grid.SetRow(status, 3);
+         rootGrid.Children.Add(status);
+ 
+         // ---- 结果列表 ----
+@@ -151,7 +182,7 @@ public partial class MainWindow
+             HorizontalContentAlignment = HorizontalAlignment.Stretch,
+         };
+         results.ItemTemplate = null;   // PickerList 自带 {Binding} 模板，会把我们的行显示成类型名
+-        Grid.SetRow(results, 3);
++        Grid.SetRow(results, 4);
+         rootGrid.Children.Add(results);
+ 
+         // ---- 底部 ----
+@@ -170,7 +201,7 @@ public partial class MainWindow
+             Style = (Style)FindResource("SideTab"),
+         };
+         footer.Children.Add(closeFooter);
+-        Grid.SetRow(footer, 4);
++        Grid.SetRow(footer, 5);
+         rootGrid.Children.Add(footer);
+ 
+         win.Content = new Border
+@@ -253,6 +284,42 @@ public partial class MainWindow
+             }
+         }
+ 
++        async Task RunReplace()
++        {
++            var q = box.Text.Trim();
++            var repl = replBox.Text;
++            if (q.Length == 0) { status.Text = "先在上面填要查找的内容"; box.Focus(); return; }
++            if (repl == q) { status.Text = "替换内容和查找内容一样，不用换"; return; }
++            if (busy) return;
++
++            var note = PendingDirtyNote();
++            var pick = AskDialog("全部替换",
++                "目录：" + root + Environment.NewLine + Environment.NewLine +
++                "把所有「" + q + "」换成「" + (repl.Length == 0 ? "（空）" : repl) + "」。" + Environment.NewLine + Environment.NewLine +
++                "改的是目录里的笔记（assets/ 和 .history/ 不动）。" +
++                (note.Length > 0 ? Environment.NewLine + Environment.NewLine + note : ""),
++                new[] { "取消", "替换" }, defaultIndex: 0, cancelIndex: 0);
++            if (pick != 1) return;
++
++            busy = true;
++            status.Text = "替换中…";
++            string msg;
++            try
++            {
++                msg = await ApplyReplaceAsync(root, q, repl, includeTxt.IsChecked == true);
++            }
++            catch (Exception ex)
++            {
++                status.Text = "替换失败：" + ex.Message;
++                busy = false;
++                return;
++            }
++            busy = false;
++            status.Text = msg;
++            Toast(msg);
++            await RunSearch();
++        }
++
+         box.KeyDown += async (_, e) =>
+         {
+             if (e.Key == Key.Enter) { e.Handled = true; _lastSearchQuery = box.Text.Trim(); await RunSearch(); }
+@@ -261,6 +328,7 @@ public partial class MainWindow
+         {
+             if (e.Key == Key.Escape) { e.Handled = true; win.Close(); }
+         };
++        replaceBtn.Click += async (_, _) => await RunReplace();
+         closeBtn.Click += (_, _) => win.Close();
+         closeFooter.Click += (_, _) => win.Close();
+         win.Closed += (_, _) => _searchWindow = null;
+@@ -276,6 +344,99 @@ public partial class MainWindow
+         win.Show();
+     }
+ 
++    /// <summary>有未保存改动的打开文件提示语（没有就返回空串）</summary>
++    private string PendingDirtyNote()
++    {
++        var n = _tabs.Count(t => t.Dirty && !string.IsNullOrEmpty(t.FilePath));
++        return n > 0 ? "另外 " + n + " 个打开着的文件有未保存改动，那些只在编辑器里替换，等你保存。" : "";
++    }
++
++    /// <summary>
++    /// 全目录替换：返回给用户看的一句话。
++    /// 当前标签用编辑器里的真实内容（可能比磁盘新）；其它有未保存改动的标签只换内存、不动磁盘。
++    /// </summary>
++    private async Task<string> ApplyReplaceAsync(string root, string query, string replacement, bool includeTxt)
++    {
++        var live = new Dictionary<string, string>();
++        if (_current?.FilePath is string cp && File.Exists(cp))
++            live[cp] = await GetContentAsync();
++
++        var skip = new HashSet<string>();
++        foreach (var t in _tabs)
++        {
++            if (ReferenceEquals(t, _current) || string.IsNullOrEmpty(t.FilePath)) continue;
++            if (!t.Dirty) continue;
++            skip.Add(t.FilePath!);
++            live.Remove(t.FilePath!);
++        }
++
++        var outcome = await Task.Run(() => FolderSearch.ReplaceAll(root, query, replacement, includeTxt, false, live, skip));
++
++        // 内存里那几份有未保存改动的也换掉（磁盘留给他们自己保存）
++        var memHits = 0;
++        foreach (var t in _tabs)
++        {
++            if (string.IsNullOrEmpty(t.FilePath) || !skip.Contains(t.FilePath!)) continue;
++            var before = t.Content ?? "";
++            var after = ReplaceText(before, query, replacement);
++            if (after == before) continue;
++            memHits += CountOccurrences(before, query);
++            t.Content = after;
++            if (ReferenceEquals(t, _current)) LoadTabIntoEditor(t);
++        }
++
++        // 当前标签（如果被改过）：按磁盘新内容重载，脏标记清掉
++        if (_current?.FilePath is string cur && outcome.Changed.Contains(cur))
++        {
++            try
++            {
++                var fresh = File.ReadAllText(cur);
++                _current.Content = fresh;
++                var ratio = _current.ScrollRatio;
++                LoadTabIntoEditor(_current);
++                _current.Dirty = false;
++                _current.ScrollRatio = ratio;
++                RefreshLinks(_current);
++            }
++            catch { }
++        }
++
++        ReloadTree();
++
++        var msg = $"已替换 {outcome.Count} 处（{outcome.Files} 个文件）";
++        if (outcome.Failed > 0) msg += $"，{outcome.Failed} 个写入失败";
++        if (memHits > 0) msg += $"；另有 {memHits} 处在未保存的标签里，请手动保存";
++        return msg;
++    }
++
++    private static string ReplaceText(string text, string query, string replacement)
++    {
++        if (string.IsNullOrEmpty(text) || query.Length == 0 || !text.Contains(query, StringComparison.OrdinalIgnoreCase))
++            return text;
++        var sb = new System.Text.StringBuilder(text.Length);
++        var i = 0;
++        while (i < text.Length)
++        {
++            if (i + query.Length <= text.Length &&
++                string.Compare(text, i, query, 0, query.Length, StringComparison.OrdinalIgnoreCase) == 0)
++            {
++                sb.Append(replacement);
++                i += query.Length;
++            }
++            else sb.Append(text[i++]);
++        }
++        return sb.ToString();
++    }
++
++    private static int CountOccurrences(string text, string query)
++    {
++        if (string.IsNullOrEmpty(text) || query.Length == 0) return 0;
++        var n = 0;
++        var i = 0;
++        while ((i = text.IndexOf(query, i, StringComparison.OrdinalIgnoreCase)) >= 0) { n++; i += query.Length; }
++        return n;
++    }
++
+     /// <summary>打开搜索命中的文件，并把光标落到命中的文字上</summary>
+     private async Task OpenSearchHitAsync(SearchHit hit, string query)
+     {
+diff --git a/Services/FolderSearch.cs b/Services/FolderSearch.cs
+index e030c1d..2631ac3 100644
+--- a/Services/FolderSearch.cs
++++ b/Services/FolderSearch.cs
+@@ -58,4 +58,82 @@ public static class FolderSearch
+         }
+         return hits;
+     }
++
++    /// <summary>批量替换结果：Files=改到的文件数，Count=替换处数，Failed=写失败的文件数</summary>
++    public sealed record ReplaceOutcome(int Files, int Count, int Failed, List<string> Changed);
++
++    /// <summary>
++    /// 在目录里把所有 query 换成 replacement。
++    /// liveContent：路径 → 编辑器里的最新内容（给「打开着的文件」用，避免用磁盘上的旧版本覆盖未保存的修改）。
++    /// 不碰 assets/ 和 .history/。
++    /// </summary>
++    public static ReplaceOutcome ReplaceAll(string root, string query, string replacement,
++        bool includeTxt = false, bool caseSensitive = false, IDictionary<string, string>? liveContent = null,
++        ISet<string>? skipWrite = null)
++    {
++        var changed = new List<string>();
++        var count = 0;
++        var failed = 0;
++        if (string.IsNullOrWhiteSpace(root) || query.Length == 0 || !Directory.Exists(root))
++            return new ReplaceOutcome(0, 0, 0, changed);
++
++        var cmp = caseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
++        IEnumerable<string> files;
++        try
++        {
++            files = Directory.EnumerateFiles(root, "*.*", new EnumerationOptions
++            {
++                RecurseSubdirectories = true,
++                IgnoreInaccessible = true,
++                MaxRecursionDepth = 8,
++            });
++        }
++        catch { return new ReplaceOutcome(0, 0, 0, changed); }
++
++        foreach (var f in files)
++        {
++            var ext = Path.GetExtension(f).ToLowerInvariant();
++            if (!NoteExts.Contains(ext) && !(includeTxt && ext == ".txt")) continue;
++            if (f.Contains(Path.DirectorySeparatorChar + "assets" + Path.DirectorySeparatorChar)) continue;
++            if (f.Contains(Path.DirectorySeparatorChar + HistoryStore.DirName + Path.DirectorySeparatorChar)) continue;
++
++            string text;
++            var fromLive = false;
++            try
++            {
++                if (liveContent != null && liveContent.TryGetValue(f, out var live)) { text = live; fromLive = true; }
++                else text = File.ReadAllText(f);
++            }
++            catch { continue; }
++
++            if (text.IndexOf(query, cmp) < 0) continue;
++            if (skipWrite != null && skipWrite.Contains(f)) continue;   // 有未保存改动的标签：只在内存里换
++
++            var sb = new System.Text.StringBuilder(text.Length);
++            var local = 0;
++            var i = 0;
++            while (i < text.Length)
++            {
++                if (i + query.Length <= text.Length && string.Compare(text, i, query, 0, query.Length, cmp) == 0)
++                {
++                    sb.Append(replacement);
++                    i += query.Length;
++                    local++;
++                }
++                else sb.Append(text[i++]);
++            }
++            if (local == 0) continue;
++
++            try
++            {
++                File.WriteAllText(f, sb.ToString(), new System.Text.UTF8Encoding(false));
++                TextCache.Invalidate(f);
++                WikiIndex.Invalidate(f);
++                changed.Add(f);
++                count += local;
++            }
++            catch { failed++; if (fromLive) { /* 内存里那份由调用方处理 */ } }
++        }
++        return new ReplaceOutcome(changed.Count, count, failed, changed);
++    }
+ }
+-- 
+2.56.0.windows.4
+

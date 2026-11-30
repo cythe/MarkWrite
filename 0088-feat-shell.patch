@@ -1,0 +1,511 @@
+From a4a5f438896f56602178c0aff84b47525c7e3bb5 Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Thu, 26 Nov 2026 13:41:37 +0800
+Subject: [PATCH 088/111] =?UTF-8?q?feat(shell):=20=E6=9C=AC=E5=9C=B0?=
+ =?UTF-8?q?=E7=89=88=E6=9C=AC=E5=8E=86=E5=8F=B2=EF=BC=88=E6=AF=8F=E6=AC=A1?=
+ =?UTF-8?q?=E4=BF=9D=E5=AD=98=E5=89=8D=E7=95=99=E4=B8=80=E4=BB=BD=EF=BC=8C?=
+ =?UTF-8?q?=E5=8F=AF=E5=9B=9E=E6=BB=9A=EF=BC=89?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- Services/HistoryStore：保存前把磁盘上的旧内容写到笔记库根目录的 .history/ 下，
+  目录结构跟笔记一致（.history/sub/note.md.20261126-134001.md）；每个文件最多留 30 份，
+  和最近一份内容相同就不重复存；单份上限 8MB。
+- 保存路径接上（SaveTabAsync，saveAs 时不存）；写历史失败一律吞掉，不能挡住保存。
+- 文件菜单新增「历史版本…」：自绘窗口列出该笔记的所有版本（时间 / 大小 / 文件名，
+  新的在前），点一条载入编辑器（当作未保存改动，确认后 Ctrl+S），另可「打开所在目录」。
+- 所有扫描都跳过 .history：目录搜索、反向链接索引、LinkUpdater、[[ 补全候选、预热。
+  文件树本来就不显示以 . 开头的目录。
+
+实测：
+- hist.md 存两次 → .history 下出现两份（内容分别是第一次/第二次保存前的磁盘内容）；
+- 「历史版本…」窗口列出两条（13:40:02 / 13:40:01），点较早那条 → 编辑器内容变成
+  「第一版内容。」且标签为未保存状态；
+- sample 6 文件逐字节一致；README 增加「版本历史」一节。
+---
+ MainWindow.History.cs    | 233 +++++++++++++++++++++++++++++++++++++++
+ MainWindow.xaml.cs       |  14 +++
+ README.md                |   7 ++
+ Services/FolderSearch.cs |   1 +
+ Services/HistoryStore.cs | 126 +++++++++++++++++++++
+ Services/LinkUpdater.cs  |   1 +
+ Services/WikiIndex.cs    |   1 +
+ 7 files changed, 383 insertions(+)
+ create mode 100644 MainWindow.History.cs
+ create mode 100644 Services/HistoryStore.cs
+
+diff --git a/MainWindow.History.cs b/MainWindow.History.cs
+new file mode 100644
+index 0000000..2ecb31e
+--- /dev/null
++++ b/MainWindow.History.cs
+@@ -0,0 +1,233 @@
++using System;
++using System.Collections.Generic;
++using System.Diagnostics;
++using System.IO;
++using System.Linq;
++using System.Windows;
++using System.Windows.Controls;
++using System.Windows.Input;
++using System.Windows.Media;
++using MarkWrite.Services;
++
++namespace MarkWrite;
++
++public partial class MainWindow
++{
++    /* ===================== 历史版本 ===================== */
++
++    private Window? _historyWindow;
++
++    private void ShowHistory()
++    {
++        var tab = _current;
++        if (tab?.FilePath == null) { Toast("这个标签还没有对应文件"); return; }
++        if (_historyWindow != null) { _historyWindow.Activate(); return; }
++
++        var items = HistoryStore.ListSnapshots(tab.FilePath!, _folderRoot);
++        if (items.Count == 0)
++        {
++            Toast("还没有历史版本（每次保存前会自动留一份）");
++            return;
++        }
++
++        var panelBrush = (Brush)FindResource("PanelBg");
++        var lineBrush = (Brush)FindResource("Line");
++        var fgBrush = (Brush)FindResource("Fg");
++        var mutedBrush = (Brush)FindResource("FgMuted");
++
++        var win = new Window
++        {
++            Title = "历史版本",
++            Owner = this,
++            WindowStartupLocation = WindowStartupLocation.CenterOwner,
++            Width = 520,
++            Height = 460,
++            MinWidth = 380,
++            MinHeight = 260,
++            ShowInTaskbar = false,
++            WindowStyle = WindowStyle.None,
++            ResizeMode = ResizeMode.CanResize,
++            Background = panelBrush,
++            Foreground = fgBrush,
++            FontFamily = FontFamily,
++        };
++        System.Windows.Shell.WindowChrome.SetWindowChrome(win, new System.Windows.Shell.WindowChrome
++        {
++            CaptionHeight = 44,
++            ResizeBorderThickness = new Thickness(6),
++            GlassFrameThickness = new Thickness(0),
++            CornerRadius = new CornerRadius(0),
++            UseAeroCaptionButtons = false,
++        });
++
++        var root = new Grid();
++        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(44) });
++        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
++        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
++        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
++
++        // 标题栏
++        var header = new Grid();
++        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
++        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
++        header.Children.Add(new TextBlock
++        {
++            Text = "历史版本 · " + tab.SafeName,
++            FontSize = 12.5,
++            FontWeight = FontWeights.SemiBold,
++            Foreground = fgBrush,
++            VerticalAlignment = VerticalAlignment.Center,
++            Margin = new Thickness(14, 0, 0, 0),
++            TextTrimming = TextTrimming.CharacterEllipsis,
++        });
++        var closeBtn = new Button
++        {
++            Content = "✕",
++            Width = 38,
++            Height = 28,
++            Margin = new Thickness(0, 0, 8, 0),
++            Style = (Style)FindResource("FlatBtn"),
++            VerticalAlignment = VerticalAlignment.Center,
++            HorizontalAlignment = HorizontalAlignment.Right,
++        };
++        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(closeBtn, true);
++        Grid.SetColumn(closeBtn, 1);
++        header.Children.Add(closeBtn);
++        Grid.SetRow(header, 0);
++        root.Children.Add(header);
++
++        var hint = new TextBlock
++        {
++            Text = "每次保存前自动留一份（最多 30 份）。点一条把它载入编辑器，确认后再 Ctrl+S 保存。",
++            Foreground = mutedBrush,
++            FontSize = 11.5,
++            TextWrapping = TextWrapping.Wrap,
++            Margin = new Thickness(14, 0, 14, 8),
++        };
++        Grid.SetRow(hint, 1);
++        root.Children.Add(hint);
++
++        var list = new ListBox
++        {
++            Margin = new Thickness(14, 0, 14, 10),
++            Style = (Style)FindResource("PickerList"),
++            HorizontalContentAlignment = HorizontalAlignment.Stretch,
++        };
++        list.ItemTemplate = null;
++        Grid.SetRow(list, 2);
++        root.Children.Add(list);
++
++        var footer = new StackPanel
++        {
++            Orientation = Orientation.Horizontal,
++            HorizontalAlignment = HorizontalAlignment.Right,
++            Margin = new Thickness(0, 0, 14, 12),
++        };
++        var openFolder = new Button
++        {
++            Content = "打开所在目录",
++            Height = 28,
++            Padding = new Thickness(12, 0, 12, 0),
++            Margin = new Thickness(0, 0, 8, 0),
++            Style = (Style)FindResource("SideTab"),
++        };
++        var closeFooter = new Button
++        {
++            Content = "关闭",
++            Width = 76,
++            Height = 28,
++            IsCancel = true,
++            Style = (Style)FindResource("SideTab"),
++        };
++        footer.Children.Add(openFolder);
++        footer.Children.Add(closeFooter);
++        Grid.SetRow(footer, 3);
++        root.Children.Add(footer);
++
++        win.Content = new Border
++        {
++            BorderBrush = lineBrush,
++            BorderThickness = new Thickness(1),
++            Background = panelBrush,
++            Child = root,
++        };
++
++        foreach (var h in items)
++        {
++            var row = new StackPanel();
++            row.Children.Add(new TextBlock
++            {
++                Text = h.At.ToString("yyyy-MM-dd HH:mm:ss"),
++                FontSize = 12.5,
++                FontWeight = FontWeights.SemiBold,
++                Foreground = fgBrush,
++            });
++            row.Children.Add(new TextBlock
++            {
++                Text = (h.Size >= 1024 ? (h.Size / 1024.0).ToString("0.0") + " KB" : h.Size + " B")
++                       + "   ·   " + Path.GetFileName(h.Path),
++                FontSize = 11,
++                Foreground = mutedBrush,
++                TextTrimming = TextTrimming.CharacterEllipsis,
++            });
++
++            var item = new Button
++            {
++                Content = row,
++                Style = (Style)FindResource("LinkRowBtn"),
++                ToolTip = "载入这个版本到编辑器（不会立刻写盘）",
++                Margin = new Thickness(0, 0, 0, 1),
++            };
++            var hit = h;
++            item.Click += (_, _) =>
++            {
++                LoadHistoryIntoEditor(hit);
++                win.Close();
++            };
++            list.Items.Add(item);
++        }
++
++        closeBtn.Click += (_, _) => win.Close();
++        closeFooter.Click += (_, _) => win.Close();
++        openFolder.Click += (_, _) =>
++        {
++            try
++            {
++                var first = items[0];
++                var dir = Path.GetDirectoryName(first.Path);
++                if (dir != null) Process.Start(new ProcessStartInfo { FileName = dir, UseShellExecute = true });
++            }
++            catch { }
++        };
++        win.KeyDown += (_, e) => { if (e.Key == Key.Escape) win.Close(); };
++        win.Closed += (_, _) => _historyWindow = null;
++
++        _historyWindow = win;
++        win.Show();
++    }
++
++    /// <summary>把某个历史版本载入编辑器（当作未保存改动，用户确认后再存）</summary>
++    private void LoadHistoryIntoEditor(HistoryItem item)
++    {
++        var tab = _current;
++        if (tab == null) return;
++        var text = HistoryStore.Read(item);
++        if (text == null) { Toast("这个历史版本读不出来"); return; }
++
++        if (tab.Dirty)
++        {
++            var r = MessageBox.Show(
++                "当前文档还有未保存的改动，载入历史版本会覆盖它。继续？",
++                "MarkWrite", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
++            if (r != MessageBoxResult.Yes) return;
++        }
++
++        tab.Content = text;
++        tab.Dirty = true;
++        if (ReferenceEquals(tab, _editorTab)) LoadTabIntoEditor(tab);
++        RefreshLinks(tab);
++        UpdateChrome();
++        RebuildTabStrip();
++        Toast("已载入 " + item.At.ToString("MM-dd HH:mm") + " 的版本，确认后 Ctrl+S 保存");
++    }
++}
+diff --git a/MainWindow.xaml.cs b/MainWindow.xaml.cs
+index 38fc6c8..ad74021 100644
+--- a/MainWindow.xaml.cs
++++ b/MainWindow.xaml.cs
+@@ -853,6 +853,7 @@ public partial class MainWindow : Window
+                 if (ext != ".md" && ext != ".markdown" && ext != ".mdown") continue;
+                 var rel = Path.GetRelativePath(root, f);
+                 if (rel.StartsWith("assets" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) continue;
++                if (rel.StartsWith(HistoryStore.DirName + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) continue;
+                 var dir = Path.GetDirectoryName(rel);
+                 items.Add(new
+                 {
+@@ -1283,6 +1284,17 @@ public partial class MainWindow : Window
+             if (r != MessageBoxResult.Yes) { Toast("已取消保存：文件在别处被改过"); return false; }
+         }
+ 
++        // 覆盖之前先把磁盘上的旧内容存一份历史（内容没变就不存）
++        if (!saveAs)
++        {
++            try
++            {
++                var old = await File.ReadAllTextAsync(tab.FilePath!, Encoding.UTF8);
++                if (old != tab.Content) HistoryStore.SaveSnapshot(tab.FilePath!, old, _folderRoot);
++            }
++            catch { }
++        }
++
+         try
+         {
+             await File.WriteAllTextAsync(tab.FilePath!, tab.Content, new UTF8Encoding(false));
+@@ -2109,6 +2121,7 @@ public partial class MainWindow : Window
+                 MaxRecursionDepth = 8,
+             }).Where(f =>
+             {
++                if (f.Contains(Path.DirectorySeparatorChar + HistoryStore.DirName + Path.DirectorySeparatorChar)) return false;
+                 var ext = Path.GetExtension(f).ToLowerInvariant();
+                 return ext is ".md" or ".markdown" or ".mdown" or ".txt";
+             });
+@@ -2186,6 +2199,7 @@ public partial class MainWindow : Window
+             MI("保存", "Ctrl+S", () => _ = SaveCurrentAsync(false)),
+             MI("另存为…", "Ctrl+Shift+S", () => _ = SaveCurrentAsync(true)),
+             MI("重新载入（丢弃本地修改）", null, () => _ = ReloadCurrentAsync()),
++            MI("历史版本…", null, ShowHistory),
+             MI("在外部程序中打开…", null, () => OpenExternally()),
+             new Separator(),
+             Group("导出",
+diff --git a/README.md b/README.md
+index cfeb77e..334d323 100644
+--- a/README.md
++++ b/README.md
+@@ -84,6 +84,13 @@ tests/
+   恢复 = 作为**未保存**的标签打开（不动磁盘文件），丢弃 = 清空快照。
+ - 所以异常退出（崩溃、断电、任务管理器结束进程）最多丢 6 秒的编辑量。
+ 
++## 版本历史
++
++- 每次保存前，把磁盘上的旧内容存一份到笔记库根目录的 `.history/` 下，目录结构与笔记一致：
++  `.history/sub/note.md.20261126-134001.md`；每个文件最多留 30 份，内容没变不重复存。
++- 入口：文件菜单 → 「历史版本…」，点一条载入编辑器（当作未保存改动，确认后再 Ctrl+S）。
++- 搜索 / 反向链接 / [[ 补全 / 预热都会跳过 `.history/`，文件树也不显示（点开头的目录）。
++
+ ## 绿色版发布（portable）
+ 
+ 不做 installer，直接发一个文件夹：
+diff --git a/Services/FolderSearch.cs b/Services/FolderSearch.cs
+index eba09dd..e030c1d 100644
+--- a/Services/FolderSearch.cs
++++ b/Services/FolderSearch.cs
+@@ -40,6 +40,7 @@ public static class FolderSearch
+             var ext = Path.GetExtension(f).ToLowerInvariant();
+             if (!NoteExts.Contains(ext) && !(includeTxt && ext == ".txt")) continue;
+             if (f.Contains(Path.DirectorySeparatorChar + "assets" + Path.DirectorySeparatorChar)) continue;
++            if (f.Contains(Path.DirectorySeparatorChar + HistoryStore.DirName + Path.DirectorySeparatorChar)) continue;
+ 
+             // 走缓存（mtime+长度失效）：同一目录反复搜、或者刚预热过，就不再读盘
+             var lines = TextCache.Get(f);
+diff --git a/Services/HistoryStore.cs b/Services/HistoryStore.cs
+new file mode 100644
+index 0000000..17d200c
+--- /dev/null
++++ b/Services/HistoryStore.cs
+@@ -0,0 +1,126 @@
++using System;
++using System.Collections.Generic;
++using System.IO;
++using System.Linq;
++using System.Text;
++
++namespace MarkWrite.Services;
++
++public sealed record HistoryItem(DateTime At, string Path, long Size);
++
++/// <summary>
++/// 本地版本历史：每次保存前，把「磁盘上的旧内容」存一份到笔记库根目录的 .history/ 下，
++/// 目录结构跟笔记一样（.history/sub/note.md.20261125-163000.md），方便按文件找。
++/// 每个文件最多留 30 份，超了删最旧的。
++/// 为什么不放 %LOCALAPPDATA%：历史跟着笔记库走，换机器/搬目录都还在。
++/// </summary>
++public static class HistoryStore
++{
++    public const string DirName = ".history";
++    private const int KeepPerFile = 30;
++    private const long MaxFileBytes = 8 * 1024 * 1024;
++
++    /// <summary>历史根目录：优先用打开的文件夹，否则用笔记所在目录</summary>
++    public static string RootFor(string notePath, string? folderRoot)
++    {
++        var root = !string.IsNullOrEmpty(folderRoot) && Directory.Exists(folderRoot)
++            ? folderRoot
++            : (Path.GetDirectoryName(notePath) ?? "");
++        return Path.Combine(root, DirName);
++    }
++
++    private static string PrefixFor(string notePath, string rootDir)
++    {
++        var dir = Path.GetDirectoryName(notePath) ?? "";
++        var rel = "";
++        try { rel = Path.GetRelativePath(Path.GetDirectoryName(rootDir) ?? rootDir, dir); } catch { }
++        if (rel == ".") rel = "";
++        var name = Path.GetFileName(notePath);
++        return string.IsNullOrEmpty(rel) ? name : Path.Combine(rel, name);
++    }
++
++    /// <summary>保存前调用：content 是即将被覆盖的旧内容</summary>
++    public static void SaveSnapshot(string notePath, string content, string? folderRoot)
++    {
++        try
++        {
++            if (string.IsNullOrEmpty(notePath) || content == null) return;
++            if (content.Length == 0 || content.Length > MaxFileBytes) return;
++
++            var rootDir = RootFor(notePath, folderRoot);
++            var prefix = PrefixFor(notePath, rootDir);           // 相对路径 + 文件名
++            var dir = Path.Combine(rootDir, Path.GetDirectoryName(prefix) ?? "");
++            Directory.CreateDirectory(dir);
++
++            // 和最近一份一模一样就不再存（重复保存同一内容不产生垃圾）
++            var existing = ListSnapshots(notePath, folderRoot);
++            if (existing.Count > 0)
++            {
++                var last = existing[0];
++                try
++                {
++                    if (File.ReadAllText(last.Path, Encoding.UTF8) == content) return;
++                }
++                catch { }
++            }
++
++            var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
++            var target = Path.Combine(rootDir, prefix + "." + stamp + ".md");
++            var n = 2;
++            while (File.Exists(target)) target = Path.Combine(rootDir, prefix + "." + stamp + "-" + (n++) + ".md");
++            File.WriteAllText(target, content, new UTF8Encoding(false));
++
++            // 只留最近 30 份
++            var all = ListSnapshots(notePath, folderRoot);
++            foreach (var old in all.Skip(KeepPerFile))
++            {
++                try { File.Delete(old.Path); } catch { }
++            }
++        }
++        catch { /* 历史失败不能挡住保存 */ }
++    }
++
++    /// <summary>该笔记的历史版本，按时间倒序</summary>
++    public static List<HistoryItem> ListSnapshots(string notePath, string? folderRoot)
++    {
++        var list = new List<HistoryItem>();
++        try
++        {
++            if (string.IsNullOrEmpty(notePath)) return list;
++            var rootDir = RootFor(notePath, folderRoot);
++            if (!Directory.Exists(rootDir)) return list;
++
++            var prefix = Path.GetFileName(notePath);
++            var dir = Path.Combine(rootDir, Path.GetDirectoryName(PrefixFor(notePath, rootDir)) ?? "");
++            if (!Directory.Exists(dir)) return list;
++
++            foreach (var f in Directory.GetFiles(dir, prefix + ".*.md"))
++            {
++                try
++                {
++                    var fi = new FileInfo(f);
++                    // 文件名格式：<名字>.<yyyyMMdd-HHmmss>[-n].md
++                    var inner = Path.GetFileName(f).Substring(prefix.Length + 1);
++                    inner = inner.Substring(0, inner.Length - 3); // 去掉 .md
++                    var dash = inner.IndexOf('-');
++                    var datePart = dash > 0 ? inner.Substring(0, dash) : inner;
++                    var timePart = dash > 0 && inner.Length >= dash + 7 ? inner.Substring(dash + 1, 6) : "000000";
++                    var at = DateTime.MinValue;
++                    var ok = DateTime.TryParseExact(datePart + timePart, "yyyyMMddHHmmss",
++                        System.Globalization.CultureInfo.InvariantCulture,
++                        System.Globalization.DateTimeStyles.None, out at);
++                    if (!ok || at == default) at = fi.LastWriteTime;
++                    list.Add(new HistoryItem(at, f, fi.Length));
++                }
++                catch { }
++            }
++        }
++        catch { }
++        return list.OrderByDescending(x => x.At).ThenByDescending(x => x.Path).ToList();
++    }
++
++    public static string? Read(HistoryItem item)
++    {
++        try { return File.ReadAllText(item.Path, Encoding.UTF8); } catch { return null; }
++    }
++}
+diff --git a/Services/LinkUpdater.cs b/Services/LinkUpdater.cs
+index dacfa8f..2111e26 100644
+--- a/Services/LinkUpdater.cs
++++ b/Services/LinkUpdater.cs
+@@ -69,6 +69,7 @@ public static class LinkUpdater
+             var ext = Path.GetExtension(f).ToLowerInvariant();
+             if (ext != ".md" && ext != ".markdown" && ext != ".mdown") continue;
+             if (f.Contains(Path.DirectorySeparatorChar + "assets" + Path.DirectorySeparatorChar)) continue;
++            if (f.Contains(Path.DirectorySeparatorChar + HistoryStore.DirName + Path.DirectorySeparatorChar)) continue;
+ 
+             string text;
+             try { text = File.ReadAllText(f); } catch { continue; }
+diff --git a/Services/WikiIndex.cs b/Services/WikiIndex.cs
+index 27f8dae..ebe67e1 100644
+--- a/Services/WikiIndex.cs
++++ b/Services/WikiIndex.cs
+@@ -56,6 +56,7 @@ public static class WikiIndex
+         {
+             if (!Exts.Contains(Path.GetExtension(f).ToLowerInvariant())) continue;
+             if (f.Contains(Path.DirectorySeparatorChar + "assets" + Path.DirectorySeparatorChar)) continue;
++            if (f.Contains(Path.DirectorySeparatorChar + HistoryStore.DirName + Path.DirectorySeparatorChar)) continue;
+ 
+             var lines = LinesOf(f);
+             if (lines == null) continue;
+-- 
+2.56.0.windows.4
+

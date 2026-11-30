@@ -1,0 +1,190 @@
+From 82fff25b97844cf676411ff578bb4086fa7643d3 Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Wed, 25 Nov 2026 14:01:11 +0800
+Subject: [PATCH 074/111] =?UTF-8?q?perf(shell):=20=E5=8F=8D=E5=90=91?=
+ =?UTF-8?q?=E9=93=BE=E6=8E=A5=E5=8A=A0=E7=BC=93=E5=AD=98=EF=BC=8C=E4=B8=8D?=
+ =?UTF-8?q?=E5=86=8D=E6=AF=8F=E6=AC=A1=E5=88=87=E6=96=87=E6=A1=A3=E5=85=A8?=
+ =?UTF-8?q?=E9=87=8F=E8=AF=BB=E7=9B=AE=E5=BD=95?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+新增 Services/WikiIndex：按文件缓存「含 [[ 的行」（连同行号），用 mtime + 长度判断
+是否重读；保存过的文件 mtime 会变，所以不需要显式失效。FindBacklinks 只做内存匹配，
+枚举改为 EnumerationOptions（跳过无权限目录、递归深度 8），顺带支持 .markdown/.mdown。
+
+ScanBacklinks 保留原签名转调 WikiIndex.FindBacklinks，调用方不用改。
+
+实测：a.md 同目录放 b1/b2（分别写 [[a]]、[[a|别名]]、[[a#标题]]），侧栏「链接」页
+显示「反向链接 (2)：b1 · 第 3 行 / b2 · 第 3 行」，行号正确；sample 6 文件逐字节一致。
+---
+ MainWindow.xaml.cs    |  35 +-------------
+ Services/WikiIndex.cs | 110 ++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 111 insertions(+), 34 deletions(-)
+ create mode 100644 Services/WikiIndex.cs
+
+diff --git a/MainWindow.xaml.cs b/MainWindow.xaml.cs
+index 6b536a4..1770df5 100644
+--- a/MainWindow.xaml.cs
++++ b/MainWindow.xaml.cs
+@@ -848,40 +848,7 @@ public partial class MainWindow : Window
+ 
+     /// <summary>当前目录（或打开的文件夹）里，所有指向 name 的 [[name]] / [[name|别名]] / [[name#标题]]</summary>
+     private static List<(string Path, string Title, int Line)> ScanBacklinks(string dir, string name)
+-    {
+-        var list = new List<(string Path, string Title, int Line)>();
+-        if (string.IsNullOrEmpty(dir) || string.IsNullOrEmpty(name) || !Directory.Exists(dir)) return list;
+-        var keys = new[]
+-        {
+-            "[[" + name + "]]",
+-            "[[" + name + "|",
+-            "[[" + name + "#",
+-        };
+-        try
+-        {
+-            foreach (var f in Directory.EnumerateFiles(dir, "*.md", SearchOption.AllDirectories))
+-            {
+-                if (f.Contains(Path.DirectorySeparatorChar + "assets" + Path.DirectorySeparatorChar)) continue;
+-                string text;
+-                try { text = File.ReadAllText(f); } catch { continue; }
+-                if (!text.Contains("[[", StringComparison.Ordinal)) continue;
+-                var lines = text.Split('\n');
+-                for (int i = 0; i < lines.Length; i++)
+-                {
+-                    var hit = false;
+-                    foreach (var k in keys)
+-                    {
+-                        if (lines[i].Contains(k, StringComparison.OrdinalIgnoreCase)) { hit = true; break; }
+-                    }
+-                    if (!hit) continue;
+-                    list.Add((f, Path.GetFileNameWithoutExtension(f), i + 1));
+-                    break;
+-                }
+-            }
+-        }
+-        catch { /* 目录读不了就算了 */ }
+-        return list;
+-    }
++        => WikiIndex.FindBacklinks(dir, name);
+ 
+     /* ===================== 链接面板：正向 + 反向 ===================== */
+ 
+diff --git a/Services/WikiIndex.cs b/Services/WikiIndex.cs
+new file mode 100644
+index 0000000..27f8dae
+--- /dev/null
++++ b/Services/WikiIndex.cs
+@@ -0,0 +1,110 @@
++using System;
++using System.Collections.Concurrent;
++using System.Collections.Generic;
++using System.IO;
++using System.Linq;
++
++namespace MarkWrite.Services;
++
++/// <summary>
++/// 反向链接索引。
++/// 每次切文档都全量读一遍目录（上千篇笔记时会明显卡）——这里按文件缓存：
++/// 只记「含有 [[ 的行」，用 mtime + 长度判断是否需要重读。保存过的文件 mtime 会变，
++/// 所以不需要显式失效。
++/// </summary>
++public static class WikiIndex
++{
++    private sealed record Entry(DateTime Mtime, long Length, (int No, string Text)[] Lines);
++
++    private static readonly ConcurrentDictionary<string, Entry> Cache = new(StringComparer.OrdinalIgnoreCase);
++
++    private static readonly string[] Exts = { ".md", ".markdown", ".mdown" };
++
++    public static void Invalidate(string path)
++    {
++        try { Cache.TryRemove(Path.GetFullPath(path), out _); } catch { }
++    }
++
++    public static void Clear() => Cache.Clear();
++
++    /// <summary>目录里所有指向 name 的 [[name]] / [[name|别名]] / [[name#标题]]</summary>
++    public static List<(string Path, string Title, int Line)> FindBacklinks(string dir, string name)
++    {
++        var list = new List<(string Path, string Title, int Line)>();
++        if (string.IsNullOrEmpty(dir) || string.IsNullOrEmpty(name) || !Directory.Exists(dir)) return list;
++
++        var keys = new[]
++        {
++            "[[" + name + "]]",
++            "[[" + name + "|",
++            "[[" + name + "#",
++        };
++
++        IEnumerable<string> files;
++        try
++        {
++            files = Directory.EnumerateFiles(dir, "*.*", new EnumerationOptions
++            {
++                RecurseSubdirectories = true,
++                IgnoreInaccessible = true,
++                MaxRecursionDepth = 8,
++            });
++        }
++        catch { return list; }
++
++        foreach (var f in files)
++        {
++            if (!Exts.Contains(Path.GetExtension(f).ToLowerInvariant())) continue;
++            if (f.Contains(Path.DirectorySeparatorChar + "assets" + Path.DirectorySeparatorChar)) continue;
++
++            var lines = LinesOf(f);
++            if (lines == null) continue;
++
++            for (int i = 0; i < lines.Length; i++)
++            {
++                var hit = false;
++                foreach (var k in keys)
++                {
++                    if (lines[i].Text.Contains(k, StringComparison.OrdinalIgnoreCase)) { hit = true; break; }
++                }
++                if (!hit) continue;
++                list.Add((f, Path.GetFileNameWithoutExtension(f), lines[i].No));
++                break;   // 一个文件只列一次
++            }
++        }
++
++        // 目录被搬空时别让缓存无限长大
++        if (Cache.Count > 20000) Cache.Clear();
++        return list;
++    }
++
++    /// <summary>该文件里含 [[ 的行（缓存命中直接返回）</summary>
++    private static (int No, string Text)[]? LinesOf(string path)
++    {
++        try
++        {
++            var fi = new FileInfo(path);
++            if (!fi.Exists) return null;
++            if (Cache.TryGetValue(path, out var hit) && hit.Mtime == fi.LastWriteTimeUtc && hit.Length == fi.Length)
++                return hit.Lines;
++
++            var text = File.ReadAllText(path);
++            var lines = new List<(int No, string Text)>();
++            if (text.Contains("[[", StringComparison.Ordinal))
++            {
++                var all = text.Split('\n');
++                for (int i = 0; i < all.Length; i++)
++                {
++                    if (all[i].Contains("[[", StringComparison.Ordinal)) lines.Add((i + 1, all[i]));
++                }
++            }
++            var arr = lines.ToArray();
++            Cache[path] = new Entry(fi.LastWriteTimeUtc, fi.Length, arr);
++            return arr;
++        }
++        catch
++        {
++            return null;
++        }
++    }
++}
+-- 
+2.56.0.windows.4
+

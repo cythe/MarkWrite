@@ -1,0 +1,528 @@
+From 104ae221f8d8effd52547699836c9b1cfb282a9e Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Tue, 24 Nov 2026 17:57:22 +0800
+Subject: [PATCH 050/111] =?UTF-8?q?feat(shell):=20=E6=96=87=E4=BB=B6?=
+ =?UTF-8?q?=E6=A0=91=E6=94=B9=E6=88=90=E5=8D=95=E5=87=BB=E9=80=89=E4=B8=AD?=
+ =?UTF-8?q?=20/=20=E5=8F=8C=E5=87=BB=E6=89=93=E5=BC=80=20/=20=E5=8F=B3?=
+ =?UTF-8?q?=E9=94=AE=E6=96=87=E4=BB=B6=E8=8F=9C=E5=8D=95?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+交互：
+- 单击只选中（不再像之前那样“选中即打开”，那条 SelectedItemChanged → OpenPathAsync 已删）
+- 双击文件打开；双击目录折叠/展开
+- 右键先选中命中的节点，再弹菜单（TreeView.ContextMenuOpening 里按节点类型重建菜单）
+
+菜单项（新代码在 MainWindow.FileTree.cs，独立分部类）：
+  文件：打开 / 新窗口打开 / 重命名 / 复制文件路径 / 创建副本 / 属性 / 打开文件位置 / 删除
+  目录：新建文件 / 新建文件夹 / 重命名 / 复制文件路径 / 创建副本 / 属性 / 打开文件位置 / 删除
+- 新建文件、新建文件夹、重命名 用自绘的小输入框（和最近目录窗口同一套主题 + WindowChrome）
+- 重命名会同步改开着标签的 FilePath，否则保存会写回旧路径
+- 删除会断开对应标签的文件关联（内容留在标签里，可另存为），删目录是递归
+- 创建副本：a.md → "a - 副本.md"，重名追加 (2)(3)；目录递归复制
+- 属性走 ShellExecuteEx(verb=properties) 调系统原生属性框
+- 打开文件位置：文件用 explorer /select,，目录直接打开
+- 改动后统一 ReloadTree()（重建后重新选中当前编辑的文件）
+
+注意：单击/双击/右键这些手势没能自动化验证（computer_use 的 right_click 等需要授权，
+这次被拦），目前只到编译 + 启动这一层。
+---
+ MainWindow.FileTree.cs | 417 +++++++++++++++++++++++++++++++++++++++++
+ MainWindow.xaml        |  10 +-
+ MainWindow.xaml.cs     |  18 +-
+ 3 files changed, 432 insertions(+), 13 deletions(-)
+ create mode 100644 MainWindow.FileTree.cs
+
+diff --git a/MainWindow.FileTree.cs b/MainWindow.FileTree.cs
+new file mode 100644
+index 0000000..736ff9f
+--- /dev/null
++++ b/MainWindow.FileTree.cs
+@@ -0,0 +1,417 @@
++using System;
++using System.Diagnostics;
++using System.IO;
++using System.Runtime.InteropServices;
++using System.Windows;
++using System.Windows.Controls;
++using System.Windows.Input;
++using System.Windows.Media;
++using MarkWrite.Models;
++
++namespace MarkWrite;
++
++/// <summary>
++/// 侧栏文件树的交互：单击选中、双击打开、右键文件菜单。
++/// 放在单独的分部类里，免得 MainWindow.xaml.cs 继续膨胀。
++/// </summary>
++public partial class MainWindow
++{
++    // 右键当前命中的节点（菜单里所有动作都以它为目标）
++    private FileNode? _ctxNode;
++
++    private static FileNode? NodeOf(object src) =>
++        (src as FrameworkElement)?.DataContext as FileNode;
++
++    /* ---------------- 单击选中 / 双击打开 ---------------- */
++
++    /// <summary>展开/收起一个目录节点（要先把对应的 TreeViewItem 找出来）</summary>
++    private void SetStructureExpanded(FileNode node, bool expanded)
++    {
++        node.IsExpanded = expanded;
++        if (FileTree.Items.Count == 0 || FileTree.Items[0] is not FileNode root) return;
++        var chain = ChainToNode(root, node);
++        if (chain == null) return;
++        ItemsControl parent = FileTree;
++        foreach (var item in chain)
++        {
++            (parent as FrameworkElement)?.UpdateLayout();
++            if (parent.ItemContainerGenerator.ContainerFromItem(item) is not TreeViewItem tvi) return;
++            tvi.IsExpanded = expanded;
++            tvi.UpdateLayout();
++            parent = tvi;
++        }
++    }
++
++    /// <summary>从根到目标节点的链（按引用比较，用于展开/收起）</summary>
++    private static List<FileNode>? ChainToNode(FileNode node, FileNode target)
++    {
++        if (ReferenceEquals(node, target)) return new List<FileNode> { node };
++        foreach (var child in node.Children)
++        {
++            var sub = ChainToNode(child, target);
++            if (sub != null) { sub.Insert(0, node); return sub; }
++        }
++        return null;
++    }
++
++    /* ---------------- 右键：先把光标落到命中的节点，再弹菜单 ---------------- */
++
++    private void FileTree_PreviewRightClick(object sender, MouseButtonEventArgs e)
++    {
++        _ctxNode = NodeOf(e.OriginalSource);
++        if (_ctxNode == null) { e.Handled = true; return; }
++        if (FileTree.ContainerFromElement((DependencyObject)e.OriginalSource) is TreeViewItem tvi)
++            tvi.IsSelected = true;
++    }
++
++    private void FileTree_ContextOpening(object sender, ContextMenuEventArgs e)
++    {
++        if (_ctxNode == null) { e.Handled = true; return; }
++
++        var cm = new ContextMenu
++        {
++            PlacementTarget = FileTree,
++            Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint,
++            Style = (Style)FindResource("MenuStyle"),
++        };
++
++        var n = _ctxNode;
++        if (n.IsDir)
++        {
++            cm.Items.Add(MI("新建文件", null, () => NewFileIn(n)));
++            cm.Items.Add(MI("新建文件夹", null, () => NewFolderIn(n)));
++            cm.Items.Add(new Separator());
++        }
++        else
++        {
++            cm.Items.Add(MI("打开", null, () => _ = OpenPathAsync(n.Path!)));
++            cm.Items.Add(MI("新窗口打开", null, () => OpenInNewWindow(n.Path!)));
++            cm.Items.Add(new Separator());
++        }
++
++        cm.Items.Add(MI("重命名", null, () => RenameNode(n)));
++        cm.Items.Add(MI("复制文件路径", null, () => CopyPath(n)));
++        cm.Items.Add(MI("创建副本", null, () => DuplicateNode(n)));
++        cm.Items.Add(new Separator());
++        cm.Items.Add(MI("属性", null, () => ShowProperties(n)));
++        cm.Items.Add(MI("打开文件位置", null, () => RevealInExplorer(n)));
++        cm.Items.Add(new Separator());
++        cm.Items.Add(MI("删除", null, () => DeleteNode(n)));
++
++        FileTree.ContextMenu = cm;
++        cm.IsOpen = true;
++        e.Handled = true;
++    }
++
++    /* ---------------- 具体动作 ---------------- */
++
++    private void OpenInNewWindow(string path)
++    {
++        try
++        {
++            var exe = Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName;
++            if (string.IsNullOrEmpty(exe)) { Toast("拿不到程序路径"); return; }
++            Process.Start(new ProcessStartInfo(exe, "\"" + path + "\"") { UseShellExecute = true });
++        }
++        catch (Exception ex) { Toast("新窗口打开失败：" + ex.Message); }
++    }
++
++    private void CopyPath(FileNode n)
++    {
++        if (string.IsNullOrEmpty(n.Path)) return;
++        try { Clipboard.SetText(n.Path!); Toast("已复制路径"); }
++        catch (Exception ex) { Toast("复制失败：" + ex.Message); }
++    }
++
++    private void RevealInExplorer(FileNode n)
++    {
++        var p = n.Path;
++        if (string.IsNullOrEmpty(p)) return;
++        try
++        {
++            var args = n.IsDir ? "\"" + p + "\"" : "/select,\"" + p + "\"";
++            Process.Start(new ProcessStartInfo("explorer.exe", args) { UseShellExecute = true });
++        }
++        catch (Exception ex) { Toast("打开失败：" + ex.Message); }
++    }
++
++    /// <summary>Windows 原生“属性”对话框</summary>
++    private void ShowProperties(FileNode n)
++    {
++        var p = n.Path;
++        if (string.IsNullOrEmpty(p)) return;
++        try
++        {
++            var info = new SHELLEXECUTEINFO
++            {
++                cbSize = Marshal.SizeOf<SHELLEXECUTEINFO>(),
++                lpVerb = "properties",
++                lpFile = p,
++                nShow = 5,                       // SW_SHOW
++                fMask = SEE_MASK_INVOKEIDLIST,
++            };
++            if (!ShellExecuteEx(ref info)) Toast("打不开属性对话框");
++        }
++        catch (Exception ex) { Toast("属性失败：" + ex.Message); }
++    }
++
++    private void DeleteNode(FileNode n)
++    {
++        var p = n.Path;
++        if (string.IsNullOrEmpty(p)) return;
++        var kind = n.IsDir ? "文件夹" : "文件";
++        if (MessageBox.Show($"确定删除这个{kind}？\n\n{n.Name}\n\n（删除后不进回收站，无法恢复）",
++                "删除", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
++        try
++        {
++            if (n.IsDir) Directory.Delete(p!, true);
++            else File.Delete(p!);
++
++            // 这个文件如果开着，把标签的连接断掉（内容还在，另存为可以救回来）
++            var tab = _tabs.FirstOrDefault(t => string.Equals(t.FilePath, p, StringComparison.OrdinalIgnoreCase));
++            if (tab != null) { tab.FilePath = null; tab.Dirty = true; }
++
++            ReloadTree();
++            Toast($"已删除{kind}");
++        }
++        catch (Exception ex) { Toast("删除失败：" + ex.Message); }
++    }
++
++    private void DuplicateNode(FileNode n)
++    {
++        var p = n.Path;
++        if (string.IsNullOrEmpty(p)) return;
++        try
++        {
++            if (n.IsDir) { CopyDir(p!, UniquePath(p!, " - 副本")); }
++            else
++            {
++                var target = UniquePath(p!, " - 副本");
++                File.Copy(p!, target);
++            }
++            ReloadTree();
++            Toast("已创建副本");
++        }
++        catch (Exception ex) { Toast("创建副本失败：" + ex.Message); }
++    }
++
++    private static void CopyDir(string src, string dst)
++    {
++        Directory.CreateDirectory(dst);
++        foreach (var f in Directory.GetFiles(src))
++            File.Copy(f, Path.Combine(dst, Path.GetFileName(f)), true);
++        foreach (var d in Directory.GetDirectories(src))
++            CopyDir(d, Path.Combine(dst, Path.GetFileName(d)));
++    }
++
++    /// <summary>a.md → "a - 副本.md"，重名再追加 (2)、(3)…</summary>
++    private static string UniquePath(string path, string suffix)
++    {
++        var dir = Path.GetDirectoryName(path)!;
++        var ext = Path.GetExtension(path);
++        var stem = Path.GetFileNameWithoutExtension(path);
++        var candidate = Path.Combine(dir, stem + suffix + ext);
++        var i = 2;
++        while (File.Exists(candidate) || Directory.Exists(candidate))
++            candidate = Path.Combine(dir, stem + suffix + " (" + i++ + ")" + ext);
++        return candidate;
++    }
++
++    private void RenameNode(FileNode n)
++    {
++        var p = n.Path;
++        if (string.IsNullOrEmpty(p)) return;
++        if (!PromptText("重命名", n.Name, out var name)) return;
++        name = name.Trim();
++        if (name.Length == 0 || name == n.Name) return;
++
++        // 只改名字，不允许输入路径分隔符
++        if (name.IndexOfAny(new[] { '\\', '/', ':', '*', '?', '"', '<', '>', '|' }) >= 0)
++        {
++            Toast("名字里不能包含 \\ / : * ? \" < > |");
++            return;
++        }
++        try
++        {
++            var dir = Path.GetDirectoryName(p)!;
++            var target = Path.Combine(dir, name);
++            if (File.Exists(target) || Directory.Exists(target)) { Toast("同名文件已存在"); return; }
++
++            if (n.IsDir) Directory.Move(p!, target);
++            else File.Move(p!, target);
++
++            // 开着的标签跟着改路径，否则保存会写回旧位置
++            foreach (var tab in _tabs)
++                if (string.Equals(tab.FilePath, p, StringComparison.OrdinalIgnoreCase))
++                    tab.FilePath = target;
++
++            ReloadTree();
++            Toast("已重命名");
++        }
++        catch (Exception ex) { Toast("重命名失败：" + ex.Message); }
++    }
++
++    private void NewFileIn(FileNode dirNode)
++    {
++        if (!PromptText("新建文件", "新建文档.md", out var name)) return;
++        name = name.Trim();
++        if (name.Length == 0) return;
++        if (!Path.HasExtension(name)) name += ".md";
++        try
++        {
++            var dir = dirNode.Path!;
++            var path = Path.Combine(dir, name);
++            if (File.Exists(path)) { Toast("同名文件已存在"); return; }
++            File.WriteAllText(path, "# " + Path.GetFileNameWithoutExtension(name) + Environment.NewLine);
++            ReloadTree();
++            _ = OpenPathAsync(path);
++        }
++        catch (Exception ex) { Toast("新建文件失败：" + ex.Message); }
++    }
++
++    private void NewFolderIn(FileNode dirNode)
++    {
++        if (!PromptText("新建文件夹", "新建文件夹", out var name)) return;
++        name = name.Trim();
++        if (name.Length == 0) return;
++        try
++        {
++            var path = Path.Combine(dirNode.Path!, name);
++            if (Directory.Exists(path)) { Toast("同名文件夹已存在"); return; }
++            Directory.CreateDirectory(path);
++            ReloadTree();
++        }
++        catch (Exception ex) { Toast("新建文件夹失败：" + ex.Message); }
++    }
++
++    /// <summary>重建树并尽量把当前编辑的文件重新选中</summary>
++    private void ReloadTree()
++    {
++        var root = _folderRoot;
++        if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) return;
++        var active = _current?.FilePath;
++        _activeNode = null;
++        LoadFolder(root!);
++        if (!string.IsNullOrEmpty(active)) SelectFileInTree(active!);
++    }
++
++    /* ---------------- 通用输入框（新建/重命名用） ---------------- */
++
++    private bool PromptText(string title, string initial, out string result)
++    {
++        result = "";
++
++        var panelBrush = (Brush)FindResource("PanelBg");
++        var lineBrush = (Brush)FindResource("Line");
++        var fgBrush = (Brush)FindResource("Fg");
++
++        var win = new Window
++        {
++            Title = title,
++            Owner = this,
++            WindowStartupLocation = WindowStartupLocation.CenterOwner,
++            Width = 420,
++            Height = 190,
++            ResizeMode = ResizeMode.NoResize,
++            ShowInTaskbar = false,
++            WindowStyle = WindowStyle.None,
++            Background = panelBrush,
++            Foreground = fgBrush,
++            FontFamily = FontFamily,
++        };
++        System.Windows.Shell.WindowChrome.SetWindowChrome(win, new System.Windows.Shell.WindowChrome
++        {
++            CaptionHeight = 40,
++            ResizeBorderThickness = new Thickness(0),
++            GlassFrameThickness = new Thickness(0),
++            UseAeroCaptionButtons = false,
++        });
++
++        var root = new Grid { Margin = new Thickness(14) };
++        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
++        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
++        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
++
++        var head = new TextBlock
++        {
++            Text = title,
++            FontSize = 12.5,
++            FontWeight = FontWeights.SemiBold,
++            Foreground = fgBrush,
++            Margin = new Thickness(0, 0, 0, 10),
++        };
++        Grid.SetRow(head, 0);
++        root.Children.Add(head);
++
++        var box = new TextBox
++        {
++            Text = initial,
++            FontSize = 13,
++            Padding = new Thickness(6, 5, 6, 5),
++            BorderBrush = lineBrush,
++            Background = (Brush)FindResource("SubBg"),
++            Foreground = fgBrush,
++            CaretBrush = fgBrush,
++        };
++        Grid.SetRow(box, 1);
++        root.Children.Add(box);
++
++        var buttons = new StackPanel
++        {
++            Orientation = Orientation.Horizontal,
++            HorizontalAlignment = HorizontalAlignment.Right,
++            VerticalAlignment = VerticalAlignment.Bottom,
++        };
++        var tabStyle = (Style)FindResource("SideTab");
++        var ok = new Button { Content = "确定", Width = 76, Height = 28, IsDefault = true, Margin = new Thickness(0, 0, 8, 0), Style = tabStyle, Foreground = (Brush)FindResource("Accent"), FontWeight = FontWeights.SemiBold };
++        var cancel = new Button { Content = "取消", Width = 76, Height = 28, IsCancel = true, Style = tabStyle };
++        buttons.Children.Add(ok);
++        buttons.Children.Add(cancel);
++        Grid.SetRow(buttons, 2);
++        root.Children.Add(buttons);
++
++        var outer = new Border
++        {
++            BorderBrush = lineBrush,
++            BorderThickness = new Thickness(1),
++            Background = panelBrush,
++            Child = root,
++        };
++        win.Content = outer;
++
++        var picked = "";
++        ok.Click += (_, _) => { picked = box.Text; win.DialogResult = true; };
++        win.Loaded += (_, _) => { box.Focus(); box.SelectAll(); };
++
++        if (win.ShowDialog() != true) return false;
++        result = picked;
++        return true;
++    }
++
++    /* ---------------- shell32 ---------------- */
++
++    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
++    private struct SHELLEXECUTEINFO
++    {
++        public int cbSize;
++        public uint fMask;
++        public IntPtr hwnd;
++        [MarshalAs(UnmanagedType.LPWStr)] public string? lpVerb;
++        [MarshalAs(UnmanagedType.LPWStr)] public string? lpFile;
++        [MarshalAs(UnmanagedType.LPWStr)] public string? lpParameters;
++        [MarshalAs(UnmanagedType.LPWStr)] public string? lpDirectory;
++        public int nShow;
++        public IntPtr hInstApp;
++        public IntPtr lpIDList;
++        [MarshalAs(UnmanagedType.LPWStr)] public string? lpClass;
++        public IntPtr hkeyClass;
++        public uint dwHotKey;
++        public IntPtr hIcon;
++        public IntPtr hProcess;
++    }
++
++    private const uint SEE_MASK_INVOKEIDLIST = 0x0000000C;
++
++    [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
++    private static extern bool ShellExecuteEx(ref SHELLEXECUTEINFO lpExecInfo);
++}
+diff --git a/MainWindow.xaml b/MainWindow.xaml
+index abb5d9a..59036d5 100644
+--- a/MainWindow.xaml
++++ b/MainWindow.xaml
+@@ -195,7 +195,7 @@
+               Stroke="{DynamicResource FgMuted}" StrokeThickness="1.25" StrokeLineJoin="Round"
+               Fill="Transparent" VerticalAlignment="Center" Margin="0,0,6,0" />
+         <TextBlock Text="{Binding Name}" FontSize="12.5" TextTrimming="CharacterEllipsis"
+-                   ToolTip="{Binding Name}" MouseLeftButtonUp="FileNode_Click">
++                   ToolTip="{Binding Name}" MouseLeftButtonDown="FileNode_Click">
+           <TextBlock.Style>
+             <Style TargetType="TextBlock">
+               <Setter Property="Foreground" Value="{DynamicResource Fg}" />
+@@ -375,8 +375,9 @@
+                           HorizontalScrollBarVisibility="Disabled" Padding="6,0,6,12">
+               <StackPanel>
+                 <TreeView x:Name="FileTree" Background="Transparent" BorderThickness="0"
+-                          SelectedItemChanged="FileTree_SelectedItemChanged"
+                           ItemTemplate="{StaticResource FileNodeTemplate}"
++                          PreviewMouseRightButtonDown="FileTree_PreviewRightClick"
++                          ContextMenuOpening="FileTree_ContextOpening"
+                           ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                           ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                   <TreeView.ItemContainerStyle>
+@@ -386,6 +387,11 @@
+                   </TreeView.ItemContainerStyle>
+                   <!-- 树自己不要 ScrollViewer：它会把滚轮事件吃掉（内层纵向滚动是 Disabled，
+                        收到 Wheel 什么也不做但仍算已处理），外面 SideScroll 就再也滚不动了 -->
++                  <!-- 右键菜单在 ContextMenuOpening 里动态重建：先挂一个空的，
++                       WPF 才会在右击时把事件发出来 -->
++                  <TreeView.ContextMenu>
++                    <ContextMenu />
++                  </TreeView.ContextMenu>
+                   <TreeView.Template>
+                     <ControlTemplate TargetType="TreeView">
+                       <ItemsPresenter />
+diff --git a/MainWindow.xaml.cs b/MainWindow.xaml.cs
+index a389d22..64442af 100644
+--- a/MainWindow.xaml.cs
++++ b/MainWindow.xaml.cs
+@@ -1595,18 +1595,14 @@ public partial class MainWindow : Window
+         catch { }
+     }
+ 
+-    /// <summary>在树里选中一个文件（点图标/空白处、或用键盘上下）就打开它，不要求正好点到文件名</summary>
+-    private async void FileTree_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
++    /// <summary>单击只选中（交给 TreeView 默认行为），双击才打开；目录双击折叠/展开</summary>
++    private void FileNode_Click(object sender, MouseButtonEventArgs e)
+     {
+-        if (e.NewValue is FileNode n && !n.IsDir && n.Path != null &&
+-            !string.Equals(n.Path, _current?.FilePath, StringComparison.OrdinalIgnoreCase))
+-            await OpenPathAsync(n.Path);
+-    }
+-
+-    private async void FileNode_Click(object sender, MouseButtonEventArgs e)
+-    {
+-        if (sender is FrameworkElement fe && fe.DataContext is FileNode n && !n.IsDir && n.Path != null)
+-            await OpenPathAsync(n.Path);
++        if (sender is not FrameworkElement fe || fe.DataContext is not FileNode n) return;
++        if (e.ClickCount < 2) return;         // 单击不处理，保持“选中”
++        e.Handled = true;
++        if (n.IsDir) { SetStructureExpanded(n, !n.IsExpanded); return; }
++        if (n.Path != null) _ = OpenPathAsync(n.Path);
+     }
+ 
+     /* ===================== 菜单 ===================== */
+-- 
+2.56.0.windows.4
+

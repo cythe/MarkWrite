@@ -1,0 +1,227 @@
+From 1c2c2187c0c516eb356467c9ed609ecb5c0c18b2 Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Tue, 24 Nov 2026 15:29:17 +0800
+Subject: [PATCH 046/111] =?UTF-8?q?feat(shell):=20=E6=BB=9A=E5=8A=A8?=
+ =?UTF-8?q?=E6=9D=A1=E6=94=B9=E6=88=90=E7=BB=86=E5=9C=86=E8=A7=92=E5=B9=B6?=
+ =?UTF-8?q?=E8=B7=9F=E9=9A=8F=E4=B8=BB=E9=A2=98=EF=BC=9B=E6=9C=80=E8=BF=91?=
+ =?UTF-8?q?=E7=9B=AE=E5=BD=95=E7=AA=97=E5=8F=A3=E5=A5=97=E4=B8=BB=E9=A2=98?=
+ =?UTF-8?q?=EF=BC=9B"=E2=80=A6"=E6=94=B9=E6=88=90"=E6=9B=B4=E5=A4=9A?=
+ =?UTF-8?q?=E7=9B=AE=E5=BD=95=E2=80=A6"?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+滚动条：
+- 新增 ThinScrollBar（隐式应用到整个窗口）：透明轨道 + 4px 圆角滑块，
+  滑块颜色由主题的 FgMuted 加透明度算出（ApplyTheme 里 SetBrush），
+  再也没有系统默认的白底白边；横向滚动条也一并处理（Orientation 触发换方向）
+
+最近目录窗口：
+- 列表用新的 PickerList 样式：透明底、无边框、悬停 HoverBg、选中 AccentSoft，
+  文字跟随 Fg；窗口本身 Background=PanelBg、Foreground=Fg
+- 按钮改用 SideTab 样式，"打开"用强调色
+
+菜单文案：
+- "…" 改成 "更多目录…"，在菜单里不再像个孤零零的符号
+
+实测：
+- 侧栏塞 40 多个文件后滚动条出现：细圆角浅灰滑块 + 透明轨道，无白边
+- 目录栏菜单顺序：打开目录… / 在资源管理器中显示 / 最近使用的目录（小标题）/
+  5 个平铺目录 / 更多目录…（全屏截图核对）
+- 最近目录选择窗口的主题化只做了代码层面，弹窗没能自动化截图验证
+---
+ MainWindow.xaml    | 95 ++++++++++++++++++++++++++++++++++++++++++++++
+ MainWindow.xaml.cs | 28 +++++++++++---
+ 2 files changed, 117 insertions(+), 6 deletions(-)
+
+diff --git a/MainWindow.xaml b/MainWindow.xaml
+index 35dff16..e35f2f9 100644
+--- a/MainWindow.xaml
++++ b/MainWindow.xaml
+@@ -27,6 +27,9 @@
+     <SolidColorBrush x:Key="Accent" Color="#0969DA" />
+     <SolidColorBrush x:Key="AccentSoft" Color="#E8F0FE" />
+     <SolidColorBrush x:Key="HoverBg" Color="#EFEFEF" />
++    <!-- 滚动条滑块：跟随主题，透明底，避免出现系统默认的白边 -->
++    <SolidColorBrush x:Key="ScrollThumb" Color="#55767676" />
++    <SolidColorBrush x:Key="ScrollThumbHover" Color="#8C767676" />
+ 
+     <Style x:Key="FlatBtn" TargetType="Button">
+       <Setter Property="Background" Value="Transparent" />
+@@ -52,6 +55,98 @@
+       </Setter>
+     </Style>
+ 
++    <!-- 细滚动条（隐式应用到全窗口）：透明轨道 + 圆角滑块，
++         避免出现系统默认的白底白边；横竖两种方向都支持 -->
++    <Style x:Key="ThinScrollBar" TargetType="ScrollBar">
++      <Setter Property="Width" Value="8" />
++      <Setter Property="Height" Value="Auto" />
++      <Setter Property="Background" Value="Transparent" />
++      <Setter Property="Template">
++        <Setter.Value>
++          <ControlTemplate TargetType="ScrollBar">
++            <Grid Background="Transparent" Margin="1,2">
++              <Track x:Name="PART_Track" Orientation="{TemplateBinding Orientation}" IsDirectionReversed="True">
++                <Track.DecreaseRepeatButton>
++                  <RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0" Focusable="False" />
++                </Track.DecreaseRepeatButton>
++                <Track.Thumb>
++                  <Thumb>
++                    <Thumb.Template>
++                      <ControlTemplate TargetType="Thumb">
++                        <Border x:Name="th" Background="{DynamicResource ScrollThumb}" CornerRadius="3" />
++                        <ControlTemplate.Triggers>
++                          <Trigger Property="IsMouseOver" Value="True">
++                            <Setter TargetName="th" Property="Background" Value="{DynamicResource ScrollThumbHover}" />
++                          </Trigger>
++                        </ControlTemplate.Triggers>
++                      </ControlTemplate>
++                    </Thumb.Template>
++                  </Thumb>
++                </Track.Thumb>
++                <Track.IncreaseRepeatButton>
++                  <RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0" Focusable="False" />
++                </Track.IncreaseRepeatButton>
++              </Track>
++            </Grid>
++            <ControlTemplate.Triggers>
++              <Trigger Property="Orientation" Value="Horizontal">
++                <Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="False" />
++              </Trigger>
++            </ControlTemplate.Triggers>
++          </ControlTemplate>
++        </Setter.Value>
++      </Setter>
++      <Style.Triggers>
++        <Trigger Property="Orientation" Value="Horizontal">
++          <Setter Property="Width" Value="Auto" />
++          <Setter Property="Height" Value="8" />
++        </Trigger>
++      </Style.Triggers>
++    </Style>
++
++    <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScrollBar}" />
++
++    <!-- "最近使用的目录"选择窗口里的列表 -->
++    <Style x:Key="PickerList" TargetType="ListBox">
++      <Setter Property="Background" Value="Transparent" />
++      <Setter Property="BorderThickness" Value="0" />
++      <Setter Property="Foreground" Value="{DynamicResource Fg}" />
++      <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
++      <Setter Property="ItemTemplate">
++        <Setter.Value>
++          <DataTemplate>
++            <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" FontSize="12.5" />
++          </DataTemplate>
++        </Setter.Value>
++      </Setter>
++      <Setter Property="ItemContainerStyle">
++        <Setter.Value>
++          <Style TargetType="ListBoxItem">
++            <Setter Property="Padding" Value="8,6" />
++            <Setter Property="Foreground" Value="{DynamicResource Fg}" />
++            <Setter Property="Template">
++              <Setter.Value>
++                <ControlTemplate TargetType="ListBoxItem">
++                  <Border x:Name="bd" Background="Transparent" CornerRadius="5" Padding="{TemplateBinding Padding}">
++                    <ContentPresenter />
++                  </Border>
++                  <ControlTemplate.Triggers>
++                    <Trigger Property="IsMouseOver" Value="True">
++                      <Setter TargetName="bd" Property="Background" Value="{DynamicResource HoverBg}" />
++                    </Trigger>
++                    <Trigger Property="IsSelected" Value="True">
++                      <Setter TargetName="bd" Property="Background" Value="{DynamicResource AccentSoft}" />
++                      <Setter Property="Foreground" Value="{DynamicResource Fg}" />
++                    </Trigger>
++                  </ControlTemplate.Triggers>
++                </ControlTemplate>
++              </Setter.Value>
++            </Setter>
++          </Style>
++        </Setter.Value>
++      </Setter>
++    </Style>
++
+     <Style x:Key="WinBtn" TargetType="Button" BasedOn="{StaticResource FlatBtn}">
+       <Setter Property="Width" Value="46" />
+       <Setter Property="Height" Value="34" />
+diff --git a/MainWindow.xaml.cs b/MainWindow.xaml.cs
+index 725f38d..8e30962 100644
+--- a/MainWindow.xaml.cs
++++ b/MainWindow.xaml.cs
+@@ -1106,6 +1106,9 @@ public partial class MainWindow : Window
+         SetBrush("Accent", p.Accent);
+         SetBrush("AccentSoft", p.AccentSoft);
+         SetBrush("HoverBg", p.Hover);
++        // 滚动条滑块跟着主题走（半透明，不用系统默认的灰白块）
++        SetBrush("ScrollThumb", WithAlpha(p.FgMuted, 0x4D));
++        SetBrush("ScrollThumbHover", WithAlpha(p.FgMuted, 0x8C));
+ 
+         StatTheme.Text = ThemePalette.DisplayName(theme);
+         ApplyWebBackground();
+@@ -1115,6 +1118,14 @@ public partial class MainWindow : Window
+         SyncSideTabStyles();
+     }
+ 
++    /// <summary>给 #RRGGBB 加上透明度，得到 #AARRGGBB</summary>
++    private static string WithAlpha(string hex, byte alpha)
++    {
++        var h = hex.TrimStart('#');
++        if (h.Length == 8) h = h.Substring(2);
++        return "#" + alpha.ToString("X2") + h;
++    }
++
+     private void SetBrush(string key, string hex)
+     {
+         var c = (Color)ColorConverter.ConvertFromString(hex);
+@@ -1390,7 +1401,7 @@ public partial class MainWindow : Window
+             foreach (var p in recents.Take(5))
+                 cm.Items.Add(MI(System.IO.Path.GetFileName(p.TrimEnd('\\', '/')) + "    " + p, null, () => OpenRecentFolder(p)));
+             if (recents.Count > 5)
+-                cm.Items.Add(MI("…", null, ShowRecentFolderPicker));
++                cm.Items.Add(MI("更多目录…", null, ShowRecentFolderPicker));
+         }
+ 
+         Dispatcher.BeginInvoke(new Action(() =>
+@@ -1427,6 +1438,7 @@ public partial class MainWindow : Window
+             ShowInTaskbar = false,
+             WindowStyle = WindowStyle.ToolWindow,
+             Background = (Brush)FindResource("PanelBg"),
++            Foreground = (Brush)FindResource("Fg"),
+             FontFamily = FontFamily,
+         };
+ 
+@@ -1436,10 +1448,9 @@ public partial class MainWindow : Window
+ 
+         var list = new ListBox
+         {
+-            FontSize = 12.5,
+-            BorderThickness = new Thickness(0),
+-            Background = Brushes.Transparent,
++            Style = (Style)FindResource("PickerList"),
+             ItemsSource = folders,
++            Margin = new Thickness(0, 2, 0, 0),
+         };
+         list.SelectedIndex = 0;
+         Grid.SetRow(list, 0);
+@@ -1451,8 +1462,13 @@ public partial class MainWindow : Window
+             HorizontalAlignment = HorizontalAlignment.Right,
+             Margin = new Thickness(0, 12, 0, 0),
+         };
+-        var openBtn = new Button { Content = "打开", Width = 76, Height = 26, IsDefault = true, Margin = new Thickness(0, 0, 8, 0) };
+-        var cancelBtn = new Button { Content = "取消", Width = 76, Height = 26, IsCancel = true };
++        var tabStyle = (Style)FindResource("SideTab");
++        var openBtn = new Button
++        {
++            Content = "打开", Width = 76, Height = 26, IsDefault = true, Margin = new Thickness(0, 0, 8, 0),
++            Style = tabStyle, Foreground = (Brush)FindResource("Accent"), FontWeight = FontWeights.SemiBold,
++        };
++        var cancelBtn = new Button { Content = "取消", Width = 76, Height = 26, IsCancel = true, Style = tabStyle };
+         buttons.Children.Add(openBtn);
+         buttons.Children.Add(cancelBtn);
+         Grid.SetRow(buttons, 1);
+-- 
+2.56.0.windows.4
+

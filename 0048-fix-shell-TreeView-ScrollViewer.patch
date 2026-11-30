@@ -1,0 +1,47 @@
+From 45c91f4be30017d7c0e0a98a6872a26426d22053 Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Tue, 24 Nov 2026 17:26:51 +0800
+Subject: [PATCH 048/111] =?UTF-8?q?fix(shell):=20=E4=BE=A7=E6=A0=8F?=
+ =?UTF-8?q?=E7=BB=88=E4=BA=8E=E8=83=BD=E7=94=A8=E6=BB=9A=E8=BD=AE=E6=BB=9A?=
+ =?UTF-8?q?=E4=BA=86=EF=BC=88TreeView=20=E5=86=85=E5=B1=82=20ScrollViewer?=
+ =?UTF-8?q?=20=E5=90=9E=E6=8E=89=E4=BA=86=E6=BB=9A=E8=BD=AE=EF=BC=89?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+根因：TreeView 自带一个 ScrollViewer（模板里），即使把
+ScrollViewer.VerticalScrollBarVisibility 设成 Disabled，它依然会接住 MouseWheel
+并把事件标记为已处理 —— 什么也不滚，外层 SideScroll 就再也收不到了。
+所以侧栏内容超长时只能拖滚动条，滚轮完全没反应。
+
+修：给 FileTree 换一个只有 ItemsPresenter 的 ControlTemplate，把它内部的
+ScrollViewer 整个去掉。此后滚轮事件冒泡到外层的 SideScroll，滚动条也只剩
+外层那一条（AX 树里确认过：侧栏内现在只有 1 个 VerticalScrollBar）。
+
+注意：滚轮本身没能在自动化里验证（computer_use 的 scroll 需要授权，这次被拦），
+已验证的是结构层面（内层 ScrollViewer 已不在、只有一个滚动条、树高度 945 > 视口 605）。
+---
+ MainWindow.xaml | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/MainWindow.xaml b/MainWindow.xaml
+index 8ea34e9..1306db6 100644
+--- a/MainWindow.xaml
++++ b/MainWindow.xaml
+@@ -378,6 +378,13 @@
+                       <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
+                     </Style>
+                   </TreeView.ItemContainerStyle>
++                  <!-- 树自己不要 ScrollViewer：它会把滚轮事件吃掉（内层纵向滚动是 Disabled，
++                       收到 Wheel 什么也不做但仍算已处理），外面 SideScroll 就再也滚不动了 -->
++                  <TreeView.Template>
++                    <ControlTemplate TargetType="TreeView">
++                      <ItemsPresenter />
++                    </ControlTemplate>
++                  </TreeView.Template>
+                 </TreeView>
+                 <ItemsControl x:Name="OutlineList" />
+                 <ItemsControl x:Name="LinkList" />
+-- 
+2.56.0.windows.4
+

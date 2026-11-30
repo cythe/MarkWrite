@@ -1,0 +1,103 @@
+From 6556380afcfc093e7095c8b3663b76a4d2b09a46 Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Mon, 23 Nov 2026 12:57:48 +0800
+Subject: [PATCH 027/111] =?UTF-8?q?feat(shell):=20=E6=8B=96=E6=96=87?=
+ =?UTF-8?q?=E4=BB=B6/=E6=96=87=E4=BB=B6=E5=A4=B9=E8=BF=9B=E7=AA=97?=
+ =?UTF-8?q?=E5=8F=A3=E7=9B=B4=E6=8E=A5=E6=89=93=E5=BC=80?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 窗口 AllowDrop=True，加 DragOver/Drop 处理：拖入时显示复制光标，
+  不支持的类型显示禁止
+- 拖 .md / .markdown / .mdown / .txt → 逐个 OpenPathAsync（走的是和菜单
+  打开完全相同的路径，所以标签/内容/反向链接都是同一套逻辑）
+- 拖文件夹 → 当作"打开文件夹"（侧栏切到文件树），并顺便打开里面第一个 .md
+- WebView2 设 AllowDrop=False：不然拖进去会被它当成页面导航
+
+编译通过、程序正常启动；真实的拖拽手势没法自动化，需要你手动试一次。
+---
+ MainWindow.xaml    |  4 ++--
+ MainWindow.xaml.cs | 44 ++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 46 insertions(+), 2 deletions(-)
+
+diff --git a/MainWindow.xaml b/MainWindow.xaml
+index 36f4db5..d3dff4a 100644
+--- a/MainWindow.xaml
++++ b/MainWindow.xaml
+@@ -9,7 +9,7 @@
+         FontFamily="Microsoft YaHei UI, Segoe UI"
+         UseLayoutRounding="True"
+         TextOptions.TextFormattingMode="Display"
+-        AllowDrop="False">
++        AllowDrop="True" Drop="Window_Drop" DragOver="Window_DragOver">
+ 
+   <shell:WindowChrome.WindowChrome>
+     <shell:WindowChrome CaptionHeight="40" ResizeBorderThickness="6"
+@@ -276,7 +276,7 @@
+                       Background="Transparent" ResizeBehavior="PreviousAndNext" />
+ 
+         <Grid Grid.Column="2" Background="{DynamicResource AppBg}">
+-          <wv2:WebView2 x:Name="Web" />
++          <wv2:WebView2 x:Name="Web" AllowDrop="False" />
+           <Border x:Name="WelcomeLayer" Background="{DynamicResource AppBg}">
+             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+               <TextBlock Text="MarkWrite" FontSize="34" FontWeight="Bold" Foreground="{DynamicResource Fg}" HorizontalAlignment="Center" />
+diff --git a/MainWindow.xaml.cs b/MainWindow.xaml.cs
+index 0cdec0f..2863861 100644
+--- a/MainWindow.xaml.cs
++++ b/MainWindow.xaml.cs
+@@ -448,6 +448,50 @@ public partial class MainWindow : Window
+         }
+     }
+ 
++    /* ===================== 拖文件进来打开 ===================== */
++
++    private static bool IsMarkdownish(string path)
++    {
++        var ext = Path.GetExtension(path).ToLowerInvariant();
++        return ext is ".md" or ".markdown" or ".mdown" or ".txt";
++    }
++
++    private void Window_DragOver(object sender, DragEventArgs e)
++    {
++        e.Effects = DragDropEffects.None;
++        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
++        if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths || paths.Length == 0) return;
++        var ok = paths.Any(p => Directory.Exists(p) || (File.Exists(p) && IsMarkdownish(p)));
++        e.Effects = ok ? DragDropEffects.Copy : DragDropEffects.None;
++        e.Handled = true;
++    }
++
++    private async void Window_Drop(object sender, DragEventArgs e)
++    {
++        e.Handled = true;
++        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
++        if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths) return;
++
++        // 拖一个文件夹 = 打开这个文件夹（侧栏切到「文件」）
++        var dir = paths.FirstOrDefault(Directory.Exists);
++        if (dir != null)
++        {
++            LoadFolder(dir);
++            ShowSideMode("files");
++            ApplySidebarVisibility(true);
++            _settings.Save();
++            var first = Directory.EnumerateFiles(dir, "*.md", SearchOption.TopDirectoryOnly)
++                .OrderBy(f => f, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
++            if (first != null) await OpenPathAsync(first);
++            return;
++        }
++
++        foreach (var f in paths.Where(p => File.Exists(p) && IsMarkdownish(p)))
++            await OpenPathAsync(f);
++        if (paths.Any(p => File.Exists(p) && !IsMarkdownish(p)))
++            Toast("只支持拖入 .md / .markdown / .txt 或文件夹");
++    }
++
+     /* ===================== 双链（[[笔记]]）与反向链接 ===================== */
+ 
+     private List<(string Path, string Title, int Line)> _backlinks = new();
+-- 
+2.56.0.windows.4
+

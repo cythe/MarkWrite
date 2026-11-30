@@ -1,0 +1,126 @@
+From bd9e8771888c81a63875100b6f46450573b28d4a Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Fri, 27 Nov 2026 11:35:25 +0800
+Subject: [PATCH 107/111] =?UTF-8?q?fix(editor):=20=E4=B8=AD=E6=96=87?=
+ =?UTF-8?q?=E4=B8=8A=E5=B1=8F=E7=9A=84=E6=92=A4=E9=94=80=E5=B9=B6=E6=88=90?=
+ =?UTF-8?q?=E4=B8=80=E7=BB=84=EF=BC=8CCtrl+Z=20=E4=B8=80=E6=AC=A1=E5=85=A8?=
+ =?UTF-8?q?=E6=92=A4?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+之前主光标（输入法事务）和额外光标（我们补字的事务）分属两个 undo 组，要按两次。
+根因在 prosemirror-history 的分组条件：它比较事务上的 composition 标记，
+输入法事务带 compositionID，我们的事务没有 → 位置又不相邻 → 直接开新组。
+
+改法：
+- main.js 的 dispatchTransaction 里把 tr.getMeta('composition') 记进 multicursor（noteCompositionMeta）；
+- 往额外光标补字时给事务套同一个 composition id，history 就把两笔并进同一组；
+- 用完立刻清掉，避免以后的普通编辑被并进这一组。
+
+实测（真机微软拼音 + SendInput + 两个额外光标）：
+- 上屏「我们」后按一次 Ctrl+Z → 三处同时回到 alpha/beta/gamma（拼音也没有残留）；
+- 再按 Ctrl+Y → 三处同时恢复「我们」；
+- 英文多光标打字仍然一次撤销（回归通过）；sample 6 文件逐字节一致。
+---
+ Resources/editor/app.bundle.js      | 7 +++++++
+ Resources/editor/src/main.js        | 4 +++-
+ Resources/editor/src/multicursor.js | 9 ++++++++-
+ 3 files changed, 18 insertions(+), 2 deletions(-)
+
+diff --git a/Resources/editor/app.bundle.js b/Resources/editor/app.bundle.js
+index 13fa4b7..26c10fa 100644
+--- a/Resources/editor/app.bundle.js
++++ b/Resources/editor/app.bundle.js
+@@ -23053,6 +23053,10 @@
+   init_schema();
+   var mcKey = new PluginKey("multicursor");
+   var composing = null;
++  var lastCompositionMeta = null;
++  function noteCompositionMeta(v) {
++    if (v != null) lastCompositionMeta = v;
++  }
+   var isComposing = () => !!composing;
+   var isOn = (state) => (mcKey.getState(state)?.ranges?.length ?? 0) > 0;
+   var extraRanges = (state) => mcKey.getState(state)?.ranges ?? [];
+@@ -23069,12 +23073,14 @@
+     if (extras.length === 0 || !text2) return false;
+     const targets = extras.slice().sort((a, b) => b.from - a.from);
+     let tr = view2.state.tr;
++    if (lastCompositionMeta != null) tr.setMeta("composition", lastCompositionMeta);
+     for (const t of targets) {
+       if (t.from > tr.doc.content.size) continue;
+       if (t.from !== t.to) tr = tr.delete(t.from, t.to);
+       tr = tr.insertText(text2, t.from);
+     }
+     view2.dispatch(tr);
++    lastCompositionMeta = null;
+     return true;
+   }
+   function mapRanges2(tr, ranges) {
+@@ -24435,6 +24441,7 @@
+     },
+     dispatchTransaction(tr) {
+       const next = view.state.apply(tr);
++      noteCompositionMeta(tr.getMeta("composition"));
+       view.updateState(next);
+       if (tr.docChanged || tr.selectionSet) scheduleSync();
+       if (tr.docChanged && wikiTouchedBy(tr)) post2({ type: "forwardLinks", links: wikiTargets(next.doc) });
+diff --git a/Resources/editor/src/main.js b/Resources/editor/src/main.js
+index dee1e54..e46c4e5 100644
+--- a/Resources/editor/src/main.js
++++ b/Resources/editor/src/main.js
+@@ -22,7 +22,7 @@ import { schema, isTask } from './schema.js';
+ import { parseMarkdown, serializeMarkdown, renderTableHTML, IND } from './md.js';
+ import { installContextMenu, showTablePicker } from './contextmenu.js';
+ import { installWikiAutocomplete, setWikiCandidates } from './wikiauto.js';
+-import { multiCursorPlugin, addCursor, clearCursors, extraRanges, isComposing } from './multicursor.js';
++import { multiCursorPlugin, addCursor, clearCursors, extraRanges, isComposing, noteCompositionMeta } from './multicursor.js';
+ 
+ const editorEl = document.getElementById('editor');
+ const S = {
+@@ -1206,6 +1206,8 @@ const view = new EditorView(editorEl, {
+   },
+   dispatchTransaction(tr) {
+     const next = view.state.apply(tr);
++    // 记下输入法事务的 composition id，后面把上屏文字补到其它光标时要套用它（同一个 undo 组）
++    noteCompositionMeta(tr.getMeta('composition'));
+     view.updateState(next);
+     if (tr.docChanged || tr.selectionSet) scheduleSync();
+     // 双链节点有增删才通知宿主重算正向链接：不要串到每次 change 上，
+diff --git a/Resources/editor/src/multicursor.js b/Resources/editor/src/multicursor.js
+index 7000452..db95a10 100644
+--- a/Resources/editor/src/multicursor.js
++++ b/Resources/editor/src/multicursor.js
+@@ -15,7 +15,12 @@ import { schema } from './schema.js';
+ 
+ export const mcKey = new PluginKey('multicursor');
+ 
+-let composing = null;   // { pos }：composition 开始时的主光标位置
++let composing = null;
++// PM 给输入法事务打的 composition 标记（数字 id）。我们后续补字时套同一个 id，
++// prosemirror-history 才会把两笔事务并进同一个 undo 组，撤销一次就全撤。
++let lastCompositionMeta = null;
++
++export function noteCompositionMeta(v) { if (v != null) lastCompositionMeta = v; }   // { pos }：composition 开始时的主光标位置
+ 
+ export const isComposing = () => !!composing;
+ 
+@@ -42,12 +47,14 @@ export function insertIntoCursors(view, text) {
+   if (extras.length === 0 || !text) return false;
+   const targets = extras.slice().sort((a, b) => b.from - a.from);
+   let tr = view.state.tr;
++  if (lastCompositionMeta != null) tr.setMeta('composition', lastCompositionMeta);
+   for (const t of targets) {
+     if (t.from > tr.doc.content.size) continue;
+     if (t.from !== t.to) tr = tr.delete(t.from, t.to);
+     tr = tr.insertText(text, t.from);
+   }
+   view.dispatch(tr);
++  lastCompositionMeta = null;   // 用完即清，避免以后的普通编辑被并进这一组
+   return true;
+ }
+ 
+-- 
+2.56.0.windows.4
+

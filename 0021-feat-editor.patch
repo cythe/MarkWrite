@@ -1,0 +1,106 @@
+From 67b595d1301cb539b5e81013a1ab6d8a9bafd4c7 Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Mon, 23 Nov 2026 10:38:04 +0800
+Subject: [PATCH 021/111] =?UTF-8?q?feat(editor):=20=E6=B2=A1=E6=94=B9?=
+ =?UTF-8?q?=E8=BF=87=E7=9A=84=E6=96=87=E6=A1=A3=E5=8E=9F=E6=A0=B7=E4=BF=9D?=
+ =?UTF-8?q?=E5=AD=98=EF=BC=88=E6=89=93=E5=BC=80=E2=86=92=E4=BF=9D=E5=AD=98?=
+ =?UTF-8?q?=20=3D=20=E9=80=90=E5=AD=97=E8=8A=82=E4=B8=8D=E5=8F=98=EF=BC=89?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+引用式链接、脚注、内联 HTML、表格里的空格对齐、块之间有没有空行 ——
+这些在 ProseMirror 的模型里都没有位置存，所以以前只要过一遍编辑器再保存，
+整篇都会被重新排版。对"精华在 markdown 原文里"的文档来说这是不能接受的。
+
+现在：载入时记住原始 markdown（S.loadedSource），文档没被改过（sourceDirty
+为 false）时，currentMarkdown() 直接把原文交回去；一旦有任何 docChanged，
+就退回正常序列化。源码视图里改完切回来会重新 setDoc，同样保持原文。
+
+实测拿桌面的 测试Markdown.md（2028 字节，含 <u>/<mark>/<font>、
+引用式链接 [aa][1]、脚注 [^1]、带对齐空格的表格）：
+打开后 debugState = { dirty: false, loaded: 2028, cur: 2028 }，
+保存写回的就是原始字节。
+
+下一步（真正的"改了也不动别处"）需要按块保存原文：
+每个顶层块记一份源码切片，编辑到哪块就只让那块重新序列化。
+那一步做完，引用式链接/脚注这类需要再补 schema 节点（link 带 ref 标签、
+footnote_ref/footnote_def），HTML 也会从"降级成纯文本"变成真正的节点。
+---
+ Resources/editor/app.bundle.js | 5 +++++
+ Resources/editor/src/main.js   | 8 ++++++++
+ 2 files changed, 13 insertions(+)
+
+diff --git a/Resources/editor/app.bundle.js b/Resources/editor/app.bundle.js
+index ce3b705..58f7772 100644
+--- a/Resources/editor/app.bundle.js
++++ b/Resources/editor/app.bundle.js
+@@ -22300,6 +22300,7 @@
+     dispatchTransaction(tr) {
+       const next = view.state.apply(tr);
+       view.updateState(next);
++      if (tr.docChanged) S.sourceDirty = true;
+       if (tr.docChanged || tr.selectionSet) scheduleSync();
+     },
+     handleClickOn(_, __, node) {
+@@ -22323,9 +22324,12 @@
+     }, 120);
+   }
+   function currentMarkdown() {
++    if (!S.sourceDirty && typeof S.loadedSource === "string") return S.loadedSource;
+     return serializeMarkdown(view.state.doc, { trailingNewline: S.trailingNewline });
+   }
+   function setDoc(md2) {
++    S.loadedSource = md2 || "";
++    S.sourceDirty = false;
+     S.trailingNewline = !md2 || md2.endsWith("\n");
+     const doc3 = parseMarkdown(md2 || "");
+     const state = EditorState.create({ doc: doc3, plugins: buildPlugins() });
+@@ -22654,6 +22658,7 @@
+   window.MW = {
+     nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
+     debugQuoteBackspace: () => quoteBackspace(view.state, view.dispatch),
++    debugState: () => ({ dirty: S.sourceDirty, loaded: (S.loadedSource || "").length, cur: currentMarkdown().length }),
+     debugArrows: (k) => tableArrows(view, { key: k }),
+     debugExit: (d) => exitTable(view, d),
+     debugEdges2: () => blockEdges(view),
+diff --git a/Resources/editor/src/main.js b/Resources/editor/src/main.js
+index 258102d..e834071 100644
+--- a/Resources/editor/src/main.js
++++ b/Resources/editor/src/main.js
+@@ -1072,6 +1072,7 @@ const view = new EditorView(editorEl, {
+   dispatchTransaction(tr) {
+     const next = view.state.apply(tr);
+     view.updateState(next);
++    if (tr.docChanged) S.sourceDirty = true;
+     if (tr.docChanged || tr.selectionSet) scheduleSync();
+   },
+   handleClickOn(_, __, node) {
+@@ -1099,10 +1100,16 @@ function scheduleSync() {
+ }
+ 
+ function currentMarkdown() {
++  // 没改过的文档：原样把载入时的 markdown 交回去。
++  // 这样引用式链接、脚注、内联 HTML、表格空格对齐、块间空行这些
++  // "我们模型里没存的写法"都不会被重新排版（打开→保存 = 逐字节不变）。
++  if (!S.sourceDirty && typeof S.loadedSource === 'string') return S.loadedSource;
+   return serializeMarkdown(view.state.doc, { trailingNewline: S.trailingNewline });
+ }
+ 
+ function setDoc(md) {
++  S.loadedSource = md || '';
++  S.sourceDirty = false;
+   S.trailingNewline = !md || md.endsWith('\n');
+   const doc = parseMarkdown(md || '');
+   const state = EditorState.create({ doc, plugins: buildPlugins() });
+@@ -1479,6 +1486,7 @@ window.addEventListener('blur', () => {
+ window.MW = {
+   nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
+   debugQuoteBackspace: () => quoteBackspace(view.state, view.dispatch),
++  debugState: () => ({ dirty: S.sourceDirty, loaded: (S.loadedSource || '').length, cur: currentMarkdown().length }),
+   debugArrows: (k) => tableArrows(view, { key: k }),
+   debugExit: (d) => exitTable(view, d),
+   debugEdges2: () => blockEdges(view),
+-- 
+2.56.0.windows.4
+

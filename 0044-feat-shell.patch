@@ -1,0 +1,339 @@
+From 5addb5f51fbfd8ec1422be5424328d0857f0a3a1 Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Tue, 24 Nov 2026 14:57:29 +0800
+Subject: [PATCH 044/111] =?UTF-8?q?feat(shell):=20=E4=BE=A7=E6=A0=8F?=
+ =?UTF-8?q?=E5=8F=AA=E5=B1=95=E5=BC=80=E5=88=B0=E5=BD=93=E5=89=8D=E6=96=87?=
+ =?UTF-8?q?=E4=BB=B6=E6=89=80=E5=9C=A8=E8=B7=AF=E5=BE=84=EF=BC=9B=E5=BA=95?=
+ =?UTF-8?q?=E9=83=A8=E5=8A=A0=E7=9B=AE=E5=BD=95=E6=A0=8F=EF=BC=88=E6=89=93?=
+ =?UTF-8?q?=E5=BC=80=20/=20=E6=9C=80=E8=BF=91=20/=20=E8=B5=84=E6=BA=90?=
+ =?UTF-8?q?=E7=AE=A1=E7=90=86=E5=99=A8=EF=BC=89?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+展开行为：
+- 之前为了选中文件，用"边递归边展开"的找容器方式，顺手把同级的 sub/ 之类也
+  展开了。改成先用模型算出 树根→文件 的节点链，再只展开这条链上的祖先
+
+侧栏底部小栏（FolderBar）：
+- 显示当前目录名，ToolTip 里是完整路径
+- 点击弹出菜单：打开目录… / 最近使用的目录（最近 10 个，子菜单）/ 在资源管理器中显示
+- 最近目录存进 settings.json 的 RecentFolders，LoadFolder 时自动记录
+- 用 Button 包了一层（自定义模板保持原来的边框样式）：鼠标命中比 Border 可靠，
+  也能被读屏/自动化直接调用；菜单在 Dispatcher 里延后打开，避免同一次点击的
+  抬起事件把弹出菜单立刻关掉
+
+当前文件标识：
+- 树里选中的高亮在窗口未激活时几乎看不见，改成 FileNode.IsActive →
+  文件名加粗 + 强调色，当前编辑的文件一眼能找到
+
+实测：
+- 打开 mdicon/a.md：树只展开 mdicon，side/ sub/ 保持折叠；a.md 加粗高亮
+- 底部显示 "mdicon ⌄"，点击弹出三项菜单（截图核对，菜单是独立 popup 窗口）
+- settings.json 里 RecentFolders 记录了 mdicon
+---
+ MainWindow.xaml         |  48 ++++++++++++++++-
+ MainWindow.xaml.cs      | 117 ++++++++++++++++++++++++++++++++--------
+ Models/DocTab.cs        |  17 +++++-
+ Services/AppSettings.cs |  10 ++++
+ 4 files changed, 167 insertions(+), 25 deletions(-)
+
+diff --git a/MainWindow.xaml b/MainWindow.xaml
+index 6393331..35dff16 100644
+--- a/MainWindow.xaml
++++ b/MainWindow.xaml
+@@ -94,7 +94,20 @@
+         <Path Data="{Binding IconGeometry}" Width="15" Height="15" Stretch="Uniform"
+               Stroke="{DynamicResource FgMuted}" StrokeThickness="1.25" StrokeLineJoin="Round"
+               Fill="Transparent" VerticalAlignment="Center" Margin="0,0,6,0" />
+-        <TextBlock Text="{Binding Name}" FontSize="12.5" Foreground="{DynamicResource Fg}" MouseLeftButtonUp="FileNode_Click" />
++        <TextBlock Text="{Binding Name}" FontSize="12.5" MouseLeftButtonUp="FileNode_Click">
++          <TextBlock.Style>
++            <Style TargetType="TextBlock">
++              <Setter Property="Foreground" Value="{DynamicResource Fg}" />
++              <!-- 当前编辑的文件：加粗 + 强调色，比"选中底色"更容易一眼看到 -->
++              <Style.Triggers>
++                <DataTrigger Binding="{Binding IsActive}" Value="True">
++                  <Setter Property="FontWeight" Value="SemiBold" />
++                  <Setter Property="Foreground" Value="{DynamicResource Accent}" />
++                </DataTrigger>
++              </Style.Triggers>
++            </Style>
++          </TextBlock.Style>
++        </TextBlock>
+       </StackPanel>
+     </HierarchicalDataTemplate>
+ 
+@@ -243,6 +256,7 @@
+             <Grid.RowDefinitions>
+               <RowDefinition Height="Auto" />
+               <RowDefinition Height="*" />
++              <RowDefinition Height="Auto" />
+             </Grid.RowDefinitions>
+ 
+             <Grid Grid.Row="0" Margin="8,8,8,6">
+@@ -273,6 +287,38 @@
+                 <ItemsControl x:Name="LinkList" />
+               </StackPanel>
+             </ScrollViewer>
++
++            <!-- 侧栏底部小栏：当前目录 + 点击弹出目录操作（用 Button 包一层，
++                 鼠标命中比 Border 可靠，也能被读屏/自动化直接调用） -->
++            <Button Grid.Row="2" x:Name="FolderBar" Click="FolderBar_Click" Cursor="Hand"
++                    Background="{DynamicResource SubBg}" BorderThickness="0" Padding="9,5"
++                    HorizontalContentAlignment="Stretch"
++                    ToolTip="打开目录 / 最近使用的目录 / 在资源管理器中显示">
++              <Button.Template>
++                <ControlTemplate TargetType="Button">
++                  <Border Background="{TemplateBinding Background}"
++                          BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0"
++                          Padding="{TemplateBinding Padding}">
++                    <ContentPresenter VerticalAlignment="Center" />
++                  </Border>
++                </ControlTemplate>
++              </Button.Template>
++              <Grid>
++                <Grid.ColumnDefinitions>
++                  <ColumnDefinition Width="Auto" />
++                  <ColumnDefinition Width="*" />
++                  <ColumnDefinition Width="Auto" />
++                </Grid.ColumnDefinitions>
++                <Path Grid.Column="0" Data="M2.5 5.5h5l1.6 1.8h8.4v9.2h-15z" Width="13" Height="13"
++                      Stretch="Uniform" Stroke="{DynamicResource FgMuted}" StrokeThickness="1.25"
++                      StrokeLineJoin="Round" Fill="Transparent" VerticalAlignment="Center" />
++                <TextBlock Grid.Column="1" x:Name="FolderBarText" Text="未打开目录" FontSize="11.5"
++                           Foreground="{DynamicResource FgMuted}" Margin="6,0,0,0"
++                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
++                <TextBlock Grid.Column="2" Text="⌄" FontSize="11" Foreground="{DynamicResource FgMuted}"
++                           VerticalAlignment="Center" Margin="4,0,0,0" />
++              </Grid>
++            </Button>
+           </Grid>
+         </Border>
+ 
+diff --git a/MainWindow.xaml.cs b/MainWindow.xaml.cs
+index a3abb2a..e603f4e 100644
+--- a/MainWindow.xaml.cs
++++ b/MainWindow.xaml.cs
+@@ -1,5 +1,7 @@
+ using System.Collections.ObjectModel;
+ using System.ComponentModel;
++using System.Diagnostics;
++using System.Windows.Threading;
+ using System.IO;
+ using System.Text;
+ using System.Text.Json;
+@@ -29,6 +31,8 @@ public partial class MainWindow : Window
+     private int _loadSeq;
+     private readonly List<string> _pending = new();
+     private string? _folderRoot;
++    // 侧栏里当前高亮的文件节点（换文件时清掉上一个的 IsActive）
++    private FileNode? _activeNode;
+     private List<OutlineItem> _outline = new();
+     private TaskCompletionSource<string>? _contentTcs;
+     private TaskCompletionSource<string>? _exportTcs;
+@@ -1286,52 +1290,119 @@ public partial class MainWindow : Window
+         catch { return false; }
+     }
+ 
+-    /// <summary>在文件树里高亮并展开到指定文件</summary>
++    /// <summary>在文件树里高亮到指定文件，只展开它所在的那条路径（不碰别的分支）</summary>
+     private void SelectFileInTree(string path)
+     {
+         if (FileTree.Items.Count == 0) return;
+         if (FileTree.Items[0] is not FileNode root) return;
+-        var node = FindNode(root, path);
+-        if (node == null) return;
+ 
+-        FileTree.UpdateLayout();
+-        var container = FindContainer(FileTree, node);
+-        if (container == null) return;
+-        container.IsSelected = true;
+-        container.BringIntoView();
++        var chain = FindChain(root, path);
++        if (_activeNode != null) { _activeNode.IsActive = false; _activeNode = null; }
++        if (chain == null || chain.Count == 0) return;
++        _activeNode = chain[chain.Count - 1];
++        _activeNode.IsActive = true;
++
++        ItemsControl parent = FileTree;
++        for (var i = 0; i < chain.Count; i++)
++        {
++            // 展开后子项的容器是延迟生成的，得先让这一层重新布局再取容器
++            (parent as FrameworkElement)?.UpdateLayout();
++            if (parent is ItemsControl ic) ic.ApplyTemplate();
++            if (parent.ItemContainerGenerator.ContainerFromItem(chain[i]) is not TreeViewItem tvi)
++            {
++                MWLOG("SelectFileInTree: 取不到容器 i=" + i + " name=" + chain[i].Name);
++                return;
++            }
++            if (i == chain.Count - 1)
++            {
++                tvi.IsSelected = true;
++                tvi.BringIntoView();
++                return;
++            }
++            if (!tvi.IsExpanded) { tvi.IsExpanded = true; }
++            tvi.UpdateLayout();
++            parent = tvi;
++        }
+     }
+ 
+-    private static FileNode? FindNode(FileNode node, string path)
++    /// <summary>从树根到目标文件的节点链（含两端），找不到返回 null</summary>
++    private static List<FileNode>? FindChain(FileNode node, string path)
+     {
+-        if (!node.IsDir && string.Equals(node.Path, path, StringComparison.OrdinalIgnoreCase)) return node;
++        if (!node.IsDir && string.Equals(node.Path, path, StringComparison.OrdinalIgnoreCase))
++            return new List<FileNode> { node };
+         foreach (var child in node.Children)
+         {
+-            var hit = FindNode(child, path);
+-            if (hit != null) return hit;
++            var sub = FindChain(child, path);
++            if (sub != null) { sub.Insert(0, node); return sub; }
+         }
+         return null;
+     }
+ 
+-    /// <summary>递归找 TreeViewItem 容器，途中把祖先展开</summary>
+-    private static TreeViewItem? FindContainer(ItemsControl parent, object item)
++    /// <summary>侧栏底部小栏：显示当前目录名，点击弹出目录操作</summary>
++    private void UpdateFolderBar()
+     {
+-        foreach (var child in parent.Items)
++        if (FolderBarText == null) return;
++        if (string.IsNullOrEmpty(_folderRoot))
+         {
+-            if (parent.ItemContainerGenerator.ContainerFromItem(child) is not TreeViewItem tvi) continue;
+-            if (Equals(child, item)) return tvi;
+-            if (tvi.Items.Count == 0) continue;
+-            tvi.IsExpanded = true;
+-            tvi.UpdateLayout();
+-            var hit = FindContainer(tvi, item);
+-            if (hit != null) return hit;
++            FolderBarText.Text = "未打开目录";
++            FolderBar.ToolTip = "点击：打开目录 / 最近使用的目录";
++            return;
+         }
+-        return null;
++        var name = System.IO.Path.GetFileName(_folderRoot!.TrimEnd('\\', '/'));
++        FolderBarText.Text = string.IsNullOrEmpty(name) ? _folderRoot! : name;
++        FolderBar.ToolTip = _folderRoot + "\n点击：打开目录 / 最近使用的目录 / 在资源管理器中显示";
++    }
++
++    private void FolderBar_Click(object sender, RoutedEventArgs e)
++    {
++        var cm = new ContextMenu
++        {
++            PlacementTarget = FolderBar,
++            Placement = PlacementMode.Top,
++            Style = (Style)FindResource("MenuStyle"),
++        };
++
++        cm.Items.Add(MI("打开目录…", null, () => OpenFolder_Click(this, new RoutedEventArgs())));
++
++        var recents = _settings.RecentFolders.Where(Directory.Exists).Take(10).ToList();
++        if (recents.Count > 0)
++        {
++            var items = recents.Select(p => (object)MI(
++                    System.IO.Path.GetFileName(p.TrimEnd('\\', '/')) + "    " + p,
++                    null,
++                    () => { LoadFolder(p); ShowSideMode("files"); _settings.Save(); }))
++                .ToArray();
++            cm.Items.Add(Group("最近使用的目录", items));
++        }
++
++        var show = MI("在资源管理器中显示", null, () =>
++        {
++            var target = _folderRoot;
++            if (string.IsNullOrEmpty(target) || !Directory.Exists(target))
++            {
++                var file = _current?.FilePath;
++                target = file != null ? System.IO.Path.GetDirectoryName(file) : null;
++            }
++            if (string.IsNullOrEmpty(target) || !Directory.Exists(target)) { Toast("还没有可显示的目录"); return; }
++            try { Process.Start(new ProcessStartInfo("explorer.exe", "\"" + target + "\"") { UseShellExecute = true }); }
++            catch (Exception ex) { Toast("打开资源管理器失败：" + ex.Message); }
++        });
++        show.IsEnabled = !string.IsNullOrEmpty(_folderRoot) || _current?.FilePath != null;
++        cm.Items.Add(show);
++
++        Dispatcher.BeginInvoke(new Action(() =>
++        {
++            try { cm.IsOpen = true; }
++            catch (Exception ex) { Toast("打开目录菜单失败：" + ex.Message); }
++        }), DispatcherPriority.Background);
+     }
+ 
+     private void LoadFolder(string root)
+     {
+         _folderRoot = root;
+         _settings.LastFolder = root;
++        _settings.PushRecentFolder(root);
++        UpdateFolderBar();
+         var node = new FileNode { Name = Path.GetFileName(root.TrimEnd('\\', '/')), Path = root, IsDir = true, IsExpanded = true };
+         FillNode(node, 0);
+         FileTree.ItemsSource = new[] { node };
+diff --git a/Models/DocTab.cs b/Models/DocTab.cs
+index e057e4d..108a606 100644
+--- a/Models/DocTab.cs
++++ b/Models/DocTab.cs
+@@ -31,7 +31,7 @@ public class DocTab : INotifyPropertyChanged
+     private void Raise(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+ }
+ 
+-public class FileNode
++public class FileNode : INotifyPropertyChanged
+ {
+     public string Name { get; set; } = "";
+     public string? Path { get; set; }
+@@ -79,4 +79,19 @@ public class FileNode
+         ext != null && FileIcons.TryGetValue(ext, out var g) ? g : DefaultFileIcon;
+ 
+     public List<FileNode> Children { get; } = new();
++
++    bool _isActive;
++    /// <summary>当前编辑的就是这个文件（树里加粗、换强调色显示）</summary>
++    public bool IsActive
++    {
++        get => _isActive;
++        set
++        {
++            if (_isActive == value) return;
++            _isActive = value;
++            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsActive)));
++        }
++    }
++
++    public event PropertyChangedEventHandler? PropertyChanged;
+ }
+diff --git a/Services/AppSettings.cs b/Services/AppSettings.cs
+index 5d6a999..0090003 100644
+--- a/Services/AppSettings.cs
++++ b/Services/AppSettings.cs
+@@ -22,6 +22,8 @@ public class AppSettings
+     public double? WindowTop { get; set; }
+     public bool WindowMaximized { get; set; }
+     public List<string> RecentFiles { get; set; } = new();
++    /// <summary>最近打开过的目录（侧栏底部小栏里的"最近使用的目录"）</summary>
++    public List<string> RecentFolders { get; set; } = new();
+ 
+     private static string Dir => Path.Combine(
+         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MarkWrite");
+@@ -58,4 +60,12 @@ public class AppSettings
+         RecentFiles.Insert(0, path);
+         if (RecentFiles.Count > 12) RecentFiles = RecentFiles.Take(12).ToList();
+     }
++
++    public void PushRecentFolder(string path)
++    {
++        if (string.IsNullOrWhiteSpace(path)) return;
++        RecentFolders.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
++        RecentFolders.Insert(0, path);
++        if (RecentFolders.Count > 10) RecentFolders = RecentFolders.Take(10).ToList();
++    }
+ }
+-- 
+2.56.0.windows.4
+

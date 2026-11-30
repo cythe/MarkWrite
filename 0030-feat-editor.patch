@@ -1,0 +1,346 @@
+From c61f1aa9c4de1055444208bb38beda2dd2337dd1 Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Mon, 23 Nov 2026 14:24:43 +0800
+Subject: [PATCH 030/111] =?UTF-8?q?feat(editor):=20=E5=8F=B3=E9=94=AE?=
+ =?UTF-8?q?=E8=8F=9C=E5=8D=95"=E6=8F=92=E5=85=A5=20=E2=86=92=20=E8=A1=A8?=
+ =?UTF-8?q?=E6=A0=BC"=E6=94=B9=E6=88=90=E5=85=88=E9=80=89=E8=A1=8C?=
+ =?UTF-8?q?=E5=88=97=E6=95=B0?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+点"插入 → 表格"不再直接塞 3×3，而是在二级菜单位置弹一个 8×8 的格子选择面板：
+
+- 悬停实时高亮到 N 行 × M 列，上方文字同步显示"4 行 × 5 列"
+- 每个格子 title 是"N 行 × M 列"
+- 点格子直接插入对应大小的表格（第一行是表头，列名"列1/列2…"）
+- 面板颜色用 --panel/--line/--accent-soft，跟主题一致
+
+实现上给级联项加了 keepOpen 标记：普通项点完就关菜单，
+表格这种要接着弹自己面板的先不关，面板选完再统一关闭。
+
+实测：真机右键 → 插入 → 表格，面板出现；悬停 3 行 4 列时高亮 12 格、
+提示文字"3 行 × 4 列"；点击后面板与菜单都关闭，文档里出现
+rows=3 / cols=4 的 table 节点。截图核对了 4×5 的悬停态。
+---
+ Resources/editor/app.bundle.js      | 55 ++++++++++++++++++++++++++--
+ Resources/editor/src/contextmenu.js | 57 ++++++++++++++++++++++++++++-
+ Resources/editor/styles.css         | 29 +++++++++++++++
+ tests/ctx-table.mjs                 | 51 ++++++++++++++++++++++++++
+ tests/shot-table-picker.mjs         | 33 +++++++++++++++++
+ 5 files changed, 220 insertions(+), 5 deletions(-)
+ create mode 100644 tests/ctx-table.mjs
+ create mode 100644 tests/shot-table-picker.mjs
+
+diff --git a/Resources/editor/app.bundle.js b/Resources/editor/app.bundle.js
+index 2834f9f..6b8c28c 100644
+--- a/Resources/editor/app.bundle.js
++++ b/Resources/editor/app.bundle.js
+@@ -22089,6 +22089,46 @@
+     }
+     return schema2.nodes.table.create({ aligns: [] }, rowNodes);
+   }
++  var TABLE_GRID_MAX = 8;
++  function openTablePicker(view2, closeAll) {
++    const panel = mk("div", "cm-table-picker");
++    const label = mk("div", "cm-table-label", "\u63D2\u5165\u8868\u683C");
++    const hint = mk("div", "cm-table-hint", "\u9009\u62E9\u884C\u5217\u6570");
++    const grid = mk("div", "cm-table-grid");
++    const cells = [];
++    for (let r = 1; r <= TABLE_GRID_MAX; r++) {
++      for (let c = 1; c <= TABLE_GRID_MAX; c++) {
++        const cell = mk("div", "cm-table-cell");
++        cell.dataset.r = String(r);
++        cell.dataset.c = String(c);
++        cell.title = r + " \u884C \xD7 " + c + " \u5217";
++        cell.addEventListener("mouseenter", () => paint(r, c));
++        cell.addEventListener("mousedown", (e) => {
++          e.preventDefault();
++          e.stopPropagation();
++        });
++        cell.addEventListener("click", (e) => {
++          e.preventDefault();
++          e.stopPropagation();
++          closeAll();
++          insertBlock(view2, makeTable(r, c));
++        });
++        grid.appendChild(cell);
++        cells.push(cell);
++      }
++    }
++    const paint = (rows, cols) => {
++      for (const cell of cells) {
++        const r = +cell.dataset.r;
++        const c = +cell.dataset.c;
++        cell.classList.toggle("on", r <= rows && c <= cols);
++      }
++      hint.textContent = rows + " \u884C \xD7 " + cols + " \u5217";
++    };
++    panel.append(label, hint, grid);
++    grid.addEventListener("mouseleave", () => paint(0, 0));
++    return panel;
++  }
+   function insertBlock(view2, node) {
+     const { state } = view2;
+     const { $from } = state.selection;
+@@ -22152,7 +22192,7 @@
+         row.addEventListener("click", (e) => {
+           e.preventDefault();
+           e.stopPropagation();
+-          close2();
++          if (!it.keepOpen) close2();
+           it.run();
+         });
+         panel.appendChild(row);
+@@ -22162,6 +22202,15 @@
+       submenu = panel;
+     };
+     const sep = () => mk("div", "cm-sep");
++    const openTablePickerInline = (v) => {
++      if (!submenu) return;
++      const panel = openTablePicker(v, close2);
++      const r = submenu.getBoundingClientRect();
++      submenu.remove();
++      submenu = null;
++      place(panel, r.left, r.top);
++      submenu = panel;
++    };
+     const build = () => {
+       const box = mk("div", "cm");
+       box.addEventListener("contextmenu", (e) => e.preventDefault());
+@@ -22289,8 +22338,8 @@
+           { label: "\u6C34\u5E73\u5206\u5272\u7EBF", run: () => {
+             insertBlock(view2, schema2.nodes.horizontal_rule.create());
+           } },
+-          { label: "\u8868\u683C", run: () => {
+-            insertBlock(view2, makeTable(3, 3));
++          { label: "\u8868\u683C", keepOpen: true, run: () => {
++            openTablePickerInline(view2);
+           } },
+           { label: "\u4EE3\u7801\u5757", run: () => {
+             insertBlock(view2, schema2.nodes.code_block.create({ params: "" }));
+diff --git a/Resources/editor/src/contextmenu.js b/Resources/editor/src/contextmenu.js
+index c2ecbb3..d067c95 100644
+--- a/Resources/editor/src/contextmenu.js
++++ b/Resources/editor/src/contextmenu.js
+@@ -103,6 +103,46 @@ function makeTable(rows, cols) {
+   return schema.nodes.table.create({ aligns: [] }, rowNodes);
+ }
+ 
++
++/* ---------- 插入表格：选行列数的网格 ---------- */
++const TABLE_GRID_MAX = 8;
++function openTablePicker(view, closeAll) {
++  const panel = mk('div', 'cm-table-picker');
++  const label = mk('div', 'cm-table-label', '插入表格');
++  const hint = mk('div', 'cm-table-hint', '选择行列数');
++  const grid = mk('div', 'cm-table-grid');
++  const cells = [];
++  for (let r = 1; r <= TABLE_GRID_MAX; r++) {
++    for (let c = 1; c <= TABLE_GRID_MAX; c++) {
++      const cell = mk('div', 'cm-table-cell');
++      cell.dataset.r = String(r);
++      cell.dataset.c = String(c);
++      cell.title = r + ' 行 × ' + c + ' 列';
++      cell.addEventListener('mouseenter', () => paint(r, c));
++      cell.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
++      cell.addEventListener('click', (e) => {
++        e.preventDefault();
++        e.stopPropagation();
++        closeAll();
++        insertBlock(view, makeTable(r, c));
++      });
++      grid.appendChild(cell);
++      cells.push(cell);
++    }
++  }
++  const paint = (rows, cols) => {
++    for (const cell of cells) {
++      const r = +cell.dataset.r;
++      const c = +cell.dataset.c;
++      cell.classList.toggle('on', r <= rows && c <= cols);
++    }
++    hint.textContent = rows + ' 行 × ' + cols + ' 列';
++  };
++  panel.append(label, hint, grid);
++  grid.addEventListener('mouseleave', () => paint(0, 0));
++  return panel;
++}
++
+ function insertBlock(view, node) {
+   const { state } = view;
+   const { $from } = state.selection;
+@@ -162,7 +202,8 @@ export function installContextMenu(view) {
+       row.addEventListener('click', (e) => {
+         e.preventDefault();
+         e.stopPropagation();
+-        close();
++        // keepOpen：这个动作要接着弹自己的界面（比如插入表格的行列选择）
++        if (!it.keepOpen) close();
+         it.run();
+       });
+       panel.appendChild(row);
+@@ -174,6 +215,18 @@ export function installContextMenu(view) {
+ 
+   const sep = () => mk('div', 'cm-sep');
+ 
++  // 插入表格：先把二级菜单换成行列选择网格
++  const openTablePickerInline = (v) => {
++    if (!submenu) return;
++    const panel = openTablePicker(v, close);
++    const r = submenu.getBoundingClientRect();
++    submenu.remove();
++    submenu = null;
++    place(panel, r.left, r.top);
++    submenu = panel;
++    // 选完面板自己会 close()，这里把它挂到 submenu 上只是复用关闭逻辑
++  };
++
+   const build = () => {
+     const box = mk('div', 'cm');
+     box.addEventListener('contextmenu', (e) => e.preventDefault());
+@@ -255,7 +308,7 @@ export function installContextMenu(view) {
+       openSubmenu(insertRow, [
+         { label: '图像', run: () => { post({ type: 'pickImage' }); } },
+         { label: '水平分割线', run: () => { insertBlock(view, schema.nodes.horizontal_rule.create()); } },
+-        { label: '表格', run: () => { insertBlock(view, makeTable(3, 3)); } },
++        { label: '表格', keepOpen: true, run: () => { openTablePickerInline(view); } },
+         { label: '代码块', run: () => { insertBlock(view, schema.nodes.code_block.create({ params: '' })); } },
+         { label: '公式块', run: () => { insertBlock(view, schema.nodes.math_block.create({ text: 'E = mc^2' })); } },
+         { label: '双链 [[笔记]]', run: () => {
+diff --git a/Resources/editor/styles.css b/Resources/editor/styles.css
+index 896b51a..4c373ea 100644
+--- a/Resources/editor/styles.css
++++ b/Resources/editor/styles.css
+@@ -635,3 +635,32 @@ html[data-theme="night"] { color-scheme: dark; }
+   color: var(--fg);
+   outline: none;
+ }
++
++/* ---------- 插入表格：行列选择网格 ---------- */
++.cm-table-picker {
++  position: fixed;
++  z-index: 202;
++  padding: 8px;
++  border-radius: 9px;
++  border: 1px solid var(--line);
++  background: var(--panel);
++  box-shadow: 0 12px 30px rgba(0, 0, 0, .22);
++}
++.cm-table-label { font-size: 12px; color: var(--fg-muted); margin-bottom: 2px; }
++.cm-table-hint { font-size: 12.5px; color: var(--fg); margin-bottom: 6px; font-weight: 600; }
++.cm-table-grid {
++  display: grid;
++  grid-template-columns: repeat(8, 18px);
++  grid-auto-rows: 18px;
++  gap: 3px;
++}
++.cm-table-cell {
++  border-radius: 3px;
++  border: 1px solid var(--line);
++  background: var(--sub);
++  cursor: pointer;
++}
++.cm-table-cell.on {
++  background: var(--accent-soft);
++  border-color: var(--accent);
++}
+diff --git a/tests/ctx-table.mjs b/tests/ctx-table.mjs
+new file mode 100644
+index 0000000..940ef38
+--- /dev/null
++++ b/tests/ctx-table.mjs
+@@ -0,0 +1,51 @@
++import WebSocket from 'ws';
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
++const list = await (await fetch('http://127.0.0.1:9241/json/list')).json();
++const page = (list || []).find((t) => /app\.local/.test(t.url || ''));
++const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false });
++await new Promise((r) => ws.on('open', r));
++let seq = 0; const pending = new Map();
++ws.on('message', (b) => { const m = JSON.parse(b.toString()); if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.reject(new Error(JSON.stringify(m.error))) : p.resolve(m.result); } });
++const send = (method, params = {}) => new Promise((resolve, reject) => { const id = ++seq; pending.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params })); });
++const ev = async (expr) => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails.exception)); return r.result.value; };
++
++const out = await ev(`(async () => {
++  const v = window.MW.view();
++  const TS = window.MW.pm.TextSelection;
++  v.dispatch(v.state.tr.setSelection(TS.near(v.state.doc.resolve(3))));
++  v.focus();
++  const p = document.querySelectorAll('#editor p')[0];
++  const r = p.getBoundingClientRect();
++  p.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 20, clientY: r.top + 8 }));
++  const cm = document.querySelector('.cm');
++  const it = [...cm.querySelectorAll('.cm-item')].find(x => x.textContent.indexOf('插入') >= 0);
++  it.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
++  await new Promise(r2 => setTimeout(r2, 80));
++  const tableItem = [...document.querySelectorAll('.cm-sub-item')].find(x => x.textContent === '表格');
++  tableItem.click();
++  await new Promise(r2 => setTimeout(r2, 150));
++  const picker = document.querySelector('.cm-table-picker');
++  const cells = picker ? [...picker.querySelectorAll('.cm-table-cell')] : [];
++  // 悬停到 3 行 4 列
++  const target = cells.find(c => c.dataset.r === '3' && c.dataset.c === '4');
++  target.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
++  await new Promise(r2 => setTimeout(r2, 60));
++  const onCount = cells.filter(c => c.classList.contains('on')).length;
++  const hint = picker.querySelector('.cm-table-hint').textContent;
++  target.click();
++  await new Promise(r2 => setTimeout(r2, 250));
++  const kinds = [];
++  v.state.doc.forEach(n => kinds.push(n.type.name));
++  const t = v.state.doc.child(v.state.doc.childCount - 1);
++  return {
++    hasPicker: !!picker,
++    hint,
++    onCount,
++    kinds,
++    tableRows: t.type.name === 'table' ? t.childCount : -1,
++    tableCols: t.type.name === 'table' ? t.firstChild.childCount : -1,
++    closed: !document.querySelector('.cm') && !document.querySelector('.cm-table-picker'),
++  };
++})()`);
++console.log(JSON.stringify(out));
++ws.close();
+diff --git a/tests/shot-table-picker.mjs b/tests/shot-table-picker.mjs
+new file mode 100644
+index 0000000..e2c235d
+--- /dev/null
++++ b/tests/shot-table-picker.mjs
+@@ -0,0 +1,33 @@
++import { execSync } from 'node:child_process';
++import WebSocket from 'ws';
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
++const list = await (await fetch('http://127.0.0.1:9241/json/list')).json();
++const page = (list || []).find((t) => /app\.local/.test(t.url || ''));
++const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false });
++await new Promise((r) => ws.on('open', r));
++let seq = 0; const pending = new Map();
++ws.on('message', (b) => { const m = JSON.parse(b.toString()); if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.reject(new Error(JSON.stringify(m.error))) : p.resolve(m.result); } });
++const send = (method, params = {}) => new Promise((resolve, reject) => { const id = ++seq; pending.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params })); });
++const ev = async (expr) => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails.exception)); return r.result.value; };
++await ev(`(async () => {
++  const v = window.MW.view();
++  const p = document.querySelectorAll('#editor p')[0];
++  const r = p.getBoundingClientRect();
++  p.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 20, clientY: r.top + 8 }));
++  const cm = document.querySelector('.cm');
++  const it = [...cm.querySelectorAll('.cm-item')].find(x => x.textContent.indexOf('插入') >= 0);
++  it.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
++  await new Promise(r2 => setTimeout(r2, 80));
++  [...document.querySelectorAll('.cm-sub-item')].find(x => x.textContent === '表格').click();
++  await new Promise(r2 => setTimeout(r2, 150));
++  const cells = [...document.querySelectorAll('.cm-table-cell')];
++  const t = cells.find(c => c.dataset.r === '4' && c.dataset.c === '5');
++  if (t) t.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
++  return 1;
++})()`);
++await sleep(300);
++const shot = await send('Page.captureScreenshot', { format: 'png' });
++const fs = await import('node:fs');
++fs.writeFileSync('<tmp>/n-tablepicker.png', Buffer.from(shot.data, 'base64'));
++console.log('saved');
++ws.close();
+-- 
+2.56.0.windows.4
+

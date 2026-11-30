@@ -1,0 +1,241 @@
+From 2e57f3c5af57ced9959be257b5b2972b0439e1fc Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Fri, 20 Nov 2026 18:35:46 +0800
+Subject: [PATCH 015/111] =?UTF-8?q?feat(editor):=20=E5=85=89=E6=A0=87?=
+ =?UTF-8?q?=E8=BF=9B=E5=85=A5=E6=A0=BC=E5=BC=8F=E6=96=87=E5=AD=97=E6=97=B6?=
+ =?UTF-8?q?=E6=98=BE=E7=A4=BA=20markdown=20=E6=A0=87=E8=AE=B0=EF=BC=9B?=
+ =?UTF-8?q?=E4=BF=AE=E5=88=87=E6=8D=A2=E5=AD=97=E4=BD=93=E6=97=A0=E6=95=88?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+1. 正文里的粗体/斜体/删除线/行内代码/链接，光标进去时会把标记显示出来
+   （**粗体** / *斜体* / ~~删除线~~ / `行内代码` / [链接](url)），
+   纯装饰，不动文档：markSrcPlugin 在命中的 mark 两端各挂一个
+   contenteditable=false 的 .mark-src 小 span，样式取 --fg-muted、透明度 .55。
+   只处理光标所在的那个 textblock，code_block 跳过。
+
+2. 字体切换没反应：宿主选"默认（跟随主题）"时发的是 bookFont=null，
+   而 applyPrefs 里是 if (m.bookFont) 才设置内联 CSS 变量 ——
+   null 时什么都不做，变量还停在上一款字体上。现在按"有值就设、空就删"
+   处理（removeProperty），正文字体和代码字体都是。
+
+验证：真机把光标依次放进 try-now 的粗体/斜体/删除线/行内代码/链接，
+DOM 里分别出现 ** * ~~ ` [ 和 ](https://example.com) 的 .mark-src；
+sample 6 个文件 node 与真机逐字节一致（装饰不进文档）。
+---
+ Resources/editor/app.bundle.js | 63 +++++++++++++++++++++++++++-
+ Resources/editor/src/main.js   | 75 ++++++++++++++++++++++++++++++++--
+ Resources/editor/styles.css    | 11 +++++
+ 3 files changed, 144 insertions(+), 5 deletions(-)
+
+diff --git a/Resources/editor/app.bundle.js b/Resources/editor/app.bundle.js
+index e8b7874..456fa53 100644
+--- a/Resources/editor/app.bundle.js
++++ b/Resources/editor/app.bundle.js
+@@ -21393,6 +21393,7 @@
+       history(),
+       taskClick,
+       headingBadge,
++      markSrcPlugin(),
+       tableArrowsPlugin,
+       tableEditing()
+     ];
+@@ -21828,8 +21829,14 @@
+     if (darkCss) darkCss.disabled = !wantDark;
+     if (m.fontSize) root.style.setProperty("--font-size", m.fontSize + "px");
+     if (m.pageWidth) root.style.setProperty("--page-width", m.pageWidth + "px");
+-    if (m.bookFont) root.style.setProperty("--font-body", `"${m.bookFont}", "Microsoft YaHei", sans-serif`);
+-    if (m.codeFont) root.style.setProperty("--font-mono", `"${m.codeFont}", Consolas, monospace`);
++    if (m.bookFont !== void 0) {
++      if (m.bookFont) root.style.setProperty("--font-body", `"${m.bookFont}", "Microsoft YaHei", sans-serif`);
++      else root.style.removeProperty("--font-body");
++    }
++    if (m.codeFont !== void 0) {
++      if (m.codeFont) root.style.setProperty("--font-mono", `"${m.codeFont}", Consolas, monospace`);
++      else root.style.removeProperty("--font-mono");
++    }
+   }
+   var sourceEl = null;
+   function ensureSourceEl() {
+@@ -21971,6 +21978,58 @@
+       return r;
+     };
+   }
++  var MARK_SYNTAX = {
++    strong: ["**", "**"],
++    em: ["*", "*"],
++    code: ["`", "`"],
++    strike: ["~~", "~~"]
++  };
++  function markSrcSpan(text2) {
++    const el = document.createElement("span");
++    el.className = "mark-src";
++    el.textContent = text2;
++    el.setAttribute("contenteditable", "false");
++    return el;
++  }
++  function markSrcPlugin() {
++    return new Plugin({
++      props: {
++        decorations(state) {
++          const sel = state.selection;
++          const $from = sel.$from;
++          if (!$from.parent.isTextblock || $from.parent.type.name === "code_block") return null;
++          const start = $from.start();
++          const runs = [];
++          $from.parent.forEach((child, offset) => {
++            if (!child.isText) return;
++            const from2 = start + offset;
++            const to = from2 + child.nodeSize;
++            for (const m of child.marks) {
++              const key = m.type.name + ":" + JSON.stringify(m.attrs || {});
++              const prev = runs.find((r) => r.key === key && r.to === from2);
++              if (prev) prev.to = to;
++              else runs.push({ key, mark: m, from: from2, to });
++            }
++          });
++          if (!runs.length) return null;
++          const decos = [];
++          for (const r of runs) {
++            if (sel.from > r.to || sel.to < r.from) continue;
++            const syn = MARK_SYNTAX[r.mark.type.name];
++            if (syn) {
++              decos.push(Decoration.widget(r.from, markSrcSpan(syn[0]), { side: -1 }));
++              decos.push(Decoration.widget(r.to, markSrcSpan(syn[1]), { side: 1 }));
++            } else if (r.mark.type.name === "link") {
++              decos.push(Decoration.widget(r.from, markSrcSpan("["), { side: -1 }));
++              const href = r.mark.attrs.href || "";
++              decos.push(Decoration.widget(r.to, markSrcSpan("](" + href + ")"), { side: 1 }));
++            }
++          }
++          return decos.length ? DecorationSet.create(state.doc, decos) : null;
++        }
++      }
++    });
++  }
+   var INLINE_MARKS = [
+     { type: "strong", re: /\*\*(?=\S)([^\n]+?\S)\*\*/g, open: 2 },
+     { type: "strike", re: /~~(?=\S)([^\n]+?\S)~~/g, open: 2 },
+diff --git a/Resources/editor/src/main.js b/Resources/editor/src/main.js
+index 2472386..58a63c6 100644
+--- a/Resources/editor/src/main.js
++++ b/Resources/editor/src/main.js
+@@ -269,7 +269,7 @@ function buildPlugins() {
+     },
+   });
+ 
+-  return [rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge,
++  return [rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge, markSrcPlugin(),
+     tableArrowsPlugin, tableEditing()];
+ }
+ 
+@@ -728,8 +728,16 @@ function applyPrefs(m) {
+   if (darkCss) darkCss.disabled = !wantDark;
+   if (m.fontSize) root.style.setProperty('--font-size', m.fontSize + 'px');
+   if (m.pageWidth) root.style.setProperty('--page-width', m.pageWidth + 'px');
+-  if (m.bookFont) root.style.setProperty('--font-body', `"${m.bookFont}", "Microsoft YaHei", sans-serif`);
+-  if (m.codeFont) root.style.setProperty('--font-mono', `"${m.codeFont}", Consolas, monospace`);
++  // 选"默认（跟随主题）"时宿主发的是 null，必须把内联变量清掉，
++  // 否则 CSS 变量还停在上一款字体上（"切换字体无反应"就是这个）
++  if (m.bookFont !== undefined) {
++    if (m.bookFont) root.style.setProperty('--font-body', `"${m.bookFont}", "Microsoft YaHei", sans-serif`);
++    else root.style.removeProperty('--font-body');
++  }
++  if (m.codeFont !== undefined) {
++    if (m.codeFont) root.style.setProperty('--font-mono', `"${m.codeFont}", Consolas, monospace`);
++    else root.style.removeProperty('--font-mono');
++  }
+ }
+ 
+ /* ---------------- 源码视图 ----------------
+@@ -889,6 +897,67 @@ window.addEventListener('scroll', () => {
+     };
+   }
+ 
++/* ---------------- 光标进入格式文字时显示 markdown 标记 ----------------
++   装饰而已，不动文档：光标落在带 mark 的文字上（或紧挨着）时，
++   在两端各挂一个不可编辑的小 span，显示 ** * ` ~~ 和链接的 [](url)。
++   这样一眼能看出这块是粗体还是斜体，也方便知道该删什么。 */
++const MARK_SYNTAX = {
++  strong: ['**', '**'],
++  em: ['*', '*'],
++  code: ['`', '`'],
++  strike: ['~~', '~~'],
++};
++
++function markSrcSpan(text) {
++  const el = document.createElement('span');
++  el.className = 'mark-src';
++  el.textContent = text;
++  el.setAttribute('contenteditable', 'false');
++  return el;
++}
++
++function markSrcPlugin() {
++  return new Plugin({
++    props: {
++      decorations(state) {
++        const sel = state.selection;
++        const $from = sel.$from;
++        if (!$from.parent.isTextblock || $from.parent.type.name === 'code_block') return null;
++        const start = $from.start();
++        const runs = [];
++        $from.parent.forEach((child, offset) => {
++          if (!child.isText) return;
++          const from = start + offset;
++          const to = from + child.nodeSize;
++          for (const m of child.marks) {
++            const key = m.type.name + ':' + JSON.stringify(m.attrs || {});
++            const prev = runs.find((r) => r.key === key && r.to === from);
++            if (prev) prev.to = to;
++            else runs.push({ key, mark: m, from, to });
++          }
++        });
++        if (!runs.length) return null;
++
++        const decos = [];
++        for (const r of runs) {
++          // 只在光标落在这段格式里（或正好贴着边界）时露出来
++          if (sel.from > r.to || sel.to < r.from) continue;
++          const syn = MARK_SYNTAX[r.mark.type.name];
++          if (syn) {
++            decos.push(Decoration.widget(r.from, markSrcSpan(syn[0]), { side: -1 }));
++            decos.push(Decoration.widget(r.to, markSrcSpan(syn[1]), { side: 1 }));
++          } else if (r.mark.type.name === 'link') {
++            decos.push(Decoration.widget(r.from, markSrcSpan('['), { side: -1 }));
++            const href = r.mark.attrs.href || '';
++            decos.push(Decoration.widget(r.to, markSrcSpan('](' + href + ')'), { side: 1 }));
++          }
++        }
++        return decos.length ? DecorationSet.create(state.doc, decos) : null;
++      },
++    },
++  });
++}
++
+ /* ---------------- 补标记：先写内容、再回头在两端补 ** * ` ~~ ----------------
+    输入规则只在"收尾标记刚打完、紧贴光标"的那一刻命中。
+    先写"粗"再回头补 ** 的时候，两个标记是分两次、在两端打的，
+diff --git a/Resources/editor/styles.css b/Resources/editor/styles.css
+index 730ed4e..a9523ed 100644
+--- a/Resources/editor/styles.css
++++ b/Resources/editor/styles.css
+@@ -391,3 +391,14 @@ html[data-theme="night"] { color-scheme: dark; }
+   color: var(--fg-muted);
+   padding: 2px 0 4px;
+ }
++
++/* 光标进入带格式的文字时露出的 markdown 标记（纯装饰，不可编辑） */
++#editor .mark-src {
++  color: var(--fg-muted);
++  opacity: .55;
++  font-weight: 400;
++  font-style: normal;
++  text-decoration: none;
++  font-size: .92em;
++  user-select: none;
++}
+-- 
+2.56.0.windows.4
+

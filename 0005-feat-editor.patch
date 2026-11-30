@@ -1,0 +1,671 @@
+From da2fb54f62d8b41b91f9dc1178b62b0f29f8fef9 Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Fri, 20 Nov 2026 16:06:47 +0800
+Subject: [PATCH 005/111] =?UTF-8?q?feat(editor):=20=E6=BA=90=E7=A0=81?=
+ =?UTF-8?q?=E8=A7=86=E5=9B=BE=E3=80=81=E5=9B=9B=E5=A5=97=E4=B8=BB=E9=A2=98?=
+ =?UTF-8?q?=E5=AF=B9=E9=BD=90=E5=AE=BF=E4=B8=BB=E9=85=8D=E8=89=B2=E3=80=81?=
+ =?UTF-8?q?=E8=A1=A8=E6=A0=BC=E6=B8=B2=E6=9F=93=E6=88=90=E7=9C=9F=E8=A1=A8?=
+ =?UTF-8?q?=E6=A0=BC?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+用户报的三件事：
+
+1. 编辑区外面那个框：不是我们画的，是 Chrome 给获得焦点的 contenteditable 画的
+   1px focus 框。把 .ProseMirror:focus 的 outline 关掉就没了。
+2. 背景和主题不统一：页面底色原来写死 #f7f7f8，而外层窗口用宿主主题色，于是正文区
+   像套了一个不同颜色的框。现在 body 底色直接用宿主给的 Bg，四套主题
+   （github/night/paper/solarized）按 Services/ThemePalette.cs 的实际颜色落成 CSS 变量，
+   字号、页宽、正文字体、代码字体也跟 setPrefs 走。
+3. 表格显示不对：table_raw 节点里存的是原文，之前按等宽文本渲染。现在用 markdown-it
+   把原文渲染成真表格（表头底色、单元格边框），原文仍原样保存，往返不受影响。
+
+顺手把源码视图做了：toggleSource / Ctrl+/ 在所见即所得和等宽源码之间切换，进源码时
+灌入当前 markdown、切回时重新解析，两边以文本为交接点；切换按滚动比例保住阅读位置。
+宿主收到 mode 消息更新按钮状态。
+
+验证：真机四套主题截图核对（夜间深色底/浅字、代码块同步变色）；源码往返（进/出各一次）
+markdown 逐字节一致；sample 6 个文件仍逐字节一致；Release 0 警告 0 错误。
+---
+ README.md                      |   8 +-
+ Resources/editor/app.bundle.js |  88 ++++++++++++++++--
+ Resources/editor/src/main.js   |  97 ++++++++++++++++++--
+ Resources/editor/src/md.js     |   6 ++
+ Resources/editor/styles.css    | 163 ++++++++++++++++++++++-----------
+ tests/dom-probe.mjs            |  11 ++-
+ tests/shot.mjs                 |   6 ++
+ 7 files changed, 308 insertions(+), 71 deletions(-)
+
+diff --git a/README.md b/README.md
+index be7f52d..b46b65a 100644
+--- a/README.md
++++ b/README.md
+@@ -59,14 +59,18 @@ tests/
+ - 任务项：勾选框点击翻转、回车接着来一个未勾选项
+ - 粘贴 markdown：按块插入（不是一坨文本）
+ - 代码块高亮（hljs）
++- 表格：原文存在节点里，渲染成真表格（只读；点一下提示"下一步接可编辑表格"）
++- 源码视图：`toggleSource` / `Ctrl+/` 在所见即所得和等宽源码之间切换，切换时按滚动比例保住位置
++- 主题：四套配色（简约/夜间/纸张/日光）按 `ThemePalette.cs` 的颜色落成 CSS 变量，
++  字号、页宽、正文字体、代码字体都跟宿主设置走
+ - 宿主协议：ready / load / change / stats / content / exec / format / insert / insertImage /
+   setPrefs / scroll / outlineNow / mode
+ 
+ ## 还没迁（按优先级）
+ 
+ 1. 公式（KaTeX 行内 `$..$`、块级 `$$..$$`）与 Mermaid：现在按普通文本/代码块显示
+-2. 表格：可编辑表格（prosemirror-tables），现在是只读原文
+-3. 源码视图（`toggleSource`）、查找替换（`find` / `findReplace`）
++2. 表格改成可编辑（现在是只读渲染 + 原文保真）
++3. 查找替换（`find` / `findReplace`）
+ 4. 导出 HTML（`exportHtml`）、大纲点击跳转（`gotoBlock`）
+ 5. 粘贴图片（`imagePaste` → 宿主落盘 → `insertImage` 已通，剪贴板图片事件未接）
+ 6. 打印 / 导出 PDF 的样式细节
+diff --git a/Resources/editor/app.bundle.js b/Resources/editor/app.bundle.js
+index cf26249..caa2db4 100644
+--- a/Resources/editor/app.bundle.js
++++ b/Resources/editor/app.bundle.js
+@@ -19701,6 +19701,9 @@
+     }
+     return tr.doc;
+   }
++  function renderTableHTML(raw) {
++    return mdBase.render(String(raw || ""));
++  }
+   var wrap2 = (mark, text2) => `${mark}${text2}${mark}`;
+   function inline2(node) {
+     let out = "";
+@@ -19912,6 +19915,10 @@
+       "Mod-z": undo,
+       "Mod-y": redo,
+       "Mod-Shift-z": redo,
++      "Mod-/": () => {
++        toggleSource();
++        return true;
++      },
+       "Mod-a": (state, dispatch) => {
+         if (dispatch) dispatch(state.tr.setSelection(new AllSelection(state.doc)));
+         return true;
+@@ -19962,13 +19969,21 @@
+     }
+     return { dom: pre };
+   }
++  function tableView(node) {
++    const wrap3 = document.createElement("div");
++    wrap3.className = "table-render";
++    wrap3.setAttribute("data-table-raw", "1");
++    wrap3.innerHTML = renderTableHTML(node.attrs.raw);
++    return { dom: wrap3 };
++  }
+   var view = new EditorView(editorEl, {
+     state: EditorState.create({
+       doc: parseMarkdown(""),
+       plugins: buildPlugins()
+     }),
+     nodeViews: {
+-      code_block: (node) => codeView(node)
++      code_block: (node) => codeView(node),
++      table_raw: (node) => tableView(node)
+     },
+     // 纯文本粘贴按 markdown 解析成块。这里不用 clipboardTextParser + replaceSelection：
+     // PM 的 Fitter 会把"闭合切片"拆开，第一块的内容被并进当前段落（文本混进正文里）。
+@@ -20042,6 +20057,68 @@
+     post({ type: "outlineNow", outline: outlineOf(doc3) });
+     requestAnimationFrame(() => view.focus());
+   }
++  function applyPrefs(m) {
++    const root = document.documentElement;
++    const theme = (m.theme || S.theme || "github").toLowerCase();
++    S.theme = theme;
++    root.setAttribute("data-theme", theme);
++    root.classList.toggle("dark", theme === "night");
++    if (m.fontSize) root.style.setProperty("--font-size", m.fontSize + "px");
++    if (m.pageWidth) root.style.setProperty("--page-width", m.pageWidth + "px");
++    if (m.bookFont) root.style.setProperty("--font-body", `"${m.bookFont}", "Microsoft YaHei", sans-serif`);
++    if (m.codeFont) root.style.setProperty("--font-mono", `"${m.codeFont}", Consolas, monospace`);
++  }
++  var sourceEl = null;
++  function ensureSourceEl() {
++    if (sourceEl) return sourceEl;
++    sourceEl = document.createElement("textarea");
++    sourceEl.id = "source";
++    sourceEl.spellcheck = false;
++    sourceEl.addEventListener("keydown", (e) => {
++      if (e.key === "Tab") {
++        e.preventDefault();
++        const el = sourceEl;
++        const p0 = el.selectionStart;
++        el.setRangeText("    ", p0, el.selectionEnd, "end");
++      } else if (e.key === "Escape" || (e.ctrlKey || e.metaKey) && e.key === "/") {
++        e.preventDefault();
++        toggleSource();
++      }
++    });
++    document.body.appendChild(sourceEl);
++    return sourceEl;
++  }
++  function inSourceMode() {
++    return document.documentElement.getAttribute("data-mode") === "source";
++  }
++  function scrollRatioOf(el) {
++    const max = Math.max(1, el.scrollHeight - el.clientHeight);
++    return el.scrollTop / max;
++  }
++  function applyScrollRatio(el, ratio) {
++    const max = Math.max(0, el.scrollHeight - el.clientHeight);
++    el.scrollTop = max * ratio;
++  }
++  function toggleSource() {
++    const root = document.documentElement;
++    if (!inSourceMode()) {
++      const ratio = scrollRatioOf(document.scrollingElement || document.documentElement);
++      ensureSourceEl().value = currentMarkdown();
++      root.setAttribute("data-mode", "source");
++      sourceEl.focus();
++      sourceEl.scrollTop = 0;
++      applyScrollRatio(sourceEl, ratio);
++      post({ type: "mode", mode: "source" });
++    } else {
++      const ratio = scrollRatioOf(sourceEl);
++      const text2 = sourceEl.value;
++      root.setAttribute("data-mode", "wysiwyg");
++      setDoc(text2);
++      applyScrollRatio(document.scrollingElement || document.documentElement, ratio);
++      post({ type: "mode", mode: "wysiwyg" });
++      post({ type: "change", md: currentMarkdown(), dirty: true });
++    }
++  }
+   function onHost(msg) {
+     const m = typeof msg === "string" ? JSON.parse(msg) : msg;
+     if (!m || !m.cmd) return;
+@@ -20083,14 +20160,11 @@
+       }
+       case "setPrefs":
+       case "setTheme": {
+-        const theme = m.theme || "light";
+-        S.theme = theme;
+-        document.documentElement.classList.toggle("dark", theme === "dark");
++        applyPrefs(m);
+         break;
+       }
+       case "toggleSource":
+-        post({ type: "toast", text: "\u8FC1\u79FB\u4E2D\uFF1A\u6E90\u7801\u89C6\u56FE\u8FD8\u6CA1\u63A5" });
+-        post({ type: "mode", mode: "wysiwyg" });
++        toggleSource();
+         break;
+       case "printMode":
+         document.body.classList.toggle("print", !!m.on);
+@@ -20113,6 +20187,8 @@
+     }, 150);
+   });
+   window.MW = {
++    prefs: (m) => applyPrefs(m),
++    toggleSource: () => toggleSource(),
+     toMarkdown: () => currentMarkdown(),
+     pm: { TextSelection },
+     loadText: (md2) => setDoc(md2),
+diff --git a/Resources/editor/src/main.js b/Resources/editor/src/main.js
+index 47cdff6..c751434 100644
+--- a/Resources/editor/src/main.js
++++ b/Resources/editor/src/main.js
+@@ -17,7 +17,7 @@ import { splitListItem, liftListItem, sinkListItem } from 'prosemirror-schema-li
+ import { history, undo, redo } from 'prosemirror-history';
+ import { inputRules, wrappingInputRule, textblockTypeInputRule } from 'prosemirror-inputrules';
+ import { schema, isTask } from './schema.js';
+-import { parseMarkdown, serializeMarkdown, IND } from './md.js';
++import { parseMarkdown, serializeMarkdown, renderTableHTML, IND } from './md.js';
+ 
+ const editorEl = document.getElementById('editor');
+ const S = {
+@@ -136,6 +136,7 @@ function buildPlugins() {
+     'Mod-z': undo,
+     'Mod-y': redo,
+     'Mod-Shift-z': redo,
++    'Mod-/': () => { toggleSource(); return true; },
+     'Mod-a': (state, dispatch) => {
+       // 用 AllSelection：直接 TextSelection.create(doc, 0, size) 的两个端点不在行内内容上，
+       // 会报 "endpoint not pointing into a node with inline content"
+@@ -194,6 +195,15 @@ function codeView(node) {
+   return { dom: pre };
+ }
+ 
++/* 表格：节点里存的是 GFM 原文，这里渲染成真表格（只读，保证往返一字不改） */
++function tableView(node) {
++  const wrap = document.createElement('div');
++  wrap.className = 'table-render';
++  wrap.setAttribute('data-table-raw', '1');
++  wrap.innerHTML = renderTableHTML(node.attrs.raw);
++  return { dom: wrap };
++}
++
+ const view = new EditorView(editorEl, {
+   state: EditorState.create({
+     doc: parseMarkdown(''),
+@@ -201,6 +211,7 @@ const view = new EditorView(editorEl, {
+   }),
+   nodeViews: {
+     code_block: (node) => codeView(node),
++    table_raw: (node) => tableView(node),
+   },
+   // 纯文本粘贴按 markdown 解析成块。这里不用 clipboardTextParser + replaceSelection：
+   // PM 的 Fitter 会把"闭合切片"拆开，第一块的内容被并进当前段落（文本混进正文里）。
+@@ -283,6 +294,80 @@ function setDoc(md) {
+   requestAnimationFrame(() => view.focus());
+ }
+ 
++/* ---------------- 主题 / 字号 / 页宽 ---------------- */
++
++function applyPrefs(m) {
++  const root = document.documentElement;
++  const theme = (m.theme || S.theme || 'github').toLowerCase();
++  S.theme = theme;
++  root.setAttribute('data-theme', theme);
++  root.classList.toggle('dark', theme === 'night');
++  if (m.fontSize) root.style.setProperty('--font-size', m.fontSize + 'px');
++  if (m.pageWidth) root.style.setProperty('--page-width', m.pageWidth + 'px');
++  if (m.bookFont) root.style.setProperty('--font-body', `"${m.bookFont}", "Microsoft YaHei", sans-serif`);
++  if (m.codeFont) root.style.setProperty('--font-mono', `"${m.codeFont}", Consolas, monospace`);
++}
++
++/* ---------------- 源码视图 ----------------
++   所见即所得和源码之间切换：进源码时把当前 markdown 灌进 textarea，
++   切回来时重新解析。两边都以"文本"为交接点，不需要两套模型。 */
++
++let sourceEl = null;
++function ensureSourceEl() {
++  if (sourceEl) return sourceEl;
++  sourceEl = document.createElement('textarea');
++  sourceEl.id = 'source';
++  sourceEl.spellcheck = false;
++  sourceEl.addEventListener('keydown', (e) => {
++    if (e.key === 'Tab') {
++      e.preventDefault();
++      const el = sourceEl;
++      const p0 = el.selectionStart;
++      el.setRangeText('    ', p0, el.selectionEnd, 'end');
++    } else if (e.key === 'Escape' || ((e.ctrlKey || e.metaKey) && e.key === '/')) {
++      e.preventDefault();
++      toggleSource();
++    }
++  });
++  document.body.appendChild(sourceEl);
++  return sourceEl;
++}
++
++function inSourceMode() {
++  return document.documentElement.getAttribute('data-mode') === 'source';
++}
++
++/* 切换时保住阅读位置：按"滚动比例"换算，两边的排版差异不会让人迷路 */
++function scrollRatioOf(el) {
++  const max = Math.max(1, el.scrollHeight - el.clientHeight);
++  return el.scrollTop / max;
++}
++function applyScrollRatio(el, ratio) {
++  const max = Math.max(0, el.scrollHeight - el.clientHeight);
++  el.scrollTop = max * ratio;
++}
++
++function toggleSource() {
++  const root = document.documentElement;
++  if (!inSourceMode()) {
++    const ratio = scrollRatioOf(document.scrollingElement || document.documentElement);
++    ensureSourceEl().value = currentMarkdown();
++    root.setAttribute('data-mode', 'source');
++    sourceEl.focus();
++    sourceEl.scrollTop = 0;
++    applyScrollRatio(sourceEl, ratio);
++    post({ type: 'mode', mode: 'source' });
++  } else {
++    const ratio = scrollRatioOf(sourceEl);
++    const text = sourceEl.value;
++    root.setAttribute('data-mode', 'wysiwyg');
++    setDoc(text);
++    applyScrollRatio(document.scrollingElement || document.documentElement, ratio);
++    post({ type: 'mode', mode: 'wysiwyg' });
++    post({ type: 'change', md: currentMarkdown(), dirty: true });
++  }
++}
++
+ /* ---------------- 宿主 → 页面 ---------------- */
+ 
+ function onHost(msg) {
+@@ -326,15 +411,11 @@ function onHost(msg) {
+     }
+     case 'setPrefs':
+     case 'setTheme': {
+-      const theme = m.theme || 'light';
+-      S.theme = theme;
+-      document.documentElement.classList.toggle('dark', theme === 'dark');
++      applyPrefs(m);
+       break;
+     }
+     case 'toggleSource':
+-      // 还没做源码态：先如实告诉宿主，让它别把按钮状态改乱
+-      post({ type: 'toast', text: '迁移中：源码视图还没接' });
+-      post({ type: 'mode', mode: 'wysiwyg' });
++      toggleSource();
+       break;
+     case 'printMode':
+       document.body.classList.toggle('print', !!m.on);
+@@ -363,6 +444,8 @@ window.addEventListener('scroll', () => {
+ 
+ /* 调试/测试入口 */
+ window.MW = {
++  prefs: (m) => applyPrefs(m),
++  toggleSource: () => toggleSource(),
+   toMarkdown: () => currentMarkdown(),
+   pm: { TextSelection },
+   loadText: (md) => setDoc(md),
+diff --git a/Resources/editor/src/md.js b/Resources/editor/src/md.js
+index f65a4a7..94e257c 100644
+--- a/Resources/editor/src/md.js
++++ b/Resources/editor/src/md.js
+@@ -103,6 +103,12 @@ export function parseMarkdown(text) {
+   return tr.doc;
+ }
+ 
++/* 把一段 GFM 表格原文渲染成 <table>（只读展示用）。
++   原文仍然原样保存在 table_raw.raw 里，序列化时按原文写回，不动一个字符。 */
++export function renderTableHTML(raw) {
++  return mdBase.render(String(raw || ''));
++}
++
+ /* ---------------- 序列化 ---------------- */
+ 
+ const wrap = (mark, text) => `${mark}${text}${mark}`;
+diff --git a/Resources/editor/styles.css b/Resources/editor/styles.css
+index aca8d3e..e20e837 100644
+--- a/Resources/editor/styles.css
++++ b/Resources/editor/styles.css
+@@ -1,30 +1,64 @@
+-/* MarkWrite 编辑器样式（ProseMirror 版）：只管文书本身的排版，
+-   页面外壳、滚动容器、高亮/公式/图表分别由 vendor 里的资源负责 */
++/* MarkWrite 编辑器样式（ProseMirror 版）
++   主题配色要和 WPF 侧 Services/ThemePalette.cs 对齐：宿主通过 setPrefs 把主题名、
++   字号、页宽、正文字体、代码字体发过来，这里落成 CSS 变量。
++   github=简约 / night=夜间 / paper=纸张 / solarized=日光 */
+ 
+ :root {
+-  --text: #2b2b2e;
+-  --text-strong: #111114;
+-  --text-muted: #8a8a94;
+-  --border: #e4e4e8;
+   --bg: #ffffff;
+-  --bg-page: #f7f7f8;
+-  --bg-code: #f6f6f8;
+-  --accent: #3a6ff2;
++  --panel: #ffffff;
++  --sub: #f3f4f6;
++  --fg: #202124;
++  --fg-muted: #767676;
++  --line: #e3e4e6;
++  --accent: #0969da;
++  --accent-soft: #e8f0fe;
++  --hover: #efefef;
++  --code-bg: #f6f7f9;
++
+   --font-body: "Segoe UI", "Microsoft YaHei", -apple-system, sans-serif;
+   --font-mono: "Cascadia Mono", "Consolas", "SFMono-Regular", monospace;
++  --font-size: 16px;
+   --page-width: 780px;
+   --page-pad-x: 56px;
+ }
+ 
+-html.dark {
+-  --text: #d6d6dc;
+-  --text-strong: #f2f2f6;
+-  --text-muted: #8b8b96;
+-  --border: #33333a;
+-  --bg: #1e1e22;
+-  --bg-page: #16161a;
+-  --bg-code: #26262c;
+-  --accent: #6f9bff;
++html[data-theme="night"] {
++  --bg: #1B1D21;
++  --panel: #1F2226;
++  --sub: #26292E;
++  --fg: #D8D8D8;
++  --fg-muted: #8B8F96;
++  --line: #2E3238;
++  --accent: #6CB6FF;
++  --accent-soft: #22303D;
++  --hover: #2A2E34;
++  --code-bg: #24272c;
++}
++
++html[data-theme="paper"] {
++  --bg: #F4ECD8;
++  --panel: #F4ECD8;
++  --sub: #EFE5CD;
++  --fg: #2C2720;
++  --fg-muted: #8A7D64;
++  --line: #DDD0B3;
++  --accent: #8A6A3B;
++  --accent-soft: #E7DAC0;
++  --hover: #EADFC7;
++  --code-bg: #EFE5CD;
++}
++
++html[data-theme="solarized"] {
++  --bg: #FDF6E3;
++  --panel: #FDF6E3;
++  --sub: #F5EEDB;
++  --fg: #073642;
++  --fg-muted: #93A1A1;
++  --line: #E3D9C0;
++  --accent: #268BD2;
++  --accent-soft: #E4EDE8;
++  --hover: #F0E8D2;
++  --code-bg: #F5EEDB;
+ }
+ 
+ * { box-sizing: border-box; }
+@@ -32,30 +66,37 @@ html.dark {
+ html, body {
+   margin: 0;
+   height: 100%;
+-  background: var(--bg-page);
+-  color: var(--text);
++  /* 页面底色 = 宿主给的 Bg：编辑区和外面窗口同一个颜色，
++     不会再出现"编辑区外面套了一圈框"的观感 */
++  background: var(--bg);
++  color: var(--fg);
+   font-family: var(--font-body);
+-  font-size: 16px;
++  font-size: var(--font-size);
+   line-height: 1.72;
+ }
+ 
++/* 正文列：只有留白，没有背景块、没有边框 */
+ #page {
+   max-width: calc(var(--page-width) + var(--page-pad-x) * 2);
+   margin: 0 auto;
+-  min-height: 100%;
+-  padding: 36px var(--page-pad-x) 240px;
+-  background: var(--bg);
++  padding: 32px var(--page-pad-x) 220px;
++  background: transparent;
+ }
+ 
+ #editor { outline: none; }
+-#editor:focus-within { outline: none; }
++#editor:focus { outline: none; }
++/* Chrome 会给获得焦点的 contenteditable 画一圈 1px 的 focus 框，
++   看着就像编辑区外面套了个框 —— 我们的焦点态不需要它 */
++#editor .ProseMirror,
++#editor .ProseMirror:focus,
++#editor .ProseMirror:focus-visible { outline: none; }
+ 
+ /* ---------- 正文 ---------- */
+ #editor p { margin: 0 0 .72em; }
+ 
+ #editor h1, #editor h2, #editor h3,
+ #editor h4, #editor h5, #editor h6 {
+-  color: var(--text-strong);
++  color: var(--fg);
+   line-height: 1.35;
+   margin: 1.05em 0 .5em;
+   font-weight: 700;
+@@ -65,15 +106,15 @@ html, body {
+ #editor h3 { font-size: 1.32em; }
+ #editor h4 { font-size: 1.14em; }
+ #editor h5 { font-size: 1.03em; font-weight: 600; }
+-#editor h6 { font-size: .96em; color: var(--text-muted); font-weight: 600; }
++#editor h6 { font-size: .96em; color: var(--fg-muted); font-weight: 600; }
+ 
+ #editor ul, #editor ol { margin: .18em 0 .3em; padding-left: 1.9em; }
+ #editor li { margin: .12em 0; }
+ #editor li > p { margin: 0 0 .35em; }
+ #editor li > p:last-child { margin-bottom: 0; }
+-#editor ul li::marker { color: var(--text-muted); }
++#editor ul li::marker { color: var(--fg-muted); }
+ 
+-/* 任务项：勾选框和正文同一行 */
++/* 任务项 */
+ #editor li.task { list-style: none; margin-left: -1.45em; }
+ #editor li.task > input[type="checkbox"] {
+   margin: 0 .5em 0 0;
+@@ -88,26 +129,26 @@ html, body {
+ #editor blockquote {
+   margin: .6em 0;
+   padding: .1em 0 .1em 1em;
+-  /* 竖线要看得见：--border 太淡，压在白底上几乎不可见 */
+-  border-left: 3px solid rgba(138, 138, 148, .45);
+-  color: var(--text-muted);
++  /* 用 fg-muted 混出来的颜色：比 --line 明显，又不会抢正文 */
++  border-left: 3px solid color-mix(in srgb, var(--fg-muted) 55%, transparent);
++  color: var(--fg-muted);
+ }
+-html.dark #editor blockquote { border-left-color: rgba(200, 200, 210, .35); }
++
+ #editor blockquote p { margin: .3em 0; }
+ 
+-#editor hr { border: none; border-top: 1px solid var(--border); margin: 1.6em 0; }
++#editor hr { border: none; border-top: 1px solid var(--line); margin: 1.6em 0; }
+ 
+ #editor code {
+   font-family: var(--font-mono);
+   font-size: .875em;
+-  background: var(--bg-code);
++  background: var(--code-bg);
+   padding: .12em .35em;
+   border-radius: 4px;
+ }
+ 
+ #editor pre {
+-  background: var(--bg-code);
+-  border: 1px solid var(--border);
++  background: var(--code-bg);
++  border: 1px solid var(--line);
+   border-radius: 7px;
+   padding: 1em 1.15em;
+   overflow-x: auto;
+@@ -116,32 +157,48 @@ html.dark #editor blockquote { border-left-color: rgba(200, 200, 210, .35); }
+   font-size: .875em;
+   line-height: 1.62;
+ }
+-#editor pre code { background: none; padding: 0; font-size: 1em; }
++#editor pre code { background: none; padding: 0; font-size: 1em; font-family: var(--font-mono); }
+ 
+ #editor img { max-width: 100%; border-radius: 4px; }
+ 
+ #editor a { color: var(--accent); text-decoration: none; }
+ #editor a:hover { text-decoration: underline; }
+ 
+-/* 表格先按原文只读展示（真表格后面接 prosemirror-tables） */
+-#editor .table-raw {
+-  font-family: var(--font-mono);
+-  font-size: .82em;
+-  white-space: pre;
+-  overflow-x: auto;
+-  background: var(--bg-code);
+-  border: 1px solid var(--border);
+-  border-radius: 6px;
+-  padding: .7em .9em;
+-  margin: .8em 0;
+-  color: var(--text-muted);
+-}
++/* 表格：原文存在节点里，这里渲染成真表格（只读） */
++#editor .table-render { margin: .9em 0; overflow-x: auto; }
++#editor .table-render table { border-collapse: collapse; font-size: .95em; min-width: 40%; }
++#editor .table-render th,
++#editor .table-render td { border: 1px solid var(--line); padding: .38em .7em; text-align: left; }
++#editor .table-render th { background: var(--sub); font-weight: 600; }
+ 
+-/* ProseMirror 的选中态 */
++/* ProseMirror 选中态 */
+ .ProseMirror-selectednode { outline: 2px solid var(--accent); border-radius: 4px; }
+ 
+-/* 打印 / 导出 PDF：去掉外壳留白 */
++/* ---------- 源码视图 ---------- */
++#source {
++  display: none;
++  position: fixed;
++  inset: 0;
++  width: 100%;
++  height: 100%;
++  margin: 0;
++  padding: 32px var(--page-pad-x);
++  border: none;
++  outline: none;
++  resize: none;
++  background: var(--bg);
++  color: var(--fg);
++  font-family: var(--font-mono);
++  font-size: calc(var(--font-size) * .94);
++  line-height: 1.7;
++  tab-size: 4;
++}
++html[data-mode="source"] #page { display: none; }
++html[data-mode="source"] #source { display: block; }
++
++/* 打印 / 导出 PDF */
+ @media print {
+   html, body { background: #fff; }
+   #page { max-width: none; padding: 0; }
++  #source { display: none !important; }
+ }
+diff --git a/tests/dom-probe.mjs b/tests/dom-probe.mjs
+index ce7037a..a4645d1 100644
+--- a/tests/dom-probe.mjs
++++ b/tests/dom-probe.mjs
+@@ -69,9 +69,14 @@ const out = await ev(`(() => {
+     const el = document.querySelector(sel);
+     if (!el) return 'selector not found: ' + sel;
+     const cs = getComputedStyle(el);
+-    return { tag: el.tagName, html: el.outerHTML.slice(0, 200),
+-      borderLeft: cs.borderLeftWidth + ' ' + cs.borderLeftStyle + ' ' + cs.borderLeftColor,
+-      paddingLeft: cs.paddingLeft, color: cs.color, margin: cs.margin };
++    const r = el.getBoundingClientRect();
++    return { tag: el.tagName, cls: el.className, rect: { left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) },
++      paddingLeft: cs.paddingLeft, margin: cs.margin,
++      border: cs.borderWidth + ' ' + cs.borderStyle + ' ' + cs.borderColor,
++      outline: cs.outlineWidth + ' ' + cs.outlineStyle + ' ' + cs.outlineColor + ' offset=' + cs.outlineOffset,
++      focused: document.activeElement === el,
++      activeEl: document.activeElement && (document.activeElement.className || document.activeElement.tagName),
++      scrollX: window.scrollX, innerWidth: window.innerWidth };
+   }
+   const all = [...document.querySelectorAll('#editor *')];
+   const hit = all.find((e) => e.children.length === 0 && e.textContent.includes(needle)) || all.find((e) => e.textContent.includes(needle));
+diff --git a/tests/shot.mjs b/tests/shot.mjs
+index c1afcbb..b52784d 100644
+--- a/tests/shot.mjs
++++ b/tests/shot.mjs
+@@ -53,6 +53,12 @@ const send = (method, params = {}) => new Promise((res, rej) => {
+ 
+ await send('Page.enable');
+ await sleep(1200);
++if (process.env.SHOT_EVAL) {
++  const r = await send('Runtime.evaluate', { expression: process.env.SHOT_EVAL, returnByValue: true, awaitPromise: true });
++  if (r.exceptionDetails) console.log('SHOT_EVAL 出错:', JSON.stringify(r.exceptionDetails.exception));
++  else console.log('SHOT_EVAL 结果:', JSON.stringify(r.result.value));
++  await sleep(500);
++}
+ if (process.env.SHOT_SCROLL) {
+   await send('Runtime.evaluate', { expression: `window.scrollTo(0, ${+process.env.SHOT_SCROLL})` });
+   await sleep(400);
+-- 
+2.56.0.windows.4
+

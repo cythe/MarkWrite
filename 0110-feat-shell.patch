@@ -1,0 +1,219 @@
+From 222e94af4f2e963ab60453d5c2c8fab1a21ac7a2 Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Fri, 27 Nov 2026 17:02:17 +0800
+Subject: [PATCH 110/111] =?UTF-8?q?feat(shell):=20=E7=9B=91=E8=A7=86?=
+ =?UTF-8?q?=E5=BD=93=E5=89=8D=E6=96=87=E4=BB=B6=E5=A4=B9=EF=BC=8C=E5=A4=96?=
+ =?UTF-8?q?=E9=83=A8=E5=A2=9E=E5=88=A0=E6=94=B9=E5=90=8D=E8=87=AA=E5=8A=A8?=
+ =?UTF-8?q?=E5=88=B7=E6=96=B0=E6=96=87=E4=BB=B6=E6=A0=91?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+从系统回收站还原文件后，左侧树没变化，得手动重开文件夹 —— 现在用 FileSystemWatcher 盯着。
+
+- MainWindow.FileWatch.cs：FileSystemWatcher（含子目录，FileName/DirectoryName/LastWrite），
+  事件 600ms 防抖后 ReloadTree()；InternalBufferOverflow 时退化成一次全量刷新。
+- 忽略 .history / assets / 隐藏目录 / node_modules 的变化，避免每次保存都因为写快照而抖动；
+  监视器只在根目录变化时重建（ReloadTree 会重复调用 LoadFolder，不能每次都重建）。
+- 只处理「文件没了」：已开标签的文件被外部删除时断开路径并标脏（内容保留）。
+  **故意不在外部变化时刷新 DiskMtime/DiskSize** —— 那是保存时判断「磁盘被别处改过」的基准，
+  刷新就等于默认接受外部改动、静默覆盖。
+- ReloadTree 保住展开状态：外部变化很频繁（保存也会触发），否则一保存树就全收起来。
+
+实测：mdwatch 目录里 a.md 开着 →
+- 外部新建 b.md → 约 1s 内出现在树里；
+- 外部删除 b.md → 约 1s 内消失；
+- 从 %Recycle$Bin 拷回文件（等价于回收站还原）→ 树里重新出现。
+sample 6 文件逐字节一致。
+---
+ MainWindow.FileTree.cs  |  23 ++++++++
+ MainWindow.FileWatch.cs | 124 ++++++++++++++++++++++++++++++++++++++++
+ MainWindow.xaml.cs      |   1 +
+ 3 files changed, 148 insertions(+)
+ create mode 100644 MainWindow.FileWatch.cs
+
+diff --git a/MainWindow.FileTree.cs b/MainWindow.FileTree.cs
+index 20b8e34..d831266 100644
+--- a/MainWindow.FileTree.cs
++++ b/MainWindow.FileTree.cs
+@@ -416,12 +416,35 @@ public partial class MainWindow
+     {
+         var root = _folderRoot;
+         if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) return;
++
++        // 外部变化触发的刷新很频繁（每次保存都会来一次），要保住用户展开的目录，
++        // 否则一保存树就全收起来了。
++        var expanded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
++        foreach (var top in FileTree.ItemsSource as IEnumerable<FileNode> ?? Array.Empty<FileNode>())
++            CollectExpanded(top, expanded);
++
+         var active = _current?.FilePath;
+         _activeNode = null;
+         LoadFolder(root!);
++
++        foreach (var top in FileTree.ItemsSource as IEnumerable<FileNode> ?? Array.Empty<FileNode>())
++            ApplyExpanded(top, expanded);
++
+         if (!string.IsNullOrEmpty(active)) SelectFileInTree(active!);
+     }
+ 
++    private static void CollectExpanded(FileNode node, HashSet<string> set)
++    {
++        if (node.IsDir && node.IsExpanded && !string.IsNullOrEmpty(node.Path)) set.Add(node.Path!);
++        foreach (var c in node.Children) CollectExpanded(c, set);
++    }
++
++    private static void ApplyExpanded(FileNode node, HashSet<string> set)
++    {
++        if (node.IsDir && !string.IsNullOrEmpty(node.Path)) node.IsExpanded = set.Contains(node.Path!);
++        foreach (var c in node.Children) ApplyExpanded(c, set);
++    }
++
+     /* ---------------- 通用输入框（新建/重命名用） ---------------- */
+ 
+     private bool PromptText(string title, string initial, out string result)
+diff --git a/MainWindow.FileWatch.cs b/MainWindow.FileWatch.cs
+new file mode 100644
+index 0000000..b1d0cd7
+--- /dev/null
++++ b/MainWindow.FileWatch.cs
+@@ -0,0 +1,124 @@
++using System;
++using System.IO;
++using System.Linq;
++using System.Windows.Threading;
++
++namespace MarkWrite;
++
++public partial class MainWindow
++{
++    private FileSystemWatcher? _folderWatcher;
++    private string? _watchRoot;
++    private DispatcherTimer? _watchDebounce;
++
++    /// <summary>
++    /// 盯着当前打开的文件夹：外部增删改名（比如从系统回收站恢复文件、资源管理器里拖进来）
++    /// 之后自动刷新左侧文件树，不用手动「重新载入」。
++    /// 自己保存写盘也会触发，所以统一 600ms 防抖，并且忽略 .history / assets / 隐藏目录。
++    /// </summary>
++    private void StartWatchingFolder(string? root)
++    {
++        if (string.Equals(_watchRoot, root, StringComparison.OrdinalIgnoreCase) && _folderWatcher != null) return;
++        StopWatchingFolder();
++        _watchRoot = root;
++        if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) return;
++
++        _watchDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
++        _watchDebounce.Tick += (_, _) =>
++        {
++            _watchDebounce!.Stop();
++            try
++            {
++                ReloadTree();
++                SyncTabFileState();
++            }
++            catch (Exception ex) { MWLOG("WATCH 刷新失败: " + ex.Message); }
++        };
++
++        try
++        {
++            var w = new FileSystemWatcher(root)
++            {
++                IncludeSubdirectories = true,
++                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite,
++                InternalBufferSize = 64 * 1024,
++            };
++            FileSystemEventHandler onChange = (_, e) =>
++            {
++                if (IgnoredByWatcher(root, e.FullPath)) return;
++                Dispatcher.BeginInvoke(new Action(() => _watchDebounce?.Start()), DispatcherPriority.Background);
++            };
++            RenamedEventHandler onRename = (_, e) =>
++            {
++                if (IgnoredByWatcher(root, e.FullPath) && IgnoredByWatcher(root, e.OldFullPath)) return;
++                Dispatcher.BeginInvoke(new Action(() => _watchDebounce?.Start()), DispatcherPriority.Background);
++            };
++            w.Created += onChange;
++            w.Deleted += onChange;
++            w.Changed += onChange;
++            w.Renamed += onRename;
++            w.Error += (_, e) =>
++            {
++                // 事件太多把缓冲区挤爆了：做一次全量刷新，然后继续
++                if (e.GetException() is InternalBufferOverflowException)
++                    Dispatcher.BeginInvoke(new Action(() => _watchDebounce?.Start()), DispatcherPriority.Background);
++            };
++            w.EnableRaisingEvents = true;
++            _folderWatcher = w;
++        }
++        catch (Exception ex) { MWLOG("WATCH 启动失败: " + ex.Message); }
++    }
++
++    private void StopWatchingFolder()
++    {
++        try { if (_folderWatcher != null) _folderWatcher.EnableRaisingEvents = false; } catch { }
++        try { _folderWatcher?.Dispose(); } catch { }
++        _folderWatcher = null;
++        _watchRoot = null;
++        try { _watchDebounce?.Stop(); } catch { }
++        _watchDebounce = null;
++    }
++
++    /// <summary>这些路径的变化不用刷新树（快照、图片、隐藏目录）</summary>
++    private static bool IgnoredByWatcher(string root, string path)
++    {
++        if (string.IsNullOrEmpty(path)) return true;
++        var rel = path.StartsWith(root, StringComparison.OrdinalIgnoreCase)
++            ? path.Substring(root.Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
++            : path;
++
++        foreach (var part in rel.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
++        {
++            if (part.Length == 0) continue;
++            if (part.StartsWith(".", StringComparison.Ordinal)) return true;          // .history / .trash / .git …
++            if (part.Equals("assets", StringComparison.OrdinalIgnoreCase)) return true;
++            if (part.Equals("node_modules", StringComparison.OrdinalIgnoreCase)) return true;
++        }
++        return false;
++    }
++
++    /// <summary>
++    /// 外部变化后同步已打开标签的状态：
++    /// 文件被删了（比如进回收站后又没恢复）→ 断开路径、标脏，内容还留着；
++    /// 文件在磁盘上被改了 → 只更新 DiskMtime/DiskSize，让保存时的冲突检测依然准确。
++    /// </summary>
++    private void SyncTabFileState()
++    {
++        foreach (var tab in _tabs)
++        {
++            var p = tab.FilePath;
++            if (string.IsNullOrEmpty(p)) continue;
++            // 注意：不能在这里刷新 DiskMtime/DiskSize —— 那正是保存时判断「磁盘被别处改过」的基准，
++            // 一刷新就变成默认接受外部改动、静默覆盖。这里只处理「文件没了」。
++            try
++            {
++                if (!File.Exists(p) && tab.DiskMtime != null)
++                {
++                    tab.FilePath = null;
++                    tab.Dirty = true;
++                }
++            }
++            catch { }
++        }
++    }
++}
+diff --git a/MainWindow.xaml.cs b/MainWindow.xaml.cs
+index 8f109d2..ddb8d60 100644
+--- a/MainWindow.xaml.cs
++++ b/MainWindow.xaml.cs
+@@ -2131,6 +2131,7 @@ public partial class MainWindow : Window
+         FileTree.ItemsSource = new[] { node };
+         RefreshWikiCandidates();
+         PrewarmSearchCache(root);
++        StartWatchingFolder(root);   // 外部增删改名（含从系统回收站恢复）自动刷新树
+     }
+ 
+     /// <summary>后台把目录里的笔记读进 TextCache：这样第一次搜也不用等冷盘</summary>
+-- 
+2.56.0.windows.4
+

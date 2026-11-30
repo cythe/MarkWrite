@@ -755,4 +755,50 @@ html[data-theme="night"] { color-scheme: dark; }
 
 .mc-selection { background: var(--accent-soft, rgba(80,140,255,.25)); }
 
-@keyframes mc-blink { 0
+@keyframes mc-blink { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+
+/* ---------- 双链悬停预览 ---------- */
+.wiki-prev {
+  position: fixed;
+  z-index: 40;
+  max-width: 460px;
+  min-width: 200px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-bg, var(--bg));
+  color: var(--fg);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, .16);
+  font-size: 12.5px;
+  line-height: 1.6;
+  opacity: 0;
+  transform: translateY(-2px);
+  transition: opacity .12s ease, transform .12s ease;
+  pointer-events: none;
+}
+
+.wiki-prev.show {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.wiki-prev-head {
+  font-weight: 600;
+  font-size: 12.5px;
+  margin-bottom: 6px;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wiki-prev-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 260px;
+  overflow: hidden;
+  color: var(--fg);
+}
+
+.wiki-prev-body.muted { color: var(--fg-muted); }

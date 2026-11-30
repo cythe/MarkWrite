@@ -1,0 +1,418 @@
+From aa88dbcc07a6400db077dd1a3ab390d04aab21bc Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Fri, 20 Nov 2026 15:55:28 +0800
+Subject: [PATCH 004/111] =?UTF-8?q?chore:=20=E5=8A=A0=E4=B8=80=E4=BB=BD?=
+ =?UTF-8?q?=E8=AF=95=E7=94=A8=E6=B8=85=E5=8D=95=E6=A0=B7=E4=BE=8B=EF=BC=8C?=
+ =?UTF-8?q?=E4=BF=AE=E5=BC=95=E7=94=A8=E7=AB=96=E7=BA=BF=E9=A2=9C=E8=89=B2?=
+ =?UTF-8?q?=EF=BC=8C=E8=A1=A5=E4=B8=A4=E4=B8=AA=E6=8E=92=E6=9F=A5=E8=84=9A?=
+ =?UTF-8?q?=E6=9C=AC?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- sample/try-now.md：按能试什么组织的样例，含 4 层嵌套列表、任务项、粘贴样例、
+  行内格式、代码块、引用、表格；真机往返逐字节一致
+- styles.css：引用竖线换成更实的颜色（原来用 --border，压在白底上几乎看不见）
+- tests/shot.mjs：打开文档截图（人眼验排版）；tests/dom-probe.mjs：抓某段 DOM 与计算样式
+- tests/cdp-click-repro.mjs：补 CLICK_SEL（点任意元素中心）与 Ctrl-/Shift- 组合键
+---
+ Resources/editor/app.bundle.js |  6 +--
+ Resources/editor/src/main.js   |  9 ++--
+ Resources/editor/styles.css    |  4 +-
+ sample/try-now.md              | 74 ++++++++++++++++++++++++++
+ tests/cdp-click-repro.mjs      | 39 +++++++++++++-
+ tests/dom-probe.mjs            | 95 ++++++++++++++++++++++++++++++++++
+ tests/shot.mjs                 | 64 +++++++++++++++++++++++
+ 7 files changed, 280 insertions(+), 11 deletions(-)
+ create mode 100644 sample/try-now.md
+ create mode 100644 tests/dom-probe.mjs
+ create mode 100644 tests/shot.mjs
+
+diff --git a/Resources/editor/app.bundle.js b/Resources/editor/app.bundle.js
+index 9d3fe3b..cf26249 100644
+--- a/Resources/editor/app.bundle.js
++++ b/Resources/editor/app.bundle.js
+@@ -19913,7 +19913,7 @@
+       "Mod-y": redo,
+       "Mod-Shift-z": redo,
+       "Mod-a": (state, dispatch) => {
+-        if (dispatch) dispatch(state.tr.setSelection(TextSelection.create(state.doc, 0, state.doc.content.size)));
++        if (dispatch) dispatch(state.tr.setSelection(new AllSelection(state.doc)));
+         return true;
+       }
+     };
+@@ -20057,9 +20057,7 @@
+         if (m.op === "undo") undo(view.state, view.dispatch);
+         else if (m.op === "redo") redo(view.state, view.dispatch);
+         else if (m.op === "selectAll") {
+-          view.dispatch(view.state.tr.setSelection(
+-            TextSelection.create(view.state.doc, 0, view.state.doc.content.size)
+-          ));
++          view.dispatch(view.state.tr.setSelection(new AllSelection(view.state.doc)));
+         }
+         break;
+       case "format": {
+diff --git a/Resources/editor/src/main.js b/Resources/editor/src/main.js
+index 04d19a0..47cdff6 100644
+--- a/Resources/editor/src/main.js
++++ b/Resources/editor/src/main.js
+@@ -6,7 +6,7 @@
+  *   - markdown 进出全在 ./md.js（解析 markdown-it，序列化自己写，保证 4 空格缩进与原文一致）
+  *   - 和宿主（C#）的协议保持不变：post({type:...}) / chrome.webview message
+  */
+-import { EditorState, Plugin, TextSelection } from 'prosemirror-state';
++import { EditorState, Plugin, TextSelection, AllSelection } from 'prosemirror-state';
+ import { Slice } from 'prosemirror-model';
+ import { EditorView } from 'prosemirror-view';
+ import { keymap } from 'prosemirror-keymap';
+@@ -137,7 +137,9 @@ function buildPlugins() {
+     'Mod-y': redo,
+     'Mod-Shift-z': redo,
+     'Mod-a': (state, dispatch) => {
+-      if (dispatch) dispatch(state.tr.setSelection(TextSelection.create(state.doc, 0, state.doc.content.size)));
++      // 用 AllSelection：直接 TextSelection.create(doc, 0, size) 的两个端点不在行内内容上，
++      // 会报 "endpoint not pointing into a node with inline content"
++      if (dispatch) dispatch(state.tr.setSelection(new AllSelection(state.doc)));
+       return true;
+     },
+   };
+@@ -298,8 +300,7 @@ function onHost(msg) {
+       if (m.op === 'undo') undo(view.state, view.dispatch);
+       else if (m.op === 'redo') redo(view.state, view.dispatch);
+       else if (m.op === 'selectAll') {
+-        view.dispatch(view.state.tr.setSelection(
+-          TextSelection.create(view.state.doc, 0, view.state.doc.content.size)));
++        view.dispatch(view.state.tr.setSelection(new AllSelection(view.state.doc)));
+       }
+       break;
+     case 'format': {
+diff --git a/Resources/editor/styles.css b/Resources/editor/styles.css
+index 9dc2aac..aca8d3e 100644
+--- a/Resources/editor/styles.css
++++ b/Resources/editor/styles.css
+@@ -88,9 +88,11 @@ html, body {
+ #editor blockquote {
+   margin: .6em 0;
+   padding: .1em 0 .1em 1em;
+-  border-left: 3px solid var(--border);
++  /* 竖线要看得见：--border 太淡，压在白底上几乎不可见 */
++  border-left: 3px solid rgba(138, 138, 148, .45);
+   color: var(--text-muted);
+ }
++html.dark #editor blockquote { border-left-color: rgba(200, 200, 210, .35); }
+ #editor blockquote p { margin: .3em 0; }
+ 
+ #editor hr { border: none; border-top: 1px solid var(--border); margin: 1.6em 0; }
+diff --git a/sample/try-now.md b/sample/try-now.md
+new file mode 100644
+index 0000000..6efbb46
+--- /dev/null
++++ b/sample/try-now.md
+@@ -0,0 +1,74 @@
++# 迁移试用清单
++
++这是一份专门用来试功能的文档，4 空格缩进、`-` 列表标记，跟你现在的文档风格一致。
++
++## 1. 列表：回车、退层、Tab
++
++1. item1
++    * itemA
++        - itema
++            1. item1)
++            2. item2)
++        - itemb
++    * itemB
++2. item2
++
++试试这几种操作：
++
++- 光标放到 `itema` 末尾回车 → 新项应该出现在 `item1)` `item2)` 这层**之后**、`itemb` 之前，子列表不跟着跑；
++- 新项上什么都不打，再回车 → 退一层（变成 `itemB` 那一层）；
++- 继续空着回车 → 一路退到最外层，再回车就退出列表变成正文段；
++- 光标放在 `itemb` 上按 Tab → 整项连同续行缩进一层；Shift+Tab 退回来。
++
++## 2. 任务项
++
++- [ ] 点左边的小方框试试（会打勾）
++- [x] 这个是已经勾上的
++- [ ] 在任务项末尾回车，会接着来一个**未勾选**的新项
++
++## 3. 粘贴
++
++从别处复制一段 markdown（比如下面这一小段），粘到正文中间：
++
++```
++1. 一
++    * 甲
++    * 乙
++2. 二
++```
++
++粘完应该立刻是列表的样子，而且是**嵌套**的（甲、乙 在 一 下面），不是一坨文字。
++
++## 4. 行内格式与代码
++
++**粗体**、*斜体*、~~删除线~~、`行内代码`、[一条链接](https://example.com)。
++
++```js
++function greet(name) {
++  // 代码块带高亮，点进去可以改
++  return `hello, ${name}`;
++}
++```
++
++## 5. 引用与分割线
++
++> 引用第一行
++> 引用第二行
++
++---
++
++## 6. 表格（暂时只读）
++
++| 组件 | 依赖 |
++| --- | --- |
++| 公式 | KaTeX |
++| 图表 | Mermaid |
++
++表格这一版是**只读**的（原样保存、原样显示），点它只弹提示；下一版换成可编辑表格。
++
++## 7. 还显示不了的两样
++
++- 行内公式 $E = mc^2$ 和块级公式目前都按纯文本显示；
++- Mermaid 代码块目前按普通代码块显示。
++
++这两样是下一步要接的 node view，不影响编辑和保存。
+diff --git a/tests/cdp-click-repro.mjs b/tests/cdp-click-repro.mjs
+index 729c3b2..21c8e84 100644
+--- a/tests/cdp-click-repro.mjs
++++ b/tests/cdp-click-repro.mjs
+@@ -241,6 +241,28 @@ let wsInvoke = false;
+       + '\n   松开 ' + JSON.stringify(up));
+   }
+ 
++  // CLICK_SEL=<css 选择器> 直接点某个元素的中心（点勾选框、点按钮用）
++  if (process.env.CLICK_SEL) {
++    const rc = await evaluate(`(() => {
++      const el = document.querySelector(${JSON.stringify(process.env.CLICK_SEL)});
++      if (!el) return null;
++      const r = el.getBoundingClientRect();
++      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
++    })()`);
++    if (rc) {
++      for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
++        await send('Input.dispatchMouseEvent', {
++          type, x: rc.x, y: rc.y, button: 'left',
++          buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1, pointerType: 'mouse',
++        });
++      }
++      await sleep(250);
++      console.log('  点了 ' + process.env.CLICK_SEL + ' → ' + JSON.stringify(await evaluate(WHERE)));
++    } else {
++      console.log('  (找不到 ' + process.env.CLICK_SEL + ')');
++    }
++  }
++
+   // KEYS=Enter,Tab,... 点完之后按键；text:xxx 插入文字
+   if (process.env.KEYS) {
+     const KEYMAP = { Enter: 13, Tab: 9, Backspace: 8, Escape: 27, ArrowDown: 40, ArrowUp: 38, ArrowRight: 39, ArrowLeft: 37 };
+@@ -248,10 +270,23 @@ let wsInvoke = false;
+       if (k.startsWith('text:')) {
+         await send('Input.insertText', { text: k.slice(5) });
+       } else {
+-        const code = KEYMAP[k] || 0;
++        // 支持 Ctrl-/Shift- 前缀，例如 Ctrl-a、Ctrl-b、Shift-Tab
++        const parts = k.split('-');
++        let mods = 0;
++        let key = k;
++        if (parts.length > 1) {
++          const mod = parts.slice(0, -1).map((x) => x.toLowerCase());
++          key = parts[parts.length - 1];
++          if (mod.includes('ctrl')) mods |= 2;
++          if (mod.includes('shift')) mods |= 8;
++          if (mod.includes('alt')) mods |= 1;
++        }
++        const code = KEYMAP[key] || (key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0);
+         for (const type of ['keyDown', 'keyUp']) {
+           await send('Input.dispatchKeyEvent', {
+-            type, key: k, code: k, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code,
++            type, key: mods & 2 ? key : key, code: 'Key' + key.toUpperCase(),
++            windowsVirtualKeyCode: code, nativeVirtualKeyCode: code,
++            modifiers: mods, text: mods ? undefined : (key.length === 1 ? key : undefined),
+           });
+         }
+       }
+diff --git a/tests/dom-probe.mjs b/tests/dom-probe.mjs
+new file mode 100644
+index 0000000..ce7037a
+--- /dev/null
++++ b/tests/dom-probe.mjs
+@@ -0,0 +1,95 @@
++/** 抓页面里某段 DOM 结构和计算样式，排查渲染问题。用法: node tests/dom-probe.mjs <md> "<包含的文字>" */
++import { spawn, execSync } from 'node:child_process';
++import WebSocket from 'ws';
++import path from 'node:path';
++import { fileURLToPath } from 'node:url';
++
++const HERE = path.dirname(fileURLToPath(import.meta.url));
++const ROOT = path.resolve(HERE, '..');
++const EXE = process.env.MW_EXE || path.join(ROOT, 'bin', 'Release', 'net10.0-windows', 'MarkWrite.exe');
++const PORT = 9228;
++const mdFile = process.argv[2];
++const needle = process.argv[3] || '';
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
++
++try { execSync('taskkill /IM MarkWrite.exe /F', { stdio: 'ignore' }); } catch { /* 没在跑 */ }
++await sleep(600);
++const app = spawn(EXE, [mdFile], {
++  env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + PORT },
++  stdio: 'ignore',
++});
++
++const page = await (async () => {
++  for (let i = 0; i < 80; i++) {
++    try {
++      const l = await (await fetch('http://127.0.0.1:' + PORT + '/json/list')).json();
++      const p = (l || []).find((t) => /app\.local/.test(t.url || ''));
++      if (p) return p;
++    } catch { /* 还没起来 */ }
++    await sleep(250);
++  }
++  throw new Error('no page');
++})();
++
++const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false });
++await new Promise((r) => ws.on('open', r));
++let seq = 0;
++const pend = new Map();
++ws.on('message', (b) => {
++  const m = JSON.parse(b.toString());
++  if (m.id && pend.has(m.id)) {
++    const p = pend.get(m.id);
++    pend.delete(m.id);
++    if (m.error) p.reject(new Error(JSON.stringify(m.error)));
++    else p.resolve(m.result);
++  }
++});
++const send = (method, params = {}) => new Promise((res, rej) => {
++  const id = ++seq;
++  pend.set(id, { resolve: res, reject: rej });
++  ws.send(JSON.stringify({ id, method, params }));
++});
++const ev = async (expr) => {
++  const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
++  if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails.exception));
++  return r.result.value;
++};
++
++await send('Runtime.enable');
++for (let i = 0; i < 40; i++) {
++  if (await ev('!!(window.MW && window.MW.view)')) break;
++  await sleep(250);
++}
++await sleep(600);
++
++const out = await ev(`(() => {
++  const needle = ${JSON.stringify(needle)};
++  const sel = ${JSON.stringify(process.env.PROBE_SEL || '')};
++  if (sel) {
++    const el = document.querySelector(sel);
++    if (!el) return 'selector not found: ' + sel;
++    const cs = getComputedStyle(el);
++    return { tag: el.tagName, html: el.outerHTML.slice(0, 200),
++      borderLeft: cs.borderLeftWidth + ' ' + cs.borderLeftStyle + ' ' + cs.borderLeftColor,
++      paddingLeft: cs.paddingLeft, color: cs.color, margin: cs.margin };
++  }
++  const all = [...document.querySelectorAll('#editor *')];
++  const hit = all.find((e) => e.children.length === 0 && e.textContent.includes(needle)) || all.find((e) => e.textContent.includes(needle));
++  if (!hit) return 'not found';
++  const blk = hit.closest('p, li, blockquote, h1, h2, h3, pre, div') || hit;
++  const cs = getComputedStyle(blk);
++  const inner = [...blk.querySelectorAll('strong, em, del, code, a, s')].map((e) => e.tagName + ':' + e.textContent);
++  return {
++    blockTag: blk.tagName,
++    blockHTML: blk.outerHTML.slice(0, 400),
++    marksInBlock: inner,
++    borderLeft: cs.borderLeftWidth + ' ' + cs.borderLeftColor,
++    fontFamily: cs.fontFamily,
++    bodyFont: getComputedStyle(document.body).fontFamily,
++    hasCss: !!getComputedStyle(document.body).getPropertyValue('--page-width').trim(),
++  };
++})()`);
++console.log(JSON.stringify(out, null, 2));
++
++ws.close();
++app.kill();
+diff --git a/tests/shot.mjs b/tests/shot.mjs
+new file mode 100644
+index 0000000..c1afcbb
+--- /dev/null
++++ b/tests/shot.mjs
+@@ -0,0 +1,64 @@
++/** 打开一个 md 并截图，人眼验渲染用。用法: node tests/shot.mjs <md> [输出.png] */
++import { spawn, execSync } from 'node:child_process';
++import WebSocket from 'ws';
++import path from 'node:path';
++import fs from 'node:fs';
++import { fileURLToPath } from 'node:url';
++
++const HERE = path.dirname(fileURLToPath(import.meta.url));
++const ROOT = path.resolve(HERE, '..');
++const EXE = process.env.MW_EXE || path.join(ROOT, 'bin', 'Release', 'net10.0-windows', 'MarkWrite.exe');
++const PORT = 9227;
++const mdFile = process.argv[2];
++const outFile = process.argv[3] || path.join(ROOT, 'tests', 'shot.png');
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
++
++try { execSync('taskkill /IM MarkWrite.exe /F', { stdio: 'ignore' }); } catch { /* 没在跑 */ }
++await sleep(600);
++const app = spawn(EXE, [mdFile], {
++  env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + PORT },
++  stdio: 'ignore',
++});
++
++const page = await (async () => {
++  for (let i = 0; i < 80; i++) {
++    try {
++      const l = await (await fetch('http://127.0.0.1:' + PORT + '/json/list')).json();
++      const p = (l || []).find((t) => /app\.local/.test(t.url || ''));
++      if (p) return p;
++    } catch { /* 还没起来 */ }
++    await sleep(250);
++  }
++  throw new Error('no page');
++})();
++
++const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false });
++await new Promise((r) => ws.on('open', r));
++let seq = 0;
++const pend = new Map();
++ws.on('message', (b) => {
++  const m = JSON.parse(b.toString());
++  if (m.id && pend.has(m.id)) {
++    const p = pend.get(m.id);
++    pend.delete(m.id);
++    if (m.error) p.reject(new Error(JSON.stringify(m.error)));
++    else p.resolve(m.result);
++  }
++});
++const send = (method, params = {}) => new Promise((res, rej) => {
++  const id = ++seq;
++  pend.set(id, { resolve: res, reject: rej });
++  ws.send(JSON.stringify({ id, method, params }));
++});
++
++await send('Page.enable');
++await sleep(1200);
++if (process.env.SHOT_SCROLL) {
++  await send('Runtime.evaluate', { expression: `window.scrollTo(0, ${+process.env.SHOT_SCROLL})` });
++  await sleep(400);
++}
++const shot = await send('Page.captureScreenshot', { format: 'png' });
++fs.writeFileSync(outFile, Buffer.from(shot.data, 'base64'));
++console.log('saved', outFile);
++ws.close();
++app.kill();
+-- 
+2.56.0.windows.4
+

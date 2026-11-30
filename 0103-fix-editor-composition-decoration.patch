@@ -1,0 +1,34 @@
+From c2a4e9012b080f8516df2aa063cebb0112bee350 Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Fri, 27 Nov 2026 11:07:52 +0800
+Subject: [PATCH 103/111] =?UTF-8?q?fix(editor):=20composition=20=E6=9C=9F?=
+ =?UTF-8?q?=E9=97=B4=E4=B8=8D=E6=8C=82=20decoration=EF=BC=8C=E9=81=BF?=
+ =?UTF-8?q?=E5=85=8D=E8=BE=93=E5=85=A5=E6=B3=95=E9=87=8D=E6=8E=92=E5=AF=BC?=
+ =?UTF-8?q?=E8=87=B4=E6=8B=BC=E9=9F=B3=E8=A2=AB=E5=BD=93=E6=88=90=E6=AD=A3?=
+ =?UTF-8?q?=E6=96=87?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ Resources/editor/src/multicursor.js | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/Resources/editor/src/multicursor.js b/Resources/editor/src/multicursor.js
+index 3122c9b..2681cb7 100644
+--- a/Resources/editor/src/multicursor.js
++++ b/Resources/editor/src/multicursor.js
+@@ -180,7 +180,9 @@ export function multiCursorPlugin() {
+     },
+ 
+     props: {
+-      decorations: (state) => buildDecorations(state),
++      // composition 期间不挂任何装饰：往里插 widget/inline decoration 会让浏览器重排正在
++      // 组词的那段 DOM，输入法就会把拼音当正文再插一遍（表现成「wo'men我们」）。
++      decorations: (state) => (composing ? DecorationSet.empty : buildDecorations(state)),
+ 
+       handleDOMEvents: {
+         // Ctrl/Cmd + 左键加光标（普通点击交给 PM 自己，换选区时多余光标会自动收掉）
+-- 
+2.56.0.windows.4
+

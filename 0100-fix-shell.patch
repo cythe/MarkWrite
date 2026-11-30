@@ -1,0 +1,505 @@
+From 7665ab92f43415c606c92e69cee35b77c2831fe6 Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Thu, 26 Nov 2026 16:24:59 +0800
+Subject: [PATCH 100/111] =?UTF-8?q?fix(shell):=20=E6=9B=BF=E6=8D=A2?=
+ =?UTF-8?q?=E6=94=B9=E4=B8=BA=E5=8F=AA=E4=BD=9C=E7=94=A8=E4=BA=8E=E5=BD=93?=
+ =?UTF-8?q?=E5=89=8D=E6=96=87=E4=BB=B6=EF=BC=88=E4=B8=8D=E5=86=8D=E6=95=B4?=
+ =?UTF-8?q?=E7=9B=AE=E5=BD=95=E6=9B=BF=E6=8D=A2=EF=BC=89?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+上一版做成「全部替换」扫整个目录，这是错的范围。改为：
+- 搜索窗口的按钮叫「本文件替换」，只改当前打开的这篇；没开文件就提示先打开。
+- 改在编辑器里做，一次事务完成全部匹配：报告「已替换 N 处（未保存，Ctrl+S 落盘，
+  Ctrl+Z 可整体撤销）」，保留原有标记（**alpha** 换完还是加粗）。
+- 页面新增 replaceInDoc(find, repl)（暴露到 window.MW 便于测试），宿主用
+  {cmd:'replaceInDoc'} → {type:'replaceDone', count} 一问一答拿处数。
+- 删掉上一版引入的目录级替换：FolderSearch.ReplaceAll / ApplyReplaceAsync /
+  PendingDirtyNote / ReplaceText / CountOccurrences 全部移除。
+
+实测（CDP，tests/replace-in-doc.mjs）：
+输入「# t + alpha one + **alpha** two + alpha three」
+→ replaceInDoc 返回 3，md 变成「BETA one / **BETA** two / BETA three」（加粗保留）
+→ 真键 Ctrl+Z（CDP Input.dispatchKeyEvent）一按就整体回到 alpha 版本；
+宿主侧 {cmd:'replaceInDoc'} 回传 count=3 实测通过。sample 6 文件仍逐字节一致。
+---
+ MainWindow.Search.cs           | 140 +++++----------------------------
+ MainWindow.xaml.cs             |   8 ++
+ Resources/editor/app.bundle.js |  31 ++++++++
+ Resources/editor/src/main.js   |  38 +++++++++
+ Services/FolderSearch.cs       |  78 ------------------
+ tests/replace-in-doc.mjs       |  55 +++++++++++++
+ 6 files changed, 152 insertions(+), 198 deletions(-)
+ create mode 100644 tests/replace-in-doc.mjs
+
+diff --git a/MainWindow.Search.cs b/MainWindow.Search.cs
+index c40393f..7fdf518 100644
+--- a/MainWindow.Search.cs
++++ b/MainWindow.Search.cs
+@@ -16,6 +16,8 @@ public partial class MainWindow
+     // 搜索窗口是非模态的：点一条结果后它留着，方便接着点别的
+     private Window? _searchWindow;
+     private string _lastSearchQuery = "";
++    // 页面回「替换完成」时用它把处数带回来
++    private Action<int>? _replaceDone;
+ 
+     /* ===================== 全目录搜索 ===================== */
+ 
+@@ -144,14 +146,14 @@ public partial class MainWindow
+             Background = subBrush,
+             Foreground = fgBrush,
+             CaretBrush = fgBrush,
+-            ToolTip = "替换成什么（留空 = 删掉匹配到的文字）",
++            ToolTip = "替换成什么（留空 = 删掉匹配到的文字）；只作用于当前打开的这篇",
+         };
+         Grid.SetColumn(replBox, 0);
+         replBar.Children.Add(replBox);
+ 
+         var replaceBtn = new Button
+         {
+-            Content = "全部替换",
++            Content = "本文件替换",
+             Height = 30,
+             Padding = new Thickness(12, 0, 12, 0),
+             Margin = new Thickness(8, 0, 0, 0),
+@@ -290,34 +292,25 @@ public partial class MainWindow
+             var repl = replBox.Text;
+             if (q.Length == 0) { status.Text = "先在上面填要查找的内容"; box.Focus(); return; }
+             if (repl == q) { status.Text = "替换内容和查找内容一样，不用换"; return; }
+-            if (busy) return;
+-
+-            var note = PendingDirtyNote();
+-            var pick = AskDialog("全部替换",
+-                "目录：" + root + Environment.NewLine + Environment.NewLine +
+-                "把所有「" + q + "」换成「" + (repl.Length == 0 ? "（空）" : repl) + "」。" + Environment.NewLine + Environment.NewLine +
+-                "改的是目录里的笔记（assets/ 和 .history/ 不动）。" +
+-                (note.Length > 0 ? Environment.NewLine + Environment.NewLine + note : ""),
+-                new[] { "取消", "替换" }, defaultIndex: 0, cancelIndex: 0);
+-            if (pick != 1) return;
+-
+-            busy = true;
+-            status.Text = "替换中…";
+-            string msg;
+-            try
++            if (_current == null || string.IsNullOrEmpty(_current.FilePath))
+             {
+-                msg = await ApplyReplaceAsync(root, q, repl, includeTxt.IsChecked == true);
+-            }
+-            catch (Exception ex)
+-            {
+-                status.Text = "替换失败：" + ex.Message;
+-                busy = false;
++                status.Text = "先打开一篇笔记，再替换（替换只作用于当前这篇）";
+                 return;
+             }
+-            busy = false;
+-            status.Text = msg;
+-            Toast(msg);
+-            await RunSearch();
++
++            status.Text = "替换中…";
++            var tcs = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
++            _replaceDone = n => tcs.TrySetResult(n);
++            Send(new { cmd = "replaceInDoc", find = q, replace = repl });
++            var done = await Task.WhenAny(tcs.Task, Task.Delay(3000));
++            if (done != tcs.Task) { _replaceDone = null; status.Text = "替换没有回应，再试一次"; return; }
++
++            var n = tcs.Task.Result;
++            var name = _current.SafeName;
++            status.Text = n == 0
++                ? $"「{name}」里没有「{q}」"
++                : $"「{name}」已替换 {n} 处（未保存，Ctrl+S 落盘，Ctrl+Z 可整体撤销）";
++            if (n > 0) Toast($"已替换 {n} 处");
+         }
+ 
+         box.KeyDown += async (_, e) =>
+@@ -344,99 +337,6 @@ public partial class MainWindow
+         win.Show();
+     }
+ 
+-    /// <summary>有未保存改动的打开文件提示语（没有就返回空串）</summary>
+-    private string PendingDirtyNote()
+-    {
+-        var n = _tabs.Count(t => t.Dirty && !string.IsNullOrEmpty(t.FilePath));
+-        return n > 0 ? "另外 " + n + " 个打开着的文件有未保存改动，那些只在编辑器里替换，等你保存。" : "";
+-    }
+-
+-    /// <summary>
+-    /// 全目录替换：返回给用户看的一句话。
+-    /// 当前标签用编辑器里的真实内容（可能比磁盘新）；其它有未保存改动的标签只换内存、不动磁盘。
+-    /// </summary>
+-    private async Task<string> ApplyReplaceAsync(string root, string query, string replacement, bool includeTxt)
+-    {
+-        var live = new Dictionary<string, string>();
+-        if (_current?.FilePath is string cp && File.Exists(cp))
+-            live[cp] = await GetContentAsync();
+-
+-        var skip = new HashSet<string>();
+-        foreach (var t in _tabs)
+-        {
+-            if (ReferenceEquals(t, _current) || string.IsNullOrEmpty(t.FilePath)) continue;
+-            if (!t.Dirty) continue;
+-            skip.Add(t.FilePath!);
+-            live.Remove(t.FilePath!);
+-        }
+-
+-        var outcome = await Task.Run(() => FolderSearch.ReplaceAll(root, query, replacement, includeTxt, false, live, skip));
+-
+-        // 内存里那几份有未保存改动的也换掉（磁盘留给他们自己保存）
+-        var memHits = 0;
+-        foreach (var t in _tabs)
+-        {
+-            if (string.IsNullOrEmpty(t.FilePath) || !skip.Contains(t.FilePath!)) continue;
+-            var before = t.Content ?? "";
+-            var after = ReplaceText(before, query, replacement);
+-            if (after == before) continue;
+-            memHits += CountOccurrences(before, query);
+-            t.Content = after;
+-            if (ReferenceEquals(t, _current)) LoadTabIntoEditor(t);
+-        }
+-
+-        // 当前标签（如果被改过）：按磁盘新内容重载，脏标记清掉
+-        if (_current?.FilePath is string cur && outcome.Changed.Contains(cur))
+-        {
+-            try
+-            {
+-                var fresh = File.ReadAllText(cur);
+-                _current.Content = fresh;
+-                var ratio = _current.ScrollRatio;
+-                LoadTabIntoEditor(_current);
+-                _current.Dirty = false;
+-                _current.ScrollRatio = ratio;
+-                RefreshLinks(_current);
+-            }
+-            catch { }
+-        }
+-
+-        ReloadTree();
+-
+-        var msg = $"已替换 {outcome.Count} 处（{outcome.Files} 个文件）";
+-        if (outcome.Failed > 0) msg += $"，{outcome.Failed} 个写入失败";
+-        if (memHits > 0) msg += $"；另有 {memHits} 处在未保存的标签里，请手动保存";
+-        return msg;
+-    }
+-
+-    private static string ReplaceText(string text, string query, string replacement)
+-    {
+-        if (string.IsNullOrEmpty(text) || query.Length == 0 || !text.Contains(query, StringComparison.OrdinalIgnoreCase))
+-            return text;
+-        var sb = new System.Text.StringBuilder(text.Length);
+-        var i = 0;
+-        while (i < text.Length)
+-        {
+-            if (i + query.Length <= text.Length &&
+-                string.Compare(text, i, query, 0, query.Length, StringComparison.OrdinalIgnoreCase) == 0)
+-            {
+-                sb.Append(replacement);
+-                i += query.Length;
+-            }
+-            else sb.Append(text[i++]);
+-        }
+-        return sb.ToString();
+-    }
+-
+-    private static int CountOccurrences(string text, string query)
+-    {
+-        if (string.IsNullOrEmpty(text) || query.Length == 0) return 0;
+-        var n = 0;
+-        var i = 0;
+-        while ((i = text.IndexOf(query, i, StringComparison.OrdinalIgnoreCase)) >= 0) { n++; i += query.Length; }
+-        return n;
+-    }
+-
+     /// <summary>打开搜索命中的文件，并把光标落到命中的文字上</summary>
+     private async Task OpenSearchHitAsync(SearchHit hit, string query)
+     {
+diff --git a/MainWindow.xaml.cs b/MainWindow.xaml.cs
+index ca52a05..69916d9 100644
+--- a/MainWindow.xaml.cs
++++ b/MainWindow.xaml.cs
+@@ -538,6 +538,14 @@ public partial class MainWindow : Window
+                     HandleChange(root);
+                     break;
+ 
++                case "replaceDone": {
++                    var n = 0;
++                    try { n = root.GetProperty("count").GetInt32(); } catch { }
++                    _replaceDone?.Invoke(n);
++                    _replaceDone = null;
++                    break;
++                }
++
+                 case "forwardLinks":
+                     // 页面只在插入/删除 wikilink 节点时发这条，平时不会打扰
+                     if (root.TryGetProperty("loadSeq", out var flSeq) && flSeq.TryGetInt32(out var fs2) && fs2 != _loadSeq) break;
+diff --git a/Resources/editor/app.bundle.js b/Resources/editor/app.bundle.js
+index cc5bf6c..8508771 100644
+--- a/Resources/editor/app.bundle.js
++++ b/Resources/editor/app.bundle.js
+@@ -24405,6 +24405,11 @@
+       case "insert":
+         if (m.text) insertSnippet(m.text);
+         break;
++      case "replaceInDoc": {
++        const n = replaceInDoc(String(m.find || ""), String(m.replace == null ? "" : m.replace));
++        post2({ type: "replaceDone", count: n });
++        break;
++      }
+       case "gotoText": {
+         const q = String(m.text || "").trim();
+         if (!q) break;
+@@ -24480,6 +24485,31 @@
+     }
+   }
+   if (host && host.addEventListener) host.addEventListener("message", (e) => onHost(e.data));
++  function replaceInDoc(find, repl) {
++    if (!find) return 0;
++    const needle = find.toLowerCase();
++    const hits = [];
++    view.state.doc.descendants((node, pos) => {
++      if (!node.isText) return true;
++      const text2 = node.text || "";
++      const lower = text2.toLowerCase();
++      let i = 0;
++      while ((i = lower.indexOf(needle, i)) >= 0) {
++        hits.push({ from: pos + i, to: pos + i + find.length, marks: node.marks });
++        i += find.length;
++      }
++      return true;
++    });
++    if (hits.length === 0) return 0;
++    let tr = view.state.tr;
++    for (let k = hits.length - 1; k >= 0; k--) {
++      const h = hits[k];
++      tr = tr.replaceWith(h.from, h.to, repl.length ? schema2.text(repl, h.marks) : []);
++    }
++    view.dispatch(tr);
++    view.focus();
++    return hits.length;
++  }
+   var scroller = document.scrollingElement || document.documentElement;
+   var scrollTimer = null;
+   window.addEventListener("scroll", () => {
+@@ -24648,6 +24678,7 @@
+   installContextMenu(view);
+   blankClickToCaret();
+   window.MW = {
++    replaceInDoc,
+     nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
+     // 排查用：暴露 prosemirror-tables 的几个定位工具
+     tables: { findTable, TableMap, isInTable, goToNextCell },
+diff --git a/Resources/editor/src/main.js b/Resources/editor/src/main.js
+index d916945..b402f2b 100644
+--- a/Resources/editor/src/main.js
++++ b/Resources/editor/src/main.js
+@@ -1444,6 +1444,11 @@ function onHost(msg) {
+     case 'insert':
+       if (m.text) insertSnippet(m.text);
+       break;
++    case 'replaceInDoc': {
++      const n = replaceInDoc(String(m.find || ''), String(m.replace == null ? '' : m.replace));
++      post({ type: 'replaceDone', count: n });
++      break;
++    }
+     case 'gotoText': {
+       // 目录搜索命中：找到第一处包含这段文字的文本块，选中并滚过去
+       const q = String(m.text || '').trim();
+@@ -1522,6 +1527,38 @@ function onHost(msg) {
+ 
+ if (host && host.addEventListener) host.addEventListener('message', (e) => onHost(e.data));
+ 
++/* ---------------- 本文件批量替换 ---------------- */
++
++/**
++ * 把当前文档里所有 find 换成 replace（大小写不敏感），一次事务完成 —— Ctrl+Z 可整体撤销。
++ * 返回替换处数。
++ */
++function replaceInDoc(find, repl) {
++  if (!find) return 0;
++  const needle = find.toLowerCase();
++  const hits = [];
++  view.state.doc.descendants((node, pos) => {
++    if (!node.isText) return true;
++    const text = node.text || '';
++    const lower = text.toLowerCase();
++    let i = 0;
++    while ((i = lower.indexOf(needle, i)) >= 0) {
++      hits.push({ from: pos + i, to: pos + i + find.length, marks: node.marks });
++      i += find.length;
++    }
++    return true;
++  });
++  if (hits.length === 0) return 0;
++  let tr = view.state.tr;
++  for (let k = hits.length - 1; k >= 0; k--) {
++    const h = hits[k];
++    tr = tr.replaceWith(h.from, h.to, repl.length ? schema.text(repl, h.marks) : []);
++  }
++  view.dispatch(tr);
++  view.focus();
++  return hits.length;
++}
++
+ /* ---------------- 滚动比例（多标签恢复位置用） ---------------- */
+ 
+ const scroller = document.scrollingElement || document.documentElement;
+@@ -1718,6 +1755,7 @@ installContextMenu(view);
+ blankClickToCaret();
+ 
+ window.MW = {
++  replaceInDoc,
+   nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
+   // 排查用：暴露 prosemirror-tables 的几个定位工具
+   tables: { findTable, TableMap, isInTable, goToNextCell },
+diff --git a/Services/FolderSearch.cs b/Services/FolderSearch.cs
+index 2631ac3..e030c1d 100644
+--- a/Services/FolderSearch.cs
++++ b/Services/FolderSearch.cs
+@@ -58,82 +58,4 @@ public static class FolderSearch
+         }
+         return hits;
+     }
+-
+-    /// <summary>批量替换结果：Files=改到的文件数，Count=替换处数，Failed=写失败的文件数</summary>
+-    public sealed record ReplaceOutcome(int Files, int Count, int Failed, List<string> Changed);
+-
+-    /// <summary>
+-    /// 在目录里把所有 query 换成 replacement。
+-    /// liveContent：路径 → 编辑器里的最新内容（给「打开着的文件」用，避免用磁盘上的旧版本覆盖未保存的修改）。
+-    /// 不碰 assets/ 和 .history/。
+-    /// </summary>
+-    public static ReplaceOutcome ReplaceAll(string root, string query, string replacement,
+-        bool includeTxt = false, bool caseSensitive = false, IDictionary<string, string>? liveContent = null,
+-        ISet<string>? skipWrite = null)
+-    {
+-        var changed = new List<string>();
+-        var count = 0;
+-        var failed = 0;
+-        if (string.IsNullOrWhiteSpace(root) || query.Length == 0 || !Directory.Exists(root))
+-            return new ReplaceOutcome(0, 0, 0, changed);
+-
+-        var cmp = caseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+-        IEnumerable<string> files;
+-        try
+-        {
+-            files = Directory.EnumerateFiles(root, "*.*", new EnumerationOptions
+-            {
+-                RecurseSubdirectories = true,
+-                IgnoreInaccessible = true,
+-                MaxRecursionDepth = 8,
+-            });
+-        }
+-        catch { return new ReplaceOutcome(0, 0, 0, changed); }
+-
+-        foreach (var f in files)
+-        {
+-            var ext = Path.GetExtension(f).ToLowerInvariant();
+-            if (!NoteExts.Contains(ext) && !(includeTxt && ext == ".txt")) continue;
+-            if (f.Contains(Path.DirectorySeparatorChar + "assets" + Path.DirectorySeparatorChar)) continue;
+-            if (f.Contains(Path.DirectorySeparatorChar + HistoryStore.DirName + Path.DirectorySeparatorChar)) continue;
+-
+-            string text;
+-            var fromLive = false;
+-            try
+-            {
+-                if (liveContent != null && liveContent.TryGetValue(f, out var live)) { text = live; fromLive = true; }
+-                else text = File.ReadAllText(f);
+-            }
+-            catch { continue; }
+-
+-            if (text.IndexOf(query, cmp) < 0) continue;
+-            if (skipWrite != null && skipWrite.Contains(f)) continue;   // 有未保存改动的标签：只在内存里换
+-
+-            var sb = new System.Text.StringBuilder(text.Length);
+-            var local = 0;
+-            var i = 0;
+-            while (i < text.Length)
+-            {
+-                if (i + query.Length <= text.Length && string.Compare(text, i, query, 0, query.Length, cmp) == 0)
+-                {
+-                    sb.Append(replacement);
+-                    i += query.Length;
+-                    local++;
+-                }
+-                else sb.Append(text[i++]);
+-            }
+-            if (local == 0) continue;
+-
+-            try
+-            {
+-                File.WriteAllText(f, sb.ToString(), new System.Text.UTF8Encoding(false));
+-                TextCache.Invalidate(f);
+-                WikiIndex.Invalidate(f);
+-                changed.Add(f);
+-                count += local;
+-            }
+-            catch { failed++; if (fromLive) { /* 内存里那份由调用方处理 */ } }
+-        }
+-        return new ReplaceOutcome(changed.Count, count, failed, changed);
+-    }
+ }
+diff --git a/tests/replace-in-doc.mjs b/tests/replace-in-doc.mjs
+new file mode 100644
+index 0000000..cb0a860
+--- /dev/null
++++ b/tests/replace-in-doc.mjs
+@@ -0,0 +1,55 @@
++import WebSocket from 'ws';
++
++const port = process.argv[2] || '9241';
++const find = process.argv[3] || 'alpha';
++const repl = process.argv[4] || 'BETA';
++
++const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
++const page = (list || []).find((t) => /app\.local/.test(t.url || ''));
++const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false });
++await new Promise((r) => ws.on('open', r));
++let seq = 0;
++const pending = new Map();
++ws.on('message', (b) => {
++  const m = JSON.parse(b.toString());
++  if (m.id && pending.has(m.id)) {
++    const p = pending.get(m.id);
++    pending.delete(m.id);
++    m.error ? p.reject(new Error(JSON.stringify(m.error))) : p.resolve(m.result);
++  }
++});
++const send = (method, params = {}) =>
++  new Promise((resolve, reject) => {
++    const id = ++seq;
++    pending.set(id, { resolve, reject });
++    ws.send(JSON.stringify({ id, method, params }));
++  });
++const ev = async (expr) => {
++  const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
++  if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails.exception));
++  return r.result.value;
++};
++
++const before = await ev('window.MW.toMarkdown()');
++const n = await ev(`window.MW.replaceInDoc(${JSON.stringify(find)}, ${JSON.stringify(repl)})`);
++const after = await ev('window.MW.toMarkdown()');
++
++// 真键 Ctrl+Z：合成事件不触发 PM 的 undo，必须走 CDP Input
++const key = async (type, k, code, mods = 2) => {
++  await send('Input.dispatchKeyEvent', {
++    type,
++    modifiers: mods,
++    key: k,
++    code,
++    windowsVirtualKeyCode: k === 'z' ? 90 : 0,
++    nativeVirtualKeyCode: k === 'z' ? 90 : 0,
++  });
++};
++await key('rawKeyDown', 'z', 'KeyZ');
++await key('keyUp', 'z', 'KeyZ');
++await new Promise((r) => setTimeout(r, 400));
++
++const undone = await ev('window.MW.toMarkdown()');
++
++console.log(JSON.stringify({ n, before, after, undone }, null, 1));
++process.exit(0);
+-- 
+2.56.0.windows.4
+

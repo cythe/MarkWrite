@@ -1,0 +1,85 @@
+From d7691609621120cd61e7bc92d379ea43f7687536 Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Thu, 26 Nov 2026 14:13:04 +0800
+Subject: [PATCH 091/111] =?UTF-8?q?fix(shell):=20=E5=8E=BB=E6=8E=89?=
+ =?UTF-8?q?=E5=8E=86=E5=8F=B2=E7=89=88=E6=9C=AC=E9=87=8C=E7=9A=84=E3=80=8C?=
+ =?UTF-8?q?=E4=B8=B4=E6=97=B6=C2=B7=E8=BD=BD=E5=85=A5=E5=89=8D=E3=80=8D?=
+ =?UTF-8?q?=E6=9D=A1=E7=9B=AE?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+用户反馈：点一次「载入前」又冒出一个新的「载入前」，无限套娃，很混乱；
+而且所有能回退的状态本来就在磁盘快照里，多这一层没有必要。
+
+- 删掉 _historySession 与会话临时条目，列表回到两段：
+  ① 当前版本（磁盘上，固定第一条，点它回到最新） ② 磁盘上的历史快照；
+- 载入历史前如果文档有未保存改动，恢复「继续？是/否」确认（不再靠临时条目兜底）；
+- 点历史版本仍然不写任何文件。
+
+实测：保存三次后列表为 当前版本(20B) / 14:11:57(17B) / 14:11:56(14B) / 14:11:55(11B)；
+点 17B 那条 → 编辑器 startabcdef，.history 仍是 3 个文件；再点「当前版本」→ 回到 startabcdefghi。
+---
+ MainWindow.History.cs | 25 +++++++++----------------
+ 1 file changed, 9 insertions(+), 16 deletions(-)
+
+diff --git a/MainWindow.History.cs b/MainWindow.History.cs
+index 05d5b43..cf6cc10 100644
+--- a/MainWindow.History.cs
++++ b/MainWindow.History.cs
+@@ -16,8 +16,6 @@ public partial class MainWindow
+     /* ===================== 历史版本 ===================== */
+ 
+     private Window? _historyWindow;
+-    // 本窗口会话里「载入历史之前的内容」——只放内存，不产生 .history 文件
+-    private readonly List<(DateTime At, string Text)> _historySession = new();
+ 
+     private void ShowHistory()
+     {
+@@ -209,17 +207,7 @@ public partial class MainWindow
+                     status.Text = "已回到磁盘上的最新版本。";
+                 });
+ 
+-            // ② 本次会话里「载入历史前」的内容，只存在内存里，关窗即消失
+-            for (int i = _historySession.Count - 1; i >= 0; i--)
+-            {
+-                var ent = _historySession[i];
+-                Row("临时 · " + ent.At.ToString("HH:mm:ss") + "（载入前）",
+-                    ent.Text.Length + " 字符   ·   只在本次会话里",
+-                    "回到载入历史之前的内容（不会写入 .history）",
+-                    () => { ApplyHistoryText(ent.Text, "临时版本"); FillList(); });
+-            }
+-
+-            // ③ 磁盘上的历史快照
++            // ② 磁盘上的历史快照（每次保存前自动留的那些）
+             foreach (var h in HistoryStore.ListSnapshots(tab.FilePath!, _folderRoot))
+             {
+                 var hit = h;
+@@ -269,8 +257,13 @@ public partial class MainWindow
+         var tab = _current;
+         if (tab == null) return;
+ 
+-        if (!string.IsNullOrEmpty(tab.Content) && tab.Content != text)
+-            _historySession.Add((DateTime.Now, tab.Content));
++        if (tab.Dirty && tab.Content != text)
++        {
++            var r = MessageBox.Show(
++                "当前文档还有未保存的改动，载入历史版本会丢弃它们。继续？",
++                "MarkWrite", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
++            if (r != MessageBoxResult.Yes) return;
++        }
+ 
+         tab.Content = text;
+         tab.Dirty = true;
+@@ -278,7 +271,7 @@ public partial class MainWindow
+         RefreshLinks(tab);
+         UpdateChrome();
+         RebuildTabStrip();
+-        Toast("已载入 " + label + "（点「当前版本」可回到磁盘最新）");
++        Toast("已载入 " + label + "；点列表第一条「当前版本」可回到磁盘上的最新内容");
+         afterLoad?.Invoke();
+     }
+ }
+-- 
+2.56.0.windows.4
+

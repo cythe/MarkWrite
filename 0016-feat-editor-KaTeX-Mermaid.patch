@@ -1,0 +1,841 @@
+From fdc7cd88a33613bf0542a571969c215e92e9085d Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Fri, 20 Nov 2026 18:45:52 +0800
+Subject: [PATCH 016/111] =?UTF-8?q?feat(editor):=20=E5=85=AC=E5=BC=8F?=
+ =?UTF-8?q?=EF=BC=88KaTeX=EF=BC=89=E5=92=8C=20Mermaid=20=E5=9B=BE=E8=A1=A8?=
+ =?UTF-8?q?=E6=8E=A5=E4=B8=8A?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+公式：
+- schema 加 math_inline / math_block（原子节点，LaTeX 存在 attrs.text）
+- md.js 给 markdown-it 补两条规则：$...$ 行内、$$ 换行 ... 换行 $$ 块级
+  （escape 规则本来就关着，公式里的 \frac \, 不会丢）
+- math_block 的 token 用 node:（addNode）注册 —— 用 block: 会往原子节点里塞文本，
+  整块会被丢掉
+- 序列化写回 $x$ 和 $$ 换行 内容 换行 $$，sample 6 个文件仍逐字节一致
+- node view：KaTeX 渲染，双击就地改 LaTeX（行内输入框 / 块级 textarea，
+  回车或 Ctrl+Enter 应用，Esc 取消），改完立刻重渲染
+
+Mermaid：
+- 代码块语言是 mermaid 时，代码块下面挂一个 .mermaid-preview，
+  350ms 防抖后调用 mermaid.render；改了代码自动重画
+- 注意 mermaid v10 的 render 只返回 Promise，第三个参数传回调会让它直接失败
+  （第一版就是这么挂的，报"解析失败"但没消息）
+- 解析失败时在预览位显示错误首行，不是静默空白
+
+index.html 补上 vendor/katex/katex.min.css+js、vendor/mermaid.min.js。
+
+验证：真机 feature-tour.md 里行内 E=mc² 与块级积分公式都渲染成排版公式；
+mermaid 代码块下出现 SVG（probe 确认 svg=true，代码块与图形不重叠）；
+sample 6 个文件 node 与真机逐字节一致；代码块输入/回车仍正常；Release 0 警告 0 错误。
+---
+ Resources/editor/app.bundle.js | 243 ++++++++++++++++++++++++++++++++-
+ Resources/editor/index.html    |   3 +
+ Resources/editor/src/main.js   | 152 ++++++++++++++++++++-
+ Resources/editor/src/md.js     |  80 +++++++++++
+ Resources/editor/src/schema.js |  11 +-
+ Resources/editor/styles.css    |  51 +++++++
+ tools/math-check.mjs           |   8 ++
+ tools/math-check2.mjs          |  10 ++
+ tools/math-tokens.mjs          |   5 +
+ 9 files changed, 559 insertions(+), 4 deletions(-)
+ create mode 100644 tools/math-check.mjs
+ create mode 100644 tools/math-check2.mjs
+ create mode 100644 tools/math-tokens.mjs
+
+diff --git a/Resources/editor/app.bundle.js b/Resources/editor/app.bundle.js
+index 456fa53..e681045 100644
+--- a/Resources/editor/app.bundle.js
++++ b/Resources/editor/app.bundle.js
+@@ -20828,7 +20828,7 @@
+     ...withTable.get("ordered_list"),
+     attrs: { order: { default: 1 }, delim: { default: "." } }
+   });
+-  var nodes = withBullet.update("list_item", {
++  var taskListItem = {
+     ...schema.spec.nodes.get("list_item"),
+     // null = 普通列表项；true / false = 任务项（序列化成 "- [x] " / "- [ ] "）
+     attrs: { checked: { default: null } },
+@@ -20841,6 +20841,23 @@
+         ["div", { class: "task-body" }, 0]
+       ];
+     }
++  };
++  var nodes = withBullet.update("list_item", taskListItem).append({
++    math_inline: {
++      inline: true,
++      group: "inline",
++      atom: true,
++      attrs: { text: { default: "" } },
++      parseDOM: [{ tag: "span[data-math-inline]", getAttrs: (dom) => ({ text: dom.getAttribute("data-text") || "" }) }],
++      toDOM: (node) => ["span", { "data-math-inline": "1", "data-text": node.attrs.text }]
++    },
++    math_block: {
++      group: "block",
++      atom: true,
++      attrs: { text: { default: "" } },
++      parseDOM: [{ tag: "div[data-math-block]", getAttrs: (dom) => ({ text: dom.getAttribute("data-text") || "" }) }],
++      toDOM: (node) => ["div", { "data-math-block": "1", "data-text": node.attrs.text }]
++    }
+   });
+   var marks = schema.spec.marks.addToEnd("strike", {
+     parseDOM: [{ tag: "del" }, { tag: "s" }],
+@@ -20853,6 +20870,70 @@
+   var IND = 4;
+   var mdBase = lib_default({ html: true, linkify: false });
+   mdBase.disable("escape");
++  mdBase.inline.ruler.after("escape", "math_inline", (state, silent) => {
++    const start = state.pos;
++    if (state.src.charCodeAt(start) !== 36) return false;
++    if (state.src.charCodeAt(start + 1) === 36) return false;
++    let pos = start + 1;
++    while (pos < state.posMax) {
++      const ch = state.src.charCodeAt(pos);
++      if (ch === 92) {
++        pos += 2;
++        continue;
++      }
++      if (ch === 36) break;
++      pos++;
++    }
++    if (pos >= state.posMax) return false;
++    const content = state.src.slice(start + 1, pos);
++    if (!content.trim() || /^\s/.test(content) || /\s$/.test(content)) return false;
++    if (!silent) {
++      const token = state.push("math_inline", "math", 0);
++      token.content = content;
++      token.markup = "$";
++    }
++    state.pos = pos + 1;
++    return true;
++  });
++  mdBase.block.ruler.before("fence", "math_block", (state, startLine, endLine, silent) => {
++    const begin = state.bMarks[startLine] + state.tShift[startLine];
++    const first = state.src.slice(begin, state.eMarks[startLine]);
++    if (first.slice(0, 2) !== "$$") return false;
++    const rest = first.slice(2);
++    if (rest.length > 4 && rest.slice(-2) === "$$") {
++      if (silent) return true;
++      const token2 = state.push("math_block", "math", 0);
++      token2.block = true;
++      token2.content = rest.slice(0, -2).trim();
++      token2.map = [startLine, startLine + 1];
++      state.line = startLine + 1;
++      return true;
++    }
++    let next = startLine + 1;
++    let closed = -1;
++    let lastBody = "";
++    for (; next < endLine; next++) {
++      const text2 = state.src.slice(state.bMarks[next] + state.tShift[next], state.eMarks[next]);
++      if (text2.trim().slice(-2) === "$$") {
++        lastBody = text2.trim().slice(0, -2);
++        closed = next;
++        break;
++      }
++    }
++    if (closed < 0) return false;
++    if (silent) return true;
++    const lines = [];
++    for (let i = startLine + 1; i < closed; i++) {
++      lines.push(state.src.slice(state.bMarks[i] + state.tShift[i], state.eMarks[i]));
++    }
++    lines.push(lastBody);
++    const token = state.push("math_block", "math", 0);
++    token.block = true;
++    token.content = lines.join(String.fromCharCode(10)).trim();
++    token.map = [startLine, closed + 1];
++    state.line = closed + 1;
++    return true;
++  });
+   function pruneTables(tokens, src) {
+     const out = [];
+     const lines = src.split(String.fromCharCode(10));
+@@ -20913,6 +20994,10 @@
+   var parser = new MarkdownParser(schema2, md, {
+     ...defaultMarkdownParser.tokens,
+     softbreak: { node: "hard_break" },
++    math_inline: { node: "math_inline", getAttrs: (tok) => ({ text: tok.content }) },
++    // 用 node:（addNode）而不是 block:：math_block 是原子节点，
++    // block: 的处理方式会往节点里塞文本，原子节点塞不进去，结果整块被丢掉
++    math_block: { node: "math_block", getAttrs: (tok) => ({ text: tok.content }) },
+     s: { mark: "strike" },
+     table_raw: { block: "table_raw", getAttrs: (tok) => ({ raw: tok.content || "" }) },
+     bullet_list: {
+@@ -21042,6 +21127,8 @@
+         out += t;
+       } else if (child.type.name === "hard_break") {
+         out += "\n";
++      } else if (child.type.name === "math_inline") {
++        out += "$" + (child.attrs.text || "") + "$";
+       } else if (child.type.name === "image") {
+         out += `![${child.attrs.alt || ""}](${child.attrs.src}${child.attrs.title ? ' "' + child.attrs.title + '"' : ""})`;
+       }
+@@ -21071,6 +21158,8 @@
+         return pad + "```" + (node.attrs.params || "") + "\n" + node.textContent + "\n" + pad + "```";
+       case "horizontal_rule":
+         return pad + "---";
++      case "math_block":
++        return pad + "$$" + String.fromCharCode(10) + (node.attrs.text || "") + String.fromCharCode(10) + pad + "$$";
+       case "table_raw":
+         return node.attrs.raw;
+       case "table": {
+@@ -21398,6 +21487,97 @@
+       tableEditing()
+     ];
+   }
++  function katexHtml(text2, display) {
++    const k = window.katex;
++    if (!k || !k.renderToString) return null;
++    try {
++      return k.renderToString(text2, { displayMode: display, throwOnError: false, strict: false });
++    } catch (e) {
++      return null;
++    }
++  }
++  function mathView(node, view2, getPos, display) {
++    const dom = document.createElement(display ? "div" : "span");
++    dom.className = display ? "math-block" : "math-inline";
++    dom.setAttribute("contenteditable", "false");
++    let current = node;
++    let editing = false;
++    const paint = () => {
++      const text2 = current.attrs.text || "";
++      const html = katexHtml(text2, display);
++      dom.textContent = "";
++      if (html) dom.innerHTML = html;
++      else {
++        const raw = document.createElement("code");
++        raw.className = "math-raw";
++        raw.textContent = (display ? "$$" : "$") + text2 + (display ? "$$" : "$");
++        dom.appendChild(raw);
++      }
++      dom.title = "\u53CC\u51FB\u6539\u516C\u5F0F";
++    };
++    const commit = (text2) => {
++      if (typeof getPos !== "function") return;
++      const pos = getPos();
++      const n = view2.state.doc.nodeAt(pos);
++      if (!n) return;
++      view2.dispatch(view2.state.tr.setNodeMarkup(pos, null, { ...n.attrs, text: text2 }));
++    };
++    const startEdit = () => {
++      if (editing) return;
++      editing = true;
++      const input = document.createElement(display ? "textarea" : "input");
++      input.className = "math-edit";
++      input.value = current.attrs.text || "";
++      input.spellcheck = false;
++      if (display) input.rows = Math.min(6, Math.max(2, input.value.split("\n").length || 1));
++      dom.appendChild(input);
++      let done = false;
++      const finish = (save) => {
++        if (done) return;
++        done = true;
++        editing = false;
++        const val = input.value;
++        input.remove();
++        if (save) commit(val);
++        else paint();
++      };
++      input.addEventListener("keydown", (e) => {
++        e.stopPropagation();
++        if (e.key === "Enter" && (display ? e.ctrlKey || e.metaKey : true)) {
++          e.preventDefault();
++          finish(true);
++        } else if (e.key === "Escape") {
++          e.preventDefault();
++          finish(false);
++        }
++      });
++      input.addEventListener("blur", () => setTimeout(() => finish(true), 120));
++      input.focus();
++      input.select();
++    };
++    paint();
++    dom.addEventListener("dblclick", (e) => {
++      e.preventDefault();
++      e.stopPropagation();
++      startEdit();
++    });
++    return {
++      dom,
++      update(nd) {
++        if (nd.type !== node.type) return false;
++        current = nd;
++        if (!editing) paint();
++        return true;
++      },
++      stopEvent(e) {
++        const t = e.target;
++        return !!(t && t.closest && t.closest(".math-edit"));
++      },
++      ignoreMutation() {
++        return true;
++      }
++    };
++  }
+   function selectionNear(doc3, pos, bias = 1) {
+     const at = Math.max(0, Math.min(pos, doc3.content.size));
+     const $p = doc3.resolve(at);
+@@ -21528,6 +21708,9 @@
+     pre.className = "code-edit";
+     const code2 = document.createElement("code");
+     pre.appendChild(code2);
++    const preview = document.createElement("div");
++    preview.className = "mermaid-preview";
++    preview.setAttribute("contenteditable", "false");
+     const badge = document.createElement("button");
+     badge.type = "button";
+     badge.className = "code-lang";
+@@ -21554,7 +21737,57 @@
+     };
+     syncChrome(node);
+     paint(node);
+-    wrap3.append(hl, pre, badge);
++    let mermaidTimer = null;
++    let mermaidSeq = 0;
++    const renderMermaid = () => {
++      preview.dataset.lang = langOf(current) || "(empty)";
++      if (langOf(current) !== "mermaid") {
++        preview.textContent = "";
++        preview.style.display = "none";
++        return;
++      }
++      const mm = window.mermaid;
++      if (!mm) {
++        preview.style.display = "none";
++        return;
++      }
++      preview.style.display = "";
++      const text2 = current.textContent;
++      const seq = ++mermaidSeq;
++      const finish2 = (svg) => {
++        if (seq !== mermaidSeq) return;
++        if (typeof svg === "string" && svg.indexOf("<svg") >= 0) {
++          preview.innerHTML = svg;
++        } else if (svg && svg.svg) {
++          preview.innerHTML = svg.svg;
++        } else {
++          preview.innerHTML = "";
++        }
++      };
++      const fail = (err) => {
++        if (seq !== mermaidSeq) return;
++        preview.innerHTML = "";
++        const msg = document.createElement("div");
++        msg.className = "mermaid-error";
++        const detail = err && (err.message || err.str || err);
++        msg.textContent = "Mermaid \u89E3\u6790\u5931\u8D25\uFF1A" + String(detail || "").split(String.fromCharCode(10))[0].slice(0, 120);
++        preview.appendChild(msg);
++      };
++      try {
++        const theme = document.documentElement.classList.contains("dark") ? "dark" : "default";
++        mm.initialize({ startOnLoad: false, theme, securityLevel: "loose" });
++        const id = "mmd-" + seq + "-" + Math.random().toString(36).slice(2);
++        const ret = mm.render(id, text2);
++        if (ret && typeof ret.then === "function") ret.then(finish2).catch(fail);
++        else if (typeof ret === "string") finish2(ret);
++      } catch (e) {
++        fail(e);
++      }
++    };
++    const scheduleMermaid = () => {
++      if (mermaidTimer) clearTimeout(mermaidTimer);
++      mermaidTimer = setTimeout(renderMermaid, 350);
++    };
+     const LANGS = [
+       "js",
+       "javascript",
+@@ -21695,6 +21928,9 @@
+       startLangEdit();
+     });
+     badge.addEventListener("click", startLangEdit);
++    wrap3.append(hl, pre, badge);
++    wrap3.append(preview);
++    renderMermaid();
+     return {
+       dom: wrap3,
+       contentDOM: code2,
+@@ -21705,6 +21941,7 @@
+         current = nd;
+         if (!sameLang) syncChrome(nd);
+         if (!sameText) paint(nd);
++        if (!sameLang || !sameText) scheduleMermaid();
+         return true;
+       },
+       // badge / 下拉 / 输入框这些外壳不归 PM 管：不让它接事件，也别因为它重画 node view
+@@ -21741,6 +21978,8 @@
+     }),
+     nodeViews: {
+       code_block: (node, view2, getPos) => codeView(node, view2, getPos),
++      math_inline: (node, view2, getPos) => mathView(node, view2, getPos, false),
++      math_block: (node, view2, getPos) => mathView(node, view2, getPos, true),
+       // table_raw 只在"表格原文解析不出来"时兜底显示
+       table_raw: (node) => tableView(node)
+     },
+diff --git a/Resources/editor/index.html b/Resources/editor/index.html
+index ac2e224..5492867 100644
+--- a/Resources/editor/index.html
++++ b/Resources/editor/index.html
+@@ -3,6 +3,7 @@
+ <head>
+   <meta charset="utf-8">
+   <title>MarkWrite</title>
++  <link rel="stylesheet" href="vendor/katex/katex.min.css">
+   <link rel="stylesheet" href="styles.css">
+   <link rel="stylesheet" href="vendor/hljs-light.css" id="hljs-light">
+   <link rel="stylesheet" href="vendor/hljs-dark.css" id="hljs-dark" disabled>
+@@ -10,6 +11,8 @@
+ <body>
+   <div id="page"><div id="editor"></div></div>
+   <script src="vendor/highlight.min.js"></script>
++  <script src="vendor/katex/katex.min.js"></script>
++  <script src="vendor/mermaid.min.js"></script>
+   <script src="app.bundle.js"></script>
+ </body>
+ </html>
+diff --git a/Resources/editor/src/main.js b/Resources/editor/src/main.js
+index 58a63c6..ddfd27e 100644
+--- a/Resources/editor/src/main.js
++++ b/Resources/editor/src/main.js
+@@ -273,6 +273,96 @@ function buildPlugins() {
+     tableArrowsPlugin, tableEditing()];
+ }
+ 
++/* ---------------- 公式（KaTeX） ----------------
++   原子节点，渲染成 KaTeX；双击就地改 LaTeX 原文，回车应用、Esc 取消。
++   和代码块的语言输入框同一个套路：输入框长在节点上，keydown 不外泄。 */
++function katexHtml(text, display) {
++  const k = window.katex;
++  if (!k || !k.renderToString) return null;
++  try {
++    return k.renderToString(text, { displayMode: display, throwOnError: false, strict: false });
++  } catch (e) {
++    return null;
++  }
++}
++
++function mathView(node, view, getPos, display) {
++  const dom = document.createElement(display ? 'div' : 'span');
++  dom.className = display ? 'math-block' : 'math-inline';
++  dom.setAttribute('contenteditable', 'false');
++  let current = node;
++  let editing = false;
++
++  const paint = () => {
++    const text = current.attrs.text || '';
++    const html = katexHtml(text, display);
++    dom.textContent = '';
++    if (html) dom.innerHTML = html;
++    else {
++      const raw = document.createElement('code');
++      raw.className = 'math-raw';
++      raw.textContent = (display ? '$$' : '$') + text + (display ? '$$' : '$');
++      dom.appendChild(raw);
++    }
++    dom.title = '双击改公式';
++  };
++
++  const commit = (text) => {
++    if (typeof getPos !== 'function') return;
++    const pos = getPos();
++    const n = view.state.doc.nodeAt(pos);
++    if (!n) return;
++    view.dispatch(view.state.tr.setNodeMarkup(pos, null, { ...n.attrs, text }));
++  };
++
++  const startEdit = () => {
++    if (editing) return;
++    editing = true;
++    const input = document.createElement(display ? 'textarea' : 'input');
++    input.className = 'math-edit';
++    input.value = current.attrs.text || '';
++    input.spellcheck = false;
++    if (display) input.rows = Math.min(6, Math.max(2, (input.value.split('\n').length || 1)));
++    dom.appendChild(input);
++    let done = false;
++    const finish = (save) => {
++      if (done) return;
++      done = true;
++      editing = false;
++      const val = input.value;
++      input.remove();
++      if (save) commit(val);
++      else paint();
++    };
++    input.addEventListener('keydown', (e) => {
++      e.stopPropagation();
++      if (e.key === 'Enter' && (display ? e.ctrlKey || e.metaKey : true)) { e.preventDefault(); finish(true); }
++      else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
++    });
++    input.addEventListener('blur', () => setTimeout(() => finish(true), 120));
++    input.focus();
++    input.select();
++  };
++
++  paint();
++  dom.addEventListener('dblclick', (e) => { e.preventDefault(); e.stopPropagation(); startEdit(); });
++
++  return {
++    dom,
++    update(nd) {
++      if (nd.type !== node.type) return false;
++      current = nd;
++      if (!editing) paint();
++      return true;
++    },
++    stopEvent(e) {
++      const t = e.target;
++      return !!(t && t.closest && (t.closest('.math-edit')));
++    },
++    ignoreMutation() { return true; },
++  };
++}
++
+ /* ---------------- 表格里的方向键 ----------------
+    浏览器的默认行为在单元格里很不讲理：↑ 直接跳到表格上面那一段、↓ 把光标丢到元素级、
+    ←/→ 在单元格边界上会把选区弄丢。这里自己接管：
+@@ -442,6 +532,11 @@ function codeView(node, view, getPos) {
+   const code = document.createElement('code');
+   pre.appendChild(code);
+ 
++  // mermaid：代码块下面挂一个预览（代码仍然可编辑，改完自动重画）
++  const preview = document.createElement('div');
++  preview.className = 'mermaid-preview';
++  preview.setAttribute('contenteditable', 'false');
++
+   const badge = document.createElement('button');
+   badge.type = 'button';
+   badge.className = 'code-lang';
+@@ -467,7 +562,55 @@ function codeView(node, view, getPos) {
+ 
+   syncChrome(node);
+   paint(node);
+-  wrap.append(hl, pre, badge);
++
++  let mermaidTimer = null;
++  let mermaidSeq = 0;
++  const renderMermaid = () => {
++    preview.dataset.lang = langOf(current) || '(empty)';
++    if (langOf(current) !== 'mermaid') {
++      preview.textContent = '';
++      preview.style.display = 'none';
++      return;
++    }
++    const mm = window.mermaid;
++    if (!mm) { preview.style.display = 'none'; return; }
++    preview.style.display = '';
++    const text = current.textContent;
++    const seq = ++mermaidSeq;
++    const finish = (svg) => {
++      if (seq !== mermaidSeq) return;
++      if (typeof svg === 'string' && svg.indexOf('<svg') >= 0) {
++        preview.innerHTML = svg;
++      } else if (svg && svg.svg) {
++        preview.innerHTML = svg.svg;
++      } else {
++        preview.innerHTML = '';
++      }
++    };
++    const fail = (err) => {
++      if (seq !== mermaidSeq) return;
++      preview.innerHTML = '';
++      const msg = document.createElement('div');
++      msg.className = 'mermaid-error';
++      const detail = err && (err.message || err.str || err);
++      msg.textContent = 'Mermaid 解析失败：' + String(detail || '').split(String.fromCharCode(10))[0].slice(0, 120);
++      preview.appendChild(msg);
++    };
++    try {
++      const theme = document.documentElement.classList.contains('dark') ? 'dark' : 'default';
++      mm.initialize({ startOnLoad: false, theme, securityLevel: 'loose' });
++      const id = 'mmd-' + seq + '-' + Math.random().toString(36).slice(2);
++      // 老版本（0.x）是回调式：render(id, text, cb)；新版本返回 Promise
++      // v10 的 render 只返回 Promise（第三个参数不是回调，传函数反而会炸）
++      const ret = mm.render(id, text);
++      if (ret && typeof ret.then === 'function') ret.then(finish).catch(fail);
++      else if (typeof ret === 'string') finish(ret);
++    } catch (e) { fail(e); }
++  };
++  const scheduleMermaid = () => {
++    if (mermaidTimer) clearTimeout(mermaidTimer);
++    mermaidTimer = setTimeout(renderMermaid, 350);
++  };
+ 
+   // 点右下角的语言标记就地改语言（不用 window.prompt：WebView2 弹的是系统白框，
+   // 和主题完全不搭）。输入框直接长在代码块右下角，回车确认、Esc 取消。
+@@ -575,6 +718,10 @@ function codeView(node, view, getPos) {
+   });
+   badge.addEventListener('click', startLangEdit);
+ 
++  wrap.append(hl, pre, badge);
++  wrap.append(preview);
++  renderMermaid();
++
+   return {
+     dom: wrap,
+     contentDOM: code,
+@@ -585,6 +732,7 @@ function codeView(node, view, getPos) {
+       current = nd;
+       if (!sameLang) syncChrome(nd);
+       if (!sameText) paint(nd);
++      if (!sameLang || !sameText) scheduleMermaid();
+       return true;
+     },
+     // badge / 下拉 / 输入框这些外壳不归 PM 管：不让它接事件，也别因为它重画 node view
+@@ -628,6 +776,8 @@ const view = new EditorView(editorEl, {
+   }),
+   nodeViews: {
+     code_block: (node, view, getPos) => codeView(node, view, getPos),
++    math_inline: (node, view, getPos) => mathView(node, view, getPos, false),
++    math_block: (node, view, getPos) => mathView(node, view, getPos, true),
+     // table_raw 只在"表格原文解析不出来"时兜底显示
+     table_raw: (node) => tableView(node),
+   },
+diff --git a/Resources/editor/src/md.js b/Resources/editor/src/md.js
+index c4bf2f1..d8c393e 100644
+--- a/Resources/editor/src/md.js
++++ b/Resources/editor/src/md.js
+@@ -23,6 +23,78 @@ const mdBase = MarkdownIt({ html: true, linkify: false });
+ // 否则 $$...$$ 里的公式每过一次编辑器就少几个反斜杠
+ mdBase.disable('escape');
+ 
++/* ---------- 公式：$...$ 行内、$$ ... $$ 块级 ----------
++   markdown-it 默认把 $ 当普通字符，这里补两条规则。
++   escape 规则已经关掉，所以公式里的 \frac、\, 不会被 CommonMark 吃掉。 */
++mdBase.inline.ruler.after('escape', 'math_inline', (state, silent) => {
++  const start = state.pos;
++  if (state.src.charCodeAt(start) !== 0x24) return false;        // $
++  if (state.src.charCodeAt(start + 1) === 0x24) return false;    // $$ 交给块级
++  let pos = start + 1;
++  while (pos < state.posMax) {
++    const ch = state.src.charCodeAt(pos);
++    if (ch === 0x5c) { pos += 2; continue; }                     // 跳过反斜杠
++    if (ch === 0x24) break;
++    pos++;
++  }
++  if (pos >= state.posMax) return false;
++  const content = state.src.slice(start + 1, pos);
++  if (!content.trim() || /^\s/.test(content) || /\s$/.test(content)) return false;
++  if (!silent) {
++    const token = state.push('math_inline', 'math', 0);
++    token.content = content;
++    token.markup = '$';
++  }
++  state.pos = pos + 1;
++  return true;
++});
++
++mdBase.block.ruler.before('fence', 'math_block', (state, startLine, endLine, silent) => {
++  const begin = state.bMarks[startLine] + state.tShift[startLine];
++  const first = state.src.slice(begin, state.eMarks[startLine]);
++  if (first.slice(0, 2) !== '$$') return false;
++
++  // 单行写法 $$x$$
++  const rest = first.slice(2);
++  if (rest.length > 4 && rest.slice(-2) === '$$') {
++    if (silent) return true;
++    const token = state.push('math_block', 'math', 0);
++    token.block = true;
++    token.content = rest.slice(0, -2).trim();
++    token.map = [startLine, startLine + 1];
++    state.line = startLine + 1;
++    return true;
++  }
++
++  // 多行写法：$$ 换行 内容 换行 $$
++  let next = startLine + 1;
++  let closed = -1;
++  let lastBody = '';
++  for (; next < endLine; next++) {
++    const text = state.src.slice(state.bMarks[next] + state.tShift[next], state.eMarks[next]);
++    if (text.trim().slice(-2) === '$$') {
++      lastBody = text.trim().slice(0, -2);
++      closed = next;
++      break;
++    }
++  }
++  if (closed < 0) return false;
++  if (silent) return true;
++
++  const lines = [];
++  for (let i = startLine + 1; i < closed; i++) {
++    lines.push(state.src.slice(state.bMarks[i] + state.tShift[i], state.eMarks[i]));
++  }
++  lines.push(lastBody);
++  const token = state.push('math_block', 'math', 0);
++  token.block = true;
++  token.content = lines.join(String.fromCharCode(10)).trim();
++  token.map = [startLine, closed + 1];
++  state.line = closed + 1;
++  return true;
++});
++
++
+ /* markdown-it 把表格拆成 table_open / thead_open / tr_open / th_open … 一串 token，
+    prosemirror-markdown 会当成未知 token 直接报错。这里先把整段表格压成一个
+    table_raw token（内容用源码行切片，一字不改），后面再换真表格。 */
+@@ -59,6 +131,10 @@ const md = {
+ export const parser = new MarkdownParser(schema, md, {
+   ...defaultMarkdownParser.tokens,
+   softbreak: { node: 'hard_break' },
++  math_inline: { node: 'math_inline', getAttrs: (tok) => ({ text: tok.content }) },
++  // 用 node:（addNode）而不是 block:：math_block 是原子节点，
++  // block: 的处理方式会往节点里塞文本，原子节点塞不进去，结果整块被丢掉
++  math_block: { node: 'math_block', getAttrs: (tok) => ({ text: tok.content }) },
+   s: { mark: 'strike' },
+   table_raw: { block: 'table_raw', getAttrs: (tok) => ({ raw: tok.content || '' }) },
+   bullet_list: {
+@@ -216,6 +292,8 @@ function inline(node) {
+       out += t;
+     } else if (child.type.name === 'hard_break') {
+       out += '\n';
++    } else if (child.type.name === 'math_inline') {
++      out += '$' + (child.attrs.text || '') + '$';
+     } else if (child.type.name === 'image') {
+       out += `![${child.attrs.alt || ''}](${child.attrs.src}${child.attrs.title ? ' "' + child.attrs.title + '"' : ''})`;
+     }
+@@ -259,6 +337,8 @@ function oneBlock(node, indent, ctx) {
+       return pad + '```' + (node.attrs.params || '') + '\n' + node.textContent + '\n' + pad + '```';
+     case 'horizontal_rule':
+       return pad + '---';
++    case 'math_block':
++      return pad + '$$' + String.fromCharCode(10) + (node.attrs.text || '') + String.fromCharCode(10) + pad + '$$';
+     case 'table_raw':
+       return node.attrs.raw;
+     case 'table': {
+diff --git a/Resources/editor/src/schema.js b/Resources/editor/src/schema.js
+index 9497484..4330382 100644
+--- a/Resources/editor/src/schema.js
++++ b/Resources/editor/src/schema.js
+@@ -42,7 +42,7 @@ const withBullet = withTableNodes
+     attrs: { order: { default: 1 }, delim: { default: '.' } },
+   });
+ 
+-const nodes = withBullet.update('list_item', {
++const taskListItem = {
+   ...base.spec.nodes.get('list_item'),
+   // null = 普通列表项；true / false = 任务项（序列化成 "- [x] " / "- [ ] "）
+   attrs: { checked: { default: null } },
+@@ -52,6 +52,15 @@ const nodes = withBullet.update('list_item', {
+       ['input', { type: 'checkbox', checked: node.attrs.checked ? 'checked' : null, tabindex: '-1' }],
+       ['div', { class: 'task-body' }, 0]];
+   },
++};
++
++const nodes = withBullet.update('list_item', taskListItem).append({
++  math_inline: { inline: true, group: 'inline', atom: true, attrs: { text: { default: '' } },
++    parseDOM: [{ tag: 'span[data-math-inline]', getAttrs: (dom) => ({ text: dom.getAttribute('data-text') || '' }) }],
++    toDOM: (node) => ['span', { 'data-math-inline': '1', 'data-text': node.attrs.text }] },
++  math_block: { group: 'block', atom: true, attrs: { text: { default: '' } },
++    parseDOM: [{ tag: 'div[data-math-block]', getAttrs: (dom) => ({ text: dom.getAttribute('data-text') || '' }) }],
++    toDOM: (node) => ['div', { 'data-math-block': '1', 'data-text': node.attrs.text }] },
+ });
+ 
+ // GFM 删除线
+diff --git a/Resources/editor/styles.css b/Resources/editor/styles.css
+index a9523ed..0e813ad 100644
+--- a/Resources/editor/styles.css
++++ b/Resources/editor/styles.css
+@@ -402,3 +402,54 @@ html[data-theme="night"] { color-scheme: dark; }
+   font-size: .92em;
+   user-select: none;
+ }
++
++/* ---------- 公式 ---------- */
++#editor .math-inline {
++  display: inline-block;
++  padding: 0 2px;
++  border-radius: 3px;
++  cursor: default;
++}
++#editor .math-block {
++  position: relative;
++  margin: .8em 0;
++  padding: .2em 0;
++  text-align: center;
++  overflow-x: auto;
++  cursor: default;
++}
++#editor .math-inline:hover,
++#editor .math-block:hover { background: var(--accent-soft); }
++#editor .math-raw { color: var(--fg-muted); font-family: var(--font-mono); font-size: .9em; }
++#editor .math-edit {
++  position: absolute;
++  left: 0;
++  right: 0;
++  z-index: 5;
++  font-family: var(--font-mono);
++  font-size: 13px;
++  padding: 6px 8px;
++  border: 1px solid var(--accent);
++  border-radius: 6px;
++  background: var(--panel);
++  color: var(--fg);
++  outline: none;
++  resize: vertical;
++}
++#editor .math-inline .math-edit { position: absolute; min-width: 12em; }
++
++/* ---------- Mermaid 预览 ---------- */
++#editor .mermaid-preview {
++  margin-top: -.4em;
++  padding: .5em 0 0;
++  text-align: center;
++  cursor: default;
++}
++#editor .mermaid-preview svg { max-width: 100%; height: auto; }
++#editor .mermaid-error {
++  text-align: left;
++  font-size: 12px;
++  color: #c0392b;
++  font-family: var(--font-mono);
++  padding: 4px 2px;
++}
+diff --git a/tools/math-check.mjs b/tools/math-check.mjs
+new file mode 100644
+index 0000000..80bb088
+--- /dev/null
++++ b/tools/math-check.mjs
+@@ -0,0 +1,8 @@
++import { parser, parseMarkdown, serializeMarkdown } from '../Resources/editor/src/md.js';
++console.log('has math_block token:', !!parser.tokens.math_block, 'has math_inline:', !!parser.tokens.math_inline);
++const md = '$$\na^2 + b^2 = c^2\n$$\n';
++try {
++  const doc = parseMarkdown(md);
++  doc.forEach((n) => console.log('node:', n.type.name, JSON.stringify(n.attrs)));
++  console.log('out:', JSON.stringify(serializeMarkdown(doc, { trailingNewline: true })));
++} catch (e) { console.log('ERR', e.message); }
+diff --git a/tools/math-check2.mjs b/tools/math-check2.mjs
+new file mode 100644
+index 0000000..fb800b5
+--- /dev/null
++++ b/tools/math-check2.mjs
+@@ -0,0 +1,10 @@
++import { parser, parseMarkdown } from '../Resources/editor/src/md.js';
++const md = '$$\na^2 + b^2 = c^2\n$$\n';
++const toks = parser.tokenizer.parse(md, {});
++console.log('tokens:', toks.map((t) => t.type + '/nest' + t.nesting).join(','));
++try {
++  const doc = parser.parse(md);
++  console.log('direct doc:', JSON.stringify(doc.toJSON()).slice(0, 300));
++} catch (e) { console.log('direct ERR', e.message); }
++const doc2 = parseMarkdown(md);
++console.log('pm doc:', JSON.stringify(doc2.toJSON()).slice(0, 300));
+diff --git a/tools/math-tokens.mjs b/tools/math-tokens.mjs
+new file mode 100644
+index 0000000..5975a3a
+--- /dev/null
++++ b/tools/math-tokens.mjs
+@@ -0,0 +1,5 @@
++import { parser } from '../Resources/editor/src/md.js';
++const md = '$$\na^2 + b^2 = c^2\n$$\n';
++const toks = parser.tokenizer.parse(md, {});
++console.log(toks.map((t) => t.type + '(' + t.nesting + ',' + (t.block ? 'blk' : 'inline') + ')').join(' '));
++console.log('handler keys:', Object.keys(parser.tokens).filter((k) => k.startsWith('math')));
+-- 
+2.56.0.windows.4
+

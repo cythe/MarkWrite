@@ -1,0 +1,446 @@
+From 13672a3f4a6b41ddbc0ece060b20bdf0f11c4c51 Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Thu, 26 Nov 2026 15:03:39 +0800
+Subject: [PATCH 096/111] =?UTF-8?q?feat(shell):=20=E9=87=8D=E5=91=BD?=
+ =?UTF-8?q?=E5=90=8D=E7=AC=94=E8=AE=B0=E6=97=B6=E5=90=8C=E6=AD=A5=E5=A4=84?=
+ =?UTF-8?q?=E7=90=86=20<=E5=90=8D=E5=AD=97>.assets/=EF=BC=9B=E6=BB=9A?=
+ =?UTF-8?q?=E5=8A=A8=E6=9D=A1=E4=B8=8E=E7=A1=AE=E8=AE=A4=E6=A1=86=E7=BB=9F?=
+ =?UTF-8?q?=E4=B8=80=EF=BC=9B=E8=A1=A5=E7=95=8C=E9=9D=A2=E7=BA=A6=E5=AE=9A?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+1) 重命名/移动（同目录改名）时，如果存在 <旧名>.assets/：
+   - 目录跟着改名成 <新名>.assets/；
+   - 全库把所有 old.assets/ 前缀的图片引用改成 new.assets/（LinkUpdater.ReplaceAssetPrefix /
+     RenameAssetFolder，跳过 .history），编辑器内存里的 tab.Content 同步替换并重载。
+   实测：imgtest.md + imgtest.assets/t.png 改名成 imgtest2.md 后，
+   目录变 imgtest2.assets，笔记里的 ![x](imgtest2.assets/t.png) 在磁盘和编辑器里都正确。
+
+2) 滚动条统一样式：ThinScrollBar + 隐式 ScrollBar 样式从 MainWindow.Resources 移到 App.xaml
+   （Application 级）。独立窗口（历史/设置/搜索/恢复）不在主窗口可视树里，以前取不到样式，
+   退回了系统那条又粗又白的滚动条；现在历史窗口 14 条记录时右侧也是 6px 细条。
+
+3) 历史版本「有未保存的修改」确认改用 AskDialog（取消 / 不保存 / 保存并浏览），
+   和其它确认框同一套外观与键位（Esc=取消、Enter=默认）。
+
+4) README 增加「界面约定（改 UI 前先看）」：窗口 / 弹框 / 列表行 / 按钮 / 滚动条 / 文案六条，
+   作为「主题统一、风格统一、操作习惯统一」的落地约束。
+---
+ App.xaml                |  55 ++++++++++++++++-
+ MainWindow.FileTree.cs  |  21 +++++++
+ MainWindow.History.cs   | 127 ++++------------------------------------
+ MainWindow.xaml         |  51 ----------------
+ README.md               |  17 ++++++
+ Services/LinkUpdater.cs |  60 +++++++++++++++++++
+ 6 files changed, 163 insertions(+), 168 deletions(-)
+
+diff --git a/App.xaml b/App.xaml
+index 3d09ba2..86bdbe7 100644
+--- a/App.xaml
++++ b/App.xaml
+@@ -4,6 +4,59 @@
+              xmlns:local="clr-namespace:MarkWrite"
+              StartupUri="MainWindow.xaml">
+     <Application.Resources>
+-         
++        <!-- 滚动条样式放 Application 级：独立窗口（历史/设置/搜索/恢复）不在主窗口可视树里，
++             放 MainWindow.Resources 的话它们会退回系统那条又粗又白的滚动条 -->
++    <Style x:Key="ThinScrollBar" TargetType="ScrollBar">
++      <Setter Property="Width" Value="6" />
++      <Setter Property="MaxWidth" Value="6" />
++      <Setter Property="MinWidth" Value="6" />
++      <Setter Property="Height" Value="Auto" />
++      <Setter Property="Background" Value="Transparent" />
++      <Setter Property="Template">
++        <Setter.Value>
++          <ControlTemplate TargetType="ScrollBar">
++            <Grid Background="Transparent" Margin="1,2">
++              <Track x:Name="PART_Track" Orientation="{TemplateBinding Orientation}" IsDirectionReversed="True">
++                <Track.DecreaseRepeatButton>
++                  <RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0" Focusable="False" />
++                </Track.DecreaseRepeatButton>
++                <Track.Thumb>
++                  <Thumb>
++                    <Thumb.Template>
++                      <ControlTemplate TargetType="Thumb">
++                        <Border x:Name="th" Background="{DynamicResource ScrollThumb}" CornerRadius="3" />
++                        <ControlTemplate.Triggers>
++                          <Trigger Property="IsMouseOver" Value="True">
++                            <Setter TargetName="th" Property="Background" Value="{DynamicResource ScrollThumbHover}" />
++                          </Trigger>
++                        </ControlTemplate.Triggers>
++                      </ControlTemplate>
++                    </Thumb.Template>
++                  </Thumb>
++                </Track.Thumb>
++                <Track.IncreaseRepeatButton>
++                  <RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0" Focusable="False" />
++                </Track.IncreaseRepeatButton>
++              </Track>
++            </Grid>
++            <ControlTemplate.Triggers>
++              <Trigger Property="Orientation" Value="Horizontal">
++                <Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="False" />
++              </Trigger>
++            </ControlTemplate.Triggers>
++          </ControlTemplate>
++        </Setter.Value>
++      </Setter>
++      <Style.Triggers>
++        <Trigger Property="Orientation" Value="Horizontal">
++          <Setter Property="Width" Value="Auto" />
++          <Setter Property="MaxWidth" Value="Infinity" />
++          <Setter Property="MinWidth" Value="0" />
++          <Setter Property="Height" Value="6" />
++        </Trigger>
++      </Style.Triggers>
++    </Style>
++
++    <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScrollBar}" />
+     </Application.Resources>
+ </Application>
+diff --git a/MainWindow.FileTree.cs b/MainWindow.FileTree.cs
+index 832306e..0597df8 100644
+--- a/MainWindow.FileTree.cs
++++ b/MainWindow.FileTree.cs
+@@ -311,12 +311,33 @@ public partial class MainWindow
+                 hits = upd.Hits;
+                 failedWrites = upd.Failed;
+ 
++                // doc-assets 模式：<旧名>.assets/ 目录跟着改名，并把引用一起改掉
++                var assetsRenamed = false;
++                var oldAssets = Path.Combine(dir, oldName + ".assets");
++                var newAssets = Path.Combine(dir, newName + ".assets");
++                if (Directory.Exists(oldAssets) && !Directory.Exists(newAssets))
++                {
++                    try
++                    {
++                        Directory.Move(oldAssets, newAssets);
++                        assetsRenamed = true;
++                        var assetHits = LinkUpdater.RenameAssetFolder(root, oldName + ".assets/", newName + ".assets/");
++                        hits += assetHits.Hits;
++                    }
++                    catch (Exception ex) { Toast("图片目录改名失败：" + ex.Message); }
++                }
++
+                 // 内存里的文档同样替换（保持脏标记不变：用户没动过就还是干净的）
+                 var needReload = false;
+                 foreach (var tab in _tabs)
+                 {
+                     if (string.IsNullOrEmpty(tab.Content)) continue;
+                     var next = LinkUpdater.ReplaceLinks(tab.Content, oldName, newName, out var local);
++                    if (assetsRenamed)
++                    {
++                        next = LinkUpdater.ReplaceAssetPrefix(next, oldName + ".assets/", newName + ".assets/", out var ah);
++                        local += ah;
++                    }
+                     if (local == 0) continue;
+                     tab.Content = next;
+                     if (ReferenceEquals(tab, _current)) needReload = true;
+diff --git a/MainWindow.History.cs b/MainWindow.History.cs
+index 88d8fb6..0357863 100644
+--- a/MainWindow.History.cs
++++ b/MainWindow.History.cs
+@@ -282,124 +282,19 @@ public partial class MainWindow
+ 
+     private enum HistoryEnterDecision { SaveFirst, Discard, Cancel }
+ 
+-    /// <summary>
+-    /// 「进入历史版本前先保存？」——自绘窗口，跟主题一致（不用系统 MessageBox，
+-    /// 那个是浅色 Windows 风格，和四套主题都不搭）。
+-    /// </summary>
++    /// <summary>进入历史前的一次确认（统一走 AskDialog，和别处弹框一致）</summary>
+     private HistoryEnterDecision AskSaveBeforeHistory(string name)
+     {
+-        var panelBrush = (Brush)FindResource("PanelBg");
+-        var lineBrush = (Brush)FindResource("Line");
+-        var fgBrush = (Brush)FindResource("Fg");
+-        var mutedBrush = (Brush)FindResource("FgMuted");
+-
+-        var win = new Window
+-        {
+-            Title = "历史版本",
+-            Owner = this,
+-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+-            Width = 460,
+-            SizeToContent = SizeToContent.Height,
+-            ResizeMode = ResizeMode.NoResize,
+-            ShowInTaskbar = false,
+-            WindowStyle = WindowStyle.None,
+-            Background = panelBrush,
+-            Foreground = fgBrush,
+-            FontFamily = FontFamily,
+-        };
+-        System.Windows.Shell.WindowChrome.SetWindowChrome(win, new System.Windows.Shell.WindowChrome
+-        {
+-            CaptionHeight = 40,
+-            ResizeBorderThickness = new Thickness(0),
+-            GlassFrameThickness = new Thickness(0),
+-            CornerRadius = new CornerRadius(0),
+-            UseAeroCaptionButtons = false,
+-        });
+-
+-        var root = new Grid { Margin = new Thickness(16) };
+-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+-
+-        var head = new TextBlock
++        var pick = AskDialog("有未保存的修改",
++            "「" + name + "」还有没保存的改动。" + Environment.NewLine + Environment.NewLine +
++            "保存的话，当前内容会成为最新的一份历史；不保存就直接浏览，未保存的部分会丢掉。",
++            new[] { "取消", "不保存", "保存并浏览" }, defaultIndex: 2, cancelIndex: 0);
++        return pick switch
+         {
+-            Text = "这篇文档还有未保存的改动",
+-            FontSize = 13.5,
+-            FontWeight = FontWeights.SemiBold,
+-            Foreground = fgBrush,
+-            Margin = new Thickness(0, 0, 0, 8),
++            1 => HistoryEnterDecision.Discard,
++            2 => HistoryEnterDecision.SaveFirst,
++            _ => HistoryEnterDecision.Cancel,
+         };
+-        Grid.SetRow(head, 0);
+-        root.Children.Add(head);
+-
+-        var body = new TextBlock
+-        {
+-            Text = "「" + name + "」进入历史版本后会载入旧内容。" + Environment.NewLine +
+-                   "先保存的话，当前内容会成为最新的一份历史；不保存就直接浏览，未保存的部分会丢。",
+-            Foreground = mutedBrush,
+-            FontSize = 12,
+-            TextWrapping = TextWrapping.Wrap,
+-            LineHeight = 19,
+-            Margin = new Thickness(0, 0, 0, 18),
+-        };
+-        Grid.SetRow(body, 1);
+-        root.Children.Add(body);
+-
+-        var bar = new StackPanel
+-        {
+-            Orientation = Orientation.Horizontal,
+-            HorizontalAlignment = HorizontalAlignment.Right,
+-        };
+-        var tabStyle = (Style)FindResource("SideTab");
+-        var cancel = new Button { Content = "取消", Width = 76, Height = 28, IsCancel = true, Style = tabStyle };
+-        var discard = new Button
+-        {
+-            Content = "不保存",
+-            Height = 28,
+-            Padding = new Thickness(12, 0, 12, 0),
+-            Margin = new Thickness(8, 0, 0, 0),
+-            Style = tabStyle,
+-        };
+-        var save = new Button
+-        {
+-            Content = "保存并浏览",
+-            Height = 28,
+-            Padding = new Thickness(12, 0, 12, 0),
+-            Margin = new Thickness(8, 0, 0, 0),
+-            IsDefault = true,
+-            Style = tabStyle,
+-            Foreground = (Brush)FindResource("Accent"),
+-            FontWeight = FontWeights.SemiBold,
+-        };
+-        bar.Children.Add(cancel);
+-        bar.Children.Add(discard);
+-        bar.Children.Add(save);
+-        Grid.SetRow(bar, 2);
+-        root.Children.Add(bar);
+-
+-        win.Content = new Border
+-        {
+-            BorderBrush = lineBrush,
+-            BorderThickness = new Thickness(1),
+-            Background = panelBrush,
+-            Child = root,
+-            // 和页面同色时 1px 边框几乎看不见，加一层柔和投影让它浮起来
+-            Effect = new System.Windows.Media.Effects.DropShadowEffect
+-            {
+-                BlurRadius = 22,
+-                ShadowDepth = 3,
+-                Opacity = 0.20,
+-                Color = Colors.Black,
+-            },
+-        };
+-
+-        var result = HistoryEnterDecision.Cancel;
+-        cancel.Click += (_, _) => { result = HistoryEnterDecision.Cancel; win.Close(); };
+-        discard.Click += (_, _) => { result = HistoryEnterDecision.Discard; win.Close(); };
+-        save.Click += (_, _) => { result = HistoryEnterDecision.SaveFirst; win.Close(); };
+-        win.KeyDown += (_, e) => { if (e.Key == Key.Escape) win.Close(); };
+-
+-        win.ShowDialog();
+-        return result;
+     }
+-}
++
++}
+\ No newline at end of file
+diff --git a/MainWindow.xaml b/MainWindow.xaml
+index 0fdc1c2..62c92a2 100644
+--- a/MainWindow.xaml
++++ b/MainWindow.xaml
+@@ -57,58 +57,7 @@
+ 
+     <!-- 细滚动条（隐式应用到全窗口）：透明轨道 + 圆角滑块，
+          避免出现系统默认的白底白边；横竖两种方向都支持 -->
+-    <Style x:Key="ThinScrollBar" TargetType="ScrollBar">
+-      <Setter Property="Width" Value="6" />
+-      <Setter Property="MaxWidth" Value="6" />
+-      <Setter Property="MinWidth" Value="6" />
+-      <Setter Property="Height" Value="Auto" />
+-      <Setter Property="Background" Value="Transparent" />
+-      <Setter Property="Template">
+-        <Setter.Value>
+-          <ControlTemplate TargetType="ScrollBar">
+-            <Grid Background="Transparent" Margin="1,2">
+-              <Track x:Name="PART_Track" Orientation="{TemplateBinding Orientation}" IsDirectionReversed="True">
+-                <Track.DecreaseRepeatButton>
+-                  <RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0" Focusable="False" />
+-                </Track.DecreaseRepeatButton>
+-                <Track.Thumb>
+-                  <Thumb>
+-                    <Thumb.Template>
+-                      <ControlTemplate TargetType="Thumb">
+-                        <Border x:Name="th" Background="{DynamicResource ScrollThumb}" CornerRadius="3" />
+-                        <ControlTemplate.Triggers>
+-                          <Trigger Property="IsMouseOver" Value="True">
+-                            <Setter TargetName="th" Property="Background" Value="{DynamicResource ScrollThumbHover}" />
+-                          </Trigger>
+-                        </ControlTemplate.Triggers>
+-                      </ControlTemplate>
+-                    </Thumb.Template>
+-                  </Thumb>
+-                </Track.Thumb>
+-                <Track.IncreaseRepeatButton>
+-                  <RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0" Focusable="False" />
+-                </Track.IncreaseRepeatButton>
+-              </Track>
+-            </Grid>
+-            <ControlTemplate.Triggers>
+-              <Trigger Property="Orientation" Value="Horizontal">
+-                <Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="False" />
+-              </Trigger>
+-            </ControlTemplate.Triggers>
+-          </ControlTemplate>
+-        </Setter.Value>
+-      </Setter>
+-      <Style.Triggers>
+-        <Trigger Property="Orientation" Value="Horizontal">
+-          <Setter Property="Width" Value="Auto" />
+-          <Setter Property="MaxWidth" Value="Infinity" />
+-          <Setter Property="MinWidth" Value="0" />
+-          <Setter Property="Height" Value="6" />
+-        </Trigger>
+-      </Style.Triggers>
+-    </Style>
+ 
+-    <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScrollBar}" />
+ 
+     <!-- "最近使用的目录"选择窗口里的列表 -->
+     <!-- 侧栏「链接」页的行：用 Button 而不是 Border —— Border 的命中不稳，
+diff --git a/README.md b/README.md
+index e96a398..4b6ac49 100644
+--- a/README.md
++++ b/README.md
+@@ -105,6 +105,23 @@ tests/
+   2. 笔记旁的 `<笔记名>.assets/`（一篇一个目录，便于整体搬走）
+   3. 固定目录（可浏览选择；链接优先写成相对文档目录的路径，跨盘才用绝对路径）
+ 
++## 界面约定（改 UI 前先看）
++
++主题统一、风格统一、操作习惯统一 —— 新增任何界面都按下面这套来，不要各写一套：
++
++1. **窗口**：`WindowStyle=None` + `WindowChrome(CaptionHeight=44)` 自绘标题栏（标题 + 右上角 ✕，
++   ✕ 要 `WindowChrome.SetIsHitTestVisibleInChrome(btn, true)`）；外框 1px `Line` 色，
++   和页面同色时加一层 `DropShadowEffect`。
++2. **弹框**：一律 `AskDialog(标题, 说明, 按钮[], 默认按钮, 取消按钮)` / `InfoDialog(标题, 说明)`，
++   **禁止 `MessageBox`**（浅色 Windows 风格和四套主题不搭）。按钮固定用 `SideTab` 样式，
++   主按钮加 `Foreground=Accent` + `SemiBold`；Esc = 取消，Enter = 默认按钮。
++3. **列表行**：一律 `LinkRowBtn` 样式的 `Button`（`Border + MouseLeftButtonUp` 命中不稳、
++   UIA/读屏点不到）。列表容器用 `PickerList`，自定义行内容时记得 `list.ItemTemplate = null;`。
++4. **按钮**：普通操作用 `SideTab`（高 28、横向 padding 12），图标/关闭用 `FlatBtn`。
++5. **滚动条**：样式定义在 `App.xaml`（Application 级），独立窗口自动继承；
++   不要把 `ThinScrollBar` 往 `MainWindow.Resources` 里放 —— 那样历史/设置/搜索窗口会退回系统粗滚动条。
++6. **文案**：按钮写「点了会做什么」（显示源码 / 隐藏源码），不写状态名。
++
+ ## 绿色版发布（portable）
+ 
+ 不做 installer，直接发一个文件夹：
+diff --git a/Services/LinkUpdater.cs b/Services/LinkUpdater.cs
+index 2111e26..dc718b6 100644
+--- a/Services/LinkUpdater.cs
++++ b/Services/LinkUpdater.cs
+@@ -43,6 +43,66 @@ public static class LinkUpdater
+         return next;
+     }
+ 
++    /// <summary>把文本里的图片目录前缀（如 a.assets/）换成新的</summary>
++    public static string ReplaceAssetPrefix(string text, string oldPrefix, string newPrefix, out int hits)
++    {
++        hits = 0;
++        if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(oldPrefix) || oldPrefix == newPrefix) return text;
++        if (!text.Contains(oldPrefix, StringComparison.Ordinal)) return text;
++        var idx = 0;
++        var next = text;
++        while ((idx = next.IndexOf(oldPrefix, idx, StringComparison.Ordinal)) >= 0)
++        {
++            next = next.Substring(0, idx) + newPrefix + next.Substring(idx + oldPrefix.Length);
++            idx += newPrefix.Length;
++            hits++;
++        }
++        return next;
++    }
++
++    /// <summary>笔记改名后，把全库里 oldPrefix 的图片目录引用换成 newPrefix</summary>
++    public static (int Files, int Hits) RenameAssetFolder(string root, string oldPrefix, string newPrefix)
++    {
++        var files = 0;
++        var hits = 0;
++        if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) return (0, 0);
++
++        IEnumerable<string> all;
++        try
++        {
++            all = Directory.EnumerateFiles(root, "*.*", new EnumerationOptions
++            {
++                RecurseSubdirectories = true,
++                IgnoreInaccessible = true,
++                MaxRecursionDepth = 8,
++            });
++        }
++        catch { return (0, 0); }
++
++        foreach (var f in all)
++        {
++            var ext = Path.GetExtension(f).ToLowerInvariant();
++            if (ext != ".md" && ext != ".markdown" && ext != ".mdown") continue;
++            if (f.Contains(Path.DirectorySeparatorChar + HistoryStore.DirName + Path.DirectorySeparatorChar)) continue;
++
++            string text;
++            try { text = File.ReadAllText(f); } catch { continue; }
++
++            var next = ReplaceAssetPrefix(text, oldPrefix, newPrefix, out var local);
++            if (local == 0) continue;
++            try
++            {
++                File.WriteAllText(f, next, new UTF8Encoding(false));
++                files++;
++                hits += local;
++                TextCache.Invalidate(f);
++                WikiIndex.Invalidate(f);
++            }
++            catch { }
++        }
++        return (files, hits);
++    }
++
+     /// <summary>扫目录，把所有文件里的引用改掉（打开着的文件也改，内存那份由调用方同步）</summary>
+     public static (int Files, int Hits, int Failed) RenameReferences(string root, string oldName, string newName)
+     {
+-- 
+2.56.0.windows.4
+

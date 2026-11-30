@@ -1,0 +1,1062 @@
+From 9506665ec41400f237a7fcb179c4cb99a07611fd Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Mon, 23 Nov 2026 15:31:18 +0800
+Subject: [PATCH 031/111] =?UTF-8?q?feat(editor):=20=E8=A1=A8=E6=A0=BC?=
+ =?UTF-8?q?=E4=B8=93=E7=94=A8=E5=8F=B3=E9=94=AE=E8=8F=9C=E5=8D=95=EF=BC=88?=
+ =?UTF-8?q?=E6=8F=92/=E5=88=A0=E8=A1=8C=E5=88=97=20+=20=E5=88=97=E5=AF=B9?=
+ =?UTF-8?q?=E9=BD=90=EF=BC=89?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+光标在表格里右键，换成表格菜单（表格外还是原来的文字菜单）：
+
+  ↑行 | ↓行 | ←列 | →列
+  删行 | 删列 | 删表
+  对齐  [左] [中] [右]
+
+- 表头行不显示"↑行"：表头上方插一行没有表头意义，只有内容行才给上插
+- 对齐改的是整列：同时写每个单元格的 alignment（渲染用）和 table.aligns
+  （序列化成 |:---:| 那一行用），当前列的对齐在菜单里高亮
+- 加/删列之后按第一行单元格的实际对齐重新 resync table.aligns，
+  删掉带对齐的列后分隔行不会残留 :---:
+- 右键定位改成"按点到的那个单元格"取光标（td 内边距上 posAtCoords 会
+  落到隔壁列，插行/对齐就会作用到错的列）
+- 修表格菜单没挂到 menu 变量上、每右键一次就在 DOM 里留一个的问题
+- window.MW.tables 暴露 findTable/TableMap/isInTable 方便排查
+
+实测（真机派发 contextmenu）：
+- 表头 B：菜单无"↑行"；r2c2：有"↑行"
+- r2c2 点"右" → | --- | ---: | --- |，单元格内容不变
+- ↓行 4→5 行、↑行 5→6 行、→列 3→4 列（新列插在点击列后面、空）
+- 删列删的是点击那一列，删完分隔行对齐跟着变
+- 操作完 DOM 里残留菜单数 = 0
+- sample 6 个文件 node 与真机仍逐字节一致
+---
+ Resources/editor/app.bundle.js      | 351 +++++++++++++++++++++++++++-
+ Resources/editor/src/contextmenu.js |  27 ++-
+ Resources/editor/src/main.js        |   2 +
+ Resources/editor/src/tablemenu.js   | 151 ++++++++++++
+ Resources/editor/styles.css         |  16 ++
+ tests/align-debug2.mjs              |  41 ++++
+ tests/align-menu-only.mjs           |  30 +++
+ tests/ctx-align-debug.mjs           |  33 +++
+ tests/ctx-cellinfo.mjs              |  36 +++
+ tests/ctx-mapdump.mjs               |  22 ++
+ tests/ctx-seq.mjs                   |  42 ++++
+ tests/ctx-step.mjs                  |  17 ++
+ tests/ctx-tablemenu.mjs             |  57 +++++
+ tests/shot-tablemenu.mjs            |  26 +++
+ 14 files changed, 845 insertions(+), 6 deletions(-)
+ create mode 100644 Resources/editor/src/tablemenu.js
+ create mode 100644 tests/align-debug2.mjs
+ create mode 100644 tests/align-menu-only.mjs
+ create mode 100644 tests/ctx-align-debug.mjs
+ create mode 100644 tests/ctx-cellinfo.mjs
+ create mode 100644 tests/ctx-mapdump.mjs
+ create mode 100644 tests/ctx-seq.mjs
+ create mode 100644 tests/ctx-step.mjs
+ create mode 100644 tests/ctx-tablemenu.mjs
+ create mode 100644 tests/shot-tablemenu.mjs
+
+diff --git a/Resources/editor/app.bundle.js b/Resources/editor/app.bundle.js
+index 6b8c28c..5a3c8db 100644
+--- a/Resources/editor/app.bundle.js
++++ b/Resources/editor/app.bundle.js
+@@ -12137,6 +12137,22 @@
+     }
+     return result;
+   }
++  function addColSpan(attrs2, pos, n = 1) {
++    const result = {
++      ...attrs2,
++      colspan: attrs2.colspan + n
++    };
++    if (result.colwidth) {
++      result.colwidth = result.colwidth.slice();
++      for (let i = 0; i < n; i++) result.colwidth.splice(pos, 0, 0);
++    }
++    return result;
++  }
++  function columnIsHeader(map3, table2, col) {
++    const headerCell = tableNodeTypes(table2.type.schema).header_cell;
++    for (let row = 0; row < map3.height; row++) if (table2.nodeAt(map3.map[col + row * map3.width]).type != headerCell) return false;
++    return true;
++  }
+   function drawCellSelection(state) {
+     if (!(state.selection instanceof CellSelection)) return null;
+     const cells = [];
+@@ -12304,6 +12320,166 @@
+       table: table2
+     };
+   }
++  function addColumn(tr, { map: map3, tableStart, table: table2 }, col) {
++    let refColumn = col > 0 ? -1 : 0;
++    if (columnIsHeader(map3, table2, col + refColumn)) refColumn = col == 0 || col == map3.width ? null : 0;
++    for (let row = 0; row < map3.height; row++) {
++      const index = row * map3.width + col;
++      if (col > 0 && col < map3.width && map3.map[index - 1] == map3.map[index]) {
++        const pos = map3.map[index];
++        const cell = table2.nodeAt(pos);
++        tr.setNodeMarkup(tr.mapping.map(tableStart + pos), null, addColSpan(cell.attrs, col - map3.colCount(pos)));
++        row += cell.attrs.rowspan - 1;
++      } else {
++        const type = refColumn == null ? tableNodeTypes(table2.type.schema).cell : table2.nodeAt(map3.map[index + refColumn]).type;
++        const pos = map3.positionAt(row, col, table2);
++        tr.insert(tr.mapping.map(tableStart + pos), type.createAndFill());
++      }
++    }
++    return tr;
++  }
++  function addColumnBefore(state, dispatch) {
++    if (!isInTable(state)) return false;
++    if (dispatch) {
++      const rect = selectedRect(state);
++      dispatch(addColumn(state.tr, rect, rect.left));
++    }
++    return true;
++  }
++  function addColumnAfter(state, dispatch) {
++    if (!isInTable(state)) return false;
++    if (dispatch) {
++      const rect = selectedRect(state);
++      dispatch(addColumn(state.tr, rect, rect.right));
++    }
++    return true;
++  }
++  function removeColumn(tr, { map: map3, table: table2, tableStart }, col) {
++    const mapStart = tr.mapping.maps.length;
++    for (let row = 0; row < map3.height; ) {
++      const index = row * map3.width + col;
++      const pos = map3.map[index];
++      const cell = table2.nodeAt(pos);
++      const attrs2 = cell.attrs;
++      if (col > 0 && map3.map[index - 1] == pos || col < map3.width - 1 && map3.map[index + 1] == pos) tr.setNodeMarkup(tr.mapping.slice(mapStart).map(tableStart + pos), null, removeColSpan(attrs2, col - map3.colCount(pos)));
++      else {
++        const start = tr.mapping.slice(mapStart).map(tableStart + pos);
++        tr.delete(start, start + cell.nodeSize);
++      }
++      row += attrs2.rowspan;
++    }
++  }
++  function deleteColumn(state, dispatch) {
++    if (!isInTable(state)) return false;
++    if (dispatch) {
++      const rect = selectedRect(state);
++      const tr = state.tr;
++      if (rect.left == 0 && rect.right == rect.map.width) return false;
++      for (let i = rect.right - 1; ; i--) {
++        removeColumn(tr, rect, i);
++        if (i == rect.left) break;
++        const table2 = rect.tableStart ? tr.doc.nodeAt(rect.tableStart - 1) : tr.doc;
++        if (!table2) throw new RangeError("No table found");
++        rect.table = table2;
++        rect.map = TableMap.get(table2);
++      }
++      dispatch(tr);
++    }
++    return true;
++  }
++  function rowIsHeader(map3, table2, row) {
++    var _table$nodeAt;
++    const headerCell = tableNodeTypes(table2.type.schema).header_cell;
++    for (let col = 0; col < map3.width; col++) if (((_table$nodeAt = table2.nodeAt(map3.map[col + row * map3.width])) === null || _table$nodeAt === void 0 ? void 0 : _table$nodeAt.type) != headerCell) return false;
++    return true;
++  }
++  function addRow(tr, { map: map3, tableStart, table: table2 }, row) {
++    let rowPos = tableStart;
++    for (let i = 0; i < row; i++) rowPos += table2.child(i).nodeSize;
++    const cells = [];
++    let refRow = row > 0 ? -1 : 0;
++    if (rowIsHeader(map3, table2, row + refRow)) refRow = row == 0 || row == map3.height ? null : 0;
++    for (let col = 0, index = map3.width * row; col < map3.width; col++, index++) if (row > 0 && row < map3.height && map3.map[index] == map3.map[index - map3.width]) {
++      const pos = map3.map[index];
++      const attrs2 = table2.nodeAt(pos).attrs;
++      tr.setNodeMarkup(tableStart + pos, null, {
++        ...attrs2,
++        rowspan: attrs2.rowspan + 1
++      });
++      col += attrs2.colspan - 1;
++    } else {
++      var _table$nodeAt2;
++      const type = refRow == null ? tableNodeTypes(table2.type.schema).cell : (_table$nodeAt2 = table2.nodeAt(map3.map[index + refRow * map3.width])) === null || _table$nodeAt2 === void 0 ? void 0 : _table$nodeAt2.type;
++      const node = type === null || type === void 0 ? void 0 : type.createAndFill();
++      if (node) cells.push(node);
++    }
++    tr.insert(rowPos, tableNodeTypes(table2.type.schema).row.create(null, cells));
++    return tr;
++  }
++  function addRowBefore(state, dispatch) {
++    if (!isInTable(state)) return false;
++    if (dispatch) {
++      const rect = selectedRect(state);
++      dispatch(addRow(state.tr, rect, rect.top));
++    }
++    return true;
++  }
++  function addRowAfter(state, dispatch) {
++    if (!isInTable(state)) return false;
++    if (dispatch) {
++      const rect = selectedRect(state);
++      dispatch(addRow(state.tr, rect, rect.bottom));
++    }
++    return true;
++  }
++  function removeRow(tr, { map: map3, table: table2, tableStart }, row) {
++    let rowPos = 0;
++    for (let i = 0; i < row; i++) rowPos += table2.child(i).nodeSize;
++    const nextRow = rowPos + table2.child(row).nodeSize;
++    const mapFrom = tr.mapping.maps.length;
++    tr.delete(rowPos + tableStart, nextRow + tableStart);
++    const seen = /* @__PURE__ */ new Set();
++    for (let col = 0, index = row * map3.width; col < map3.width; col++, index++) {
++      const pos = map3.map[index];
++      if (seen.has(pos)) continue;
++      seen.add(pos);
++      if (row > 0 && pos == map3.map[index - map3.width]) {
++        const attrs2 = table2.nodeAt(pos).attrs;
++        tr.setNodeMarkup(tr.mapping.slice(mapFrom).map(pos + tableStart), null, {
++          ...attrs2,
++          rowspan: attrs2.rowspan - 1
++        });
++        col += attrs2.colspan - 1;
++      } else if (row < map3.height && pos == map3.map[index + map3.width]) {
++        const cell = table2.nodeAt(pos);
++        const attrs2 = cell.attrs;
++        const copy2 = cell.type.create({
++          ...attrs2,
++          rowspan: cell.attrs.rowspan - 1
++        }, cell.content);
++        const newPos = map3.positionAt(row + 1, col, table2);
++        tr.insert(tr.mapping.slice(mapFrom).map(tableStart + newPos), copy2);
++        col += attrs2.colspan - 1;
++      }
++    }
++  }
++  function deleteRow(state, dispatch) {
++    if (!isInTable(state)) return false;
++    if (dispatch) {
++      const rect = selectedRect(state), tr = state.tr;
++      if (rect.top == 0 && rect.bottom == rect.map.height) return false;
++      for (let i = rect.bottom - 1; ; i--) {
++        removeRow(tr, rect, i);
++        if (i == rect.top) break;
++        const table2 = rect.tableStart ? tr.doc.nodeAt(rect.tableStart - 1) : tr.doc;
++        if (!table2) throw new RangeError("No table found");
++        rect.table = table2;
++        rect.map = TableMap.get(rect.table);
++      }
++      dispatch(tr);
++    }
++    return true;
++  }
+   function deprecated_toggleHeader(type) {
+     return function(state, dispatch) {
+       if (!isInTable(state)) return false;
+@@ -12408,6 +12584,14 @@
+       return true;
+     };
+   }
++  function deleteTable(state, dispatch) {
++    const $pos = state.selection.$anchor;
++    for (let d = $pos.depth; d > 0; d--) if ($pos.node(d).type.spec.tableRole == "table") {
++      if (dispatch) dispatch(state.tr.delete($pos.before(d), $pos.after(d)).scrollIntoView());
++      return true;
++    }
++    return false;
++  }
+   function deleteCellSelection(state, dispatch) {
+     const sel = state.selection;
+     if (!(sel instanceof CellSelection)) return false;
+@@ -22002,6 +22186,148 @@
+   // Resources/editor/src/contextmenu.js
+   init_dist4();
+   init_schema();
++  init_dist7();
++
++  // Resources/editor/src/tablemenu.js
++  init_dist7();
++  function mkBtn(label, title, onClick) {
++    const b = document.createElement("button");
++    b.type = "button";
++    b.className = "cm-btn";
++    b.textContent = label;
++    b.title = title;
++    b.addEventListener("mousedown", (e) => {
++      e.preventDefault();
++      e.stopPropagation();
++    });
++    b.addEventListener("click", (e) => {
++      e.preventDefault();
++      e.stopPropagation();
++      onClick();
++    });
++    return b;
++  }
++  function currentCell(view2) {
++    const { state } = view2;
++    const found2 = findTable(state.selection.$from);
++    if (!found2) return null;
++    const $head = state.selection.$head;
++    let cellStart = -1;
++    for (let d = $head.depth; d > 0; d--) {
++      const name = $head.node(d).type.name;
++      if (name === "table_cell" || name === "table_header") {
++        cellStart = $head.before(d);
++        break;
++      }
++    }
++    if (cellStart < 0) return null;
++    const map3 = TableMap.get(found2.node);
++    const rect = map3.findCell(cellStart - found2.start);
++    return { found: found2, map: map3, rect, cellStart };
++  }
++  function currentAlign(view2) {
++    const c = currentCell(view2);
++    if (!c) return null;
++    const node = view2.state.doc.nodeAt(c.cellStart);
++    return node && node.attrs.alignment || null;
++  }
++  function setColumnAlign(view2, align) {
++    const c = currentCell(view2);
++    if (!c) return;
++    const { state } = view2;
++    const { found: found2, map: map3, rect } = c;
++    let tr = state.tr;
++    for (let row = 0; row < map3.height; row++) {
++      const abs = found2.start + map3.map[row * map3.width + rect.left];
++      const node = state.doc.nodeAt(abs);
++      if (node) tr = tr.setNodeMarkup(abs, null, { ...node.attrs, alignment: align });
++    }
++    const aligns = Array.isArray(found2.node.attrs.aligns) ? [...found2.node.attrs.aligns] : [];
++    while (aligns.length < map3.width) aligns.push(null);
++    aligns[rect.left] = align;
++    tr = tr.setNodeMarkup(found2.start - 1, null, { ...found2.node.attrs, aligns });
++    view2.dispatch(tr.scrollIntoView());
++    view2.focus();
++  }
++  function resyncAligns(view2) {
++    const { state } = view2;
++    const found2 = findTable(state.selection.$from);
++    if (!found2) return;
++    const aligns = [];
++    found2.node.firstChild.forEach((cell) => aligns.push(cell.attrs.alignment || null));
++    const cur = Array.isArray(found2.node.attrs.aligns) ? found2.node.attrs.aligns : [];
++    if (JSON.stringify(aligns) === JSON.stringify(cur)) return;
++    view2.dispatch(state.tr.setNodeMarkup(found2.start - 1, null, { ...found2.node.attrs, aligns }));
++  }
++  function buildTableMenu(view2, closeAll, place) {
++    const box = document.createElement("div");
++    box.className = "cm";
++    box.addEventListener("contextmenu", (e) => e.preventDefault());
++    box.addEventListener("mousedown", (e) => e.stopPropagation());
++    const run2 = (cmd) => () => {
++      closeAll();
++      cmd(view2.state, view2.dispatch);
++      resyncAligns(view2);
++      view2.focus();
++    };
++    const row1 = document.createElement("div");
++    row1.className = "cm-row";
++    const inHeaderRow = currentCell(view2)?.rect.top === 0;
++    if (!inHeaderRow) row1.appendChild(mkBtn("\u2191\u884C", "\u5728\u4E0A\u9762\u63D2\u5165\u4E00\u884C", run2(addRowBefore)));
++    row1.append(
++      mkBtn("\u2193\u884C", "\u5728\u4E0B\u9762\u63D2\u5165\u4E00\u884C", run2(addRowAfter)),
++      mkBtn("\u2190\u5217", "\u5728\u5DE6\u8FB9\u63D2\u5165\u4E00\u5217", run2(addColumnBefore)),
++      mkBtn("\u2192\u5217", "\u5728\u53F3\u8FB9\u63D2\u5165\u4E00\u5217", run2(addColumnAfter))
++    );
++    box.appendChild(row1);
++    const row2 = document.createElement("div");
++    row2.className = "cm-row";
++    row2.append(
++      mkBtn("\u5220\u884C", "\u5220\u9664\u5F53\u524D\u884C", run2(deleteRow)),
++      mkBtn("\u5220\u5217", "\u5220\u9664\u5F53\u524D\u5217", run2(deleteColumn)),
++      mkBtn("\u5220\u8868", "\u5220\u9664\u6574\u4E2A\u8868\u683C", run2(deleteTable))
++    );
++    box.appendChild(row2);
++    const alignRow = document.createElement("div");
++    alignRow.className = "cm-row cm-align-row";
++    const label = document.createElement("span");
++    label.className = "cm-align-label";
++    label.textContent = "\u5BF9\u9F50";
++    alignRow.appendChild(label);
++    const cur = currentAlign(view2);
++    const mkAlign = (text2, align, title) => {
++      const b = document.createElement("button");
++      b.type = "button";
++      b.className = "cm-btn cm-align-btn" + (cur === align ? " on" : "");
++      b.textContent = text2;
++      b.title = title;
++      b.addEventListener("mousedown", (e) => {
++        e.preventDefault();
++        e.stopPropagation();
++      });
++      b.addEventListener("click", (e) => {
++        e.preventDefault();
++        e.stopPropagation();
++        closeAll();
++        setColumnAlign(view2, align);
++      });
++      return b;
++    };
++    alignRow.append(
++      mkAlign("\u5DE6", "left", "\u8FD9\u4E00\u5217\u5DE6\u5BF9\u9F50"),
++      mkAlign("\u4E2D", "center", "\u8FD9\u4E00\u5217\u5C45\u4E2D"),
++      mkAlign("\u53F3", "right", "\u8FD9\u4E00\u5217\u53F3\u5BF9\u9F50")
++    );
++    box.appendChild(alignRow);
++    return { box, isTableMenu: true, inTable: isInTable(view2.state) };
++  }
++  function openTableMenu(view2, x, y, closeAll, place) {
++    const { box } = buildTableMenu(view2, closeAll, place);
++    place(box, x, y);
++    return box;
++  }
++
++  // Resources/editor/src/contextmenu.js
+   var ITEM_HINT = {
+     cut: "\u526A\u5207\uFF08Ctrl+X\uFF09",
+     copy: "\u590D\u5236\uFF08Ctrl+C\uFF09",
+@@ -22395,13 +22721,30 @@
+       }
+       e.preventDefault();
+       const sel = window.getSelection();
+-      const pos = view2.posAtCoords({ left: e.clientX, top: e.clientY });
+-      if (pos && sel && (sel.isCollapsed || !inSelection(view2, pos.pos))) {
++      const cellEl = e.target && e.target.closest ? e.target.closest("td, th") : null;
++      let caretPos = null;
++      if (cellEl && view2.dom.contains(cellEl)) {
+         try {
+-          view2.dispatch(view2.state.tr.setSelection(TextSelection.near(view2.state.doc.resolve(pos.pos))));
++          const firstText = (cellEl.querySelector("p") || cellEl).firstChild;
++          caretPos = firstText ? view2.posAtDOM(firstText, Math.min(1, (firstText.nodeValue || "").length)) : null;
+         } catch (err) {
++          caretPos = null;
+         }
+       }
++      if (caretPos == null) {
++        const pos = view2.posAtCoords({ left: e.clientX, top: e.clientY });
++        caretPos = pos ? pos.pos : null;
++      }
++      if (caretPos != null && sel && (sel.isCollapsed || !inSelection(view2, caretPos))) {
++        try {
++          view2.dispatch(view2.state.tr.setSelection(TextSelection.near(view2.state.doc.resolve(caretPos))));
++        } catch (err) {
++        }
++      }
++      if (isInTable(view2.state)) {
++        menu = openTableMenu(view2, e.clientX, e.clientY, close2, place);
++        return;
++      }
+       open(e.clientX, e.clientY);
+     });
+     document.addEventListener("mousedown", (e) => {
+@@ -23876,6 +24219,8 @@
+   installContextMenu(view);
+   window.MW = {
+     nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
++    // 排查用：暴露 prosemirror-tables 的几个定位工具
++    tables: { findTable, TableMap, isInTable, goToNextCell },
+     debugQuoteBackspace: () => quoteBackspace(view.state, view.dispatch),
+     debugArrows: (k) => tableArrows(view, { key: k }),
+     debugExit: (d) => exitTable(view, d),
+diff --git a/Resources/editor/src/contextmenu.js b/Resources/editor/src/contextmenu.js
+index d067c95..0066046 100644
+--- a/Resources/editor/src/contextmenu.js
++++ b/Resources/editor/src/contextmenu.js
+@@ -14,6 +14,8 @@ import { toggleMark, setBlockType, wrapIn, lift } from 'prosemirror-commands';
+ import { wrapInList } from 'prosemirror-schema-list';
+ import { TextSelection, NodeSelection, Selection as PMSelection } from 'prosemirror-state';
+ import { schema } from './schema.js';
++import { isInTable } from 'prosemirror-tables';
++import { openTableMenu } from './tablemenu.js';
+ 
+ const ITEM_HINT = {
+   cut: '剪切（Ctrl+X）',
+@@ -362,9 +364,28 @@ export function installContextMenu(view) {
+     e.preventDefault();
+     // 右键点在选区外时，先把光标挪过去（贴近常见编辑器行为）
+     const sel = window.getSelection();
+-    const pos = view.posAtCoords({ left: e.clientX, top: e.clientY });
+-    if (pos && sel && (sel.isCollapsed || !inSelection(view, pos.pos))) {
+-      try { view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(pos.pos)))); } catch (err) { /* 位置越界 */ }
++    // 表格里优先按"点到的那个单元格"定光标：posAtCoords 在单元格内边距上
++    // 会落到隔壁列，右键插行/对齐就会作用到错的列上
++    const cellEl = e.target && e.target.closest ? e.target.closest('td, th') : null;
++    let caretPos = null;
++    if (cellEl && view.dom.contains(cellEl)) {
++      try {
++        const firstText = (cellEl.querySelector('p') || cellEl).firstChild;
++        caretPos = firstText ? view.posAtDOM(firstText, Math.min(1, (firstText.nodeValue || '').length)) : null;
++      } catch (err) { caretPos = null; }
++    }
++    if (caretPos == null) {
++      const pos = view.posAtCoords({ left: e.clientX, top: e.clientY });
++      caretPos = pos ? pos.pos : null;
++    }
++    if (caretPos != null && sel && (sel.isCollapsed || !inSelection(view, caretPos))) {
++      try { view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(caretPos)))); } catch (err) { /* 位置越界 */ }
++    }
++    // 光标在表格里：换成表格专用菜单（插行/插列/删/对齐）
++    if (isInTable(view.state)) {
++      // 表格菜单要挂到 menu 上，close() 才收得掉（否则每右键一次就多一个残留在 DOM 里）
++      menu = openTableMenu(view, e.clientX, e.clientY, close, place);
++      return;
+     }
+     open(e.clientX, e.clientY);
+   });
+diff --git a/Resources/editor/src/main.js b/Resources/editor/src/main.js
+index 5689f54..a98a5db 100644
+--- a/Resources/editor/src/main.js
++++ b/Resources/editor/src/main.js
+@@ -1530,6 +1530,8 @@ installContextMenu(view);
+ 
+ window.MW = {
+   nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
++  // 排查用：暴露 prosemirror-tables 的几个定位工具
++  tables: { findTable, TableMap, isInTable, goToNextCell },
+   debugQuoteBackspace: () => quoteBackspace(view.state, view.dispatch),
+   debugArrows: (k) => tableArrows(view, { key: k }),
+   debugExit: (d) => exitTable(view, d),
+diff --git a/Resources/editor/src/tablemenu.js b/Resources/editor/src/tablemenu.js
+new file mode 100644
+index 0000000..a46beae
+--- /dev/null
++++ b/Resources/editor/src/tablemenu.js
+@@ -0,0 +1,151 @@
++/**
++ * 表格右键菜单（光标在表格里时弹出）。
++ *
++ *   | 上插行 | 下插行 | 左插列 | 右插列 |
++ *   | 删行   | 删列   | 删表格 |
++ *   对齐：[左] [中] [右]
++ *
++ * 对齐要同时改两处：每个单元格的 alignment 属性（渲染用）
++ * 和 table 节点的 aligns 数组（序列化成 |:---:| 那一行用）。
++ */
++import {
++  isInTable, findTable, TableMap,
++  addRowBefore, addRowAfter, addColumnBefore, addColumnAfter,
++  deleteRow, deleteColumn, deleteTable,
++} from 'prosemirror-tables';
++import { TextSelection } from 'prosemirror-state';
++
++function mkBtn(label, title, onClick) {
++  const b = document.createElement('button');
++  b.type = 'button';
++  b.className = 'cm-btn';
++  b.textContent = label;
++  b.title = title;
++  b.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
++  b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); onClick(); });
++  return b;
++}
++
++function currentCell(view) {
++  const { state } = view;
++  const found = findTable(state.selection.$from);
++  if (!found) return null;
++  const $head = state.selection.$head;
++  let cellStart = -1;
++  for (let d = $head.depth; d > 0; d--) {
++    const name = $head.node(d).type.name;
++    if (name === 'table_cell' || name === 'table_header') { cellStart = $head.before(d); break; }
++  }
++  if (cellStart < 0) return null;
++  const map = TableMap.get(found.node);
++  const rect = map.findCell(cellStart - found.start);
++  return { found, map, rect, cellStart };
++}
++
++function currentAlign(view) {
++  const c = currentCell(view);
++  if (!c) return null;
++  const node = view.state.doc.nodeAt(c.cellStart);
++  return (node && node.attrs.alignment) || null;
++}
++
++function setColumnAlign(view, align) {
++  const c = currentCell(view);
++  if (!c) return;
++  const { state } = view;
++  const { found, map, rect } = c;
++  let tr = state.tr;
++  for (let row = 0; row < map.height; row++) {
++    const abs = found.start + map.map[row * map.width + rect.left];
++    const node = state.doc.nodeAt(abs);
++    if (node) tr = tr.setNodeMarkup(abs, null, { ...node.attrs, alignment: align });
++  }
++  // aligns 数组要跟着改，否则保存出来的分隔行还是老对齐
++  const aligns = Array.isArray(found.node.attrs.aligns) ? [...found.node.attrs.aligns] : [];
++  while (aligns.length < map.width) aligns.push(null);
++  aligns[rect.left] = align;
++  tr = tr.setNodeMarkup(found.start - 1, null, { ...found.node.attrs, aligns });
++  view.dispatch(tr.scrollIntoView());
++  view.focus();
++}
++
++/* 加/删列之后把 table.aligns 按第一行单元格的实际对齐重新对齐一遍，
++   否则删掉带对齐的列后，分隔行还留着那个 :---: */
++function resyncAligns(view) {
++  const { state } = view;
++  const found = findTable(state.selection.$from);
++  if (!found) return;
++  const aligns = [];
++  found.node.firstChild.forEach((cell) => aligns.push(cell.attrs.alignment || null));
++  const cur = Array.isArray(found.node.attrs.aligns) ? found.node.attrs.aligns : [];
++  if (JSON.stringify(aligns) === JSON.stringify(cur)) return;
++  view.dispatch(state.tr.setNodeMarkup(found.start - 1, null, { ...found.node.attrs, aligns }));
++}
++
++export function buildTableMenu(view, closeAll, place) {
++  const box = document.createElement('div');
++  box.className = 'cm';
++  box.addEventListener('contextmenu', (e) => e.preventDefault());
++  box.addEventListener('mousedown', (e) => e.stopPropagation());
++
++  const run = (cmd) => () => { closeAll(); cmd(view.state, view.dispatch); resyncAligns(view); view.focus(); };
++
++  const row1 = document.createElement('div');
++  row1.className = 'cm-row';
++  // 表头（第一行）上方不插行：插了也是一行没有表头意义的空行
++  const inHeaderRow = currentCell(view)?.rect.top === 0;
++  if (!inHeaderRow) row1.appendChild(mkBtn('↑行', '在上面插入一行', run(addRowBefore)));
++  row1.append(
++    mkBtn('↓行', '在下面插入一行', run(addRowAfter)),
++    mkBtn('←列', '在左边插入一列', run(addColumnBefore)),
++    mkBtn('→列', '在右边插入一列', run(addColumnAfter)),
++  );
++  box.appendChild(row1);
++
++  const row2 = document.createElement('div');
++  row2.className = 'cm-row';
++  row2.append(
++    mkBtn('删行', '删除当前行', run(deleteRow)),
++    mkBtn('删列', '删除当前列', run(deleteColumn)),
++    mkBtn('删表', '删除整个表格', run(deleteTable)),
++  );
++  box.appendChild(row2);
++
++  const alignRow = document.createElement('div');
++  alignRow.className = 'cm-row cm-align-row';
++  const label = document.createElement('span');
++  label.className = 'cm-align-label';
++  label.textContent = '对齐';
++  alignRow.appendChild(label);
++  const cur = currentAlign(view);
++  const mkAlign = (text, align, title) => {
++    const b = document.createElement('button');
++    b.type = 'button';
++    b.className = 'cm-btn cm-align-btn' + (cur === align ? ' on' : '');
++    b.textContent = text;
++    b.title = title;
++    b.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
++    b.addEventListener('click', (e) => {
++      e.preventDefault();
++      e.stopPropagation();
++      closeAll();
++      setColumnAlign(view, align);
++    });
++    return b;
++  };
++  alignRow.append(
++    mkAlign('左', 'left', '这一列左对齐'),
++    mkAlign('中', 'center', '这一列居中'),
++    mkAlign('右', 'right', '这一列右对齐'),
++  );
++  box.appendChild(alignRow);
++
++  return { box, isTableMenu: true, inTable: isInTable(view.state) };
++}
++
++/* 让表格菜单在打开时先跟一下位置（和普通菜单同一套 place） */
++export function openTableMenu(view, x, y, closeAll, place) {
++  const { box } = buildTableMenu(view, closeAll, place);
++  place(box, x, y);
++  return box;
++}
+diff --git a/Resources/editor/styles.css b/Resources/editor/styles.css
+index 4c373ea..2f87980 100644
+--- a/Resources/editor/styles.css
++++ b/Resources/editor/styles.css
+@@ -664,3 +664,19 @@ html[data-theme="night"] { color-scheme: dark; }
+   background: var(--accent-soft);
+   border-color: var(--accent);
+ }
++
++/* ---------- 表格右键菜单 ---------- */
++.cm-align-row { align-items: center; }
++.cm-align-label {
++  font-size: 12px;
++  color: var(--fg-muted);
++  padding: 0 4px 0 2px;
++  white-space: nowrap;
++}
++.cm-align-btn { min-width: 34px; }
++.cm-align-btn.on {
++  border-color: var(--accent);
++  background: var(--accent-soft);
++  color: var(--accent);
++  font-weight: 600;
++}
+diff --git a/tests/align-debug2.mjs b/tests/align-debug2.mjs
+new file mode 100644
+index 0000000..9be142a
+--- /dev/null
++++ b/tests/align-debug2.mjs
+@@ -0,0 +1,41 @@
++import WebSocket from 'ws';
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
++const list = await (await fetch('http://127.0.0.1:9241/json/list')).json();
++const page = (list || []).find((t) => /app\.local/.test(t.url || ''));
++const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false });
++await new Promise((r) => ws.on('open', r));
++let seq = 0; const pending = new Map();
++ws.on('message', (b) => { const m = JSON.parse(b.toString()); if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.reject(new Error(JSON.stringify(m.error))) : p.resolve(m.result); } });
++const send = (method, params = {}) => new Promise((resolve, reject) => { const id = ++seq; pending.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params })); });
++const ev = async (expr) => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails.exception)); return r.result.value; };
++const out = await ev(`(() => {
++  const v = window.MW.view(); const S = v.state.schema; const TS = window.MW.pm.TextSelection;
++  // 清空文档，只留一个 3x2 表
++  v.dispatch(v.state.tr.replaceWith(0, v.state.doc.content.size, S.nodes.paragraph.create()));
++  const cell = (type, t) => type.create(null, S.nodes.paragraph.create(null, S.text(t)));
++  const rows = [S.nodes.table_row.create(null, ['A','B','C'].map(t => cell(S.nodes.table_header, t)))];
++  rows.push(S.nodes.table_row.create(null, ['a1','b1','c1'].map(t => cell(S.nodes.table_cell, t))));
++  const table = S.nodes.table.create({aligns: []}, rows);
++  v.dispatch(v.state.tr.insert(0, table));
++  // 光标放进 B 单元格
++  let p = null; v.state.doc.descendants((n, pos) => { if (p === null && n.isTextblock && n.textContent === 'B') p = pos + 1; });
++  v.dispatch(v.state.tr.setSelection(TS.create(v.state.doc, p)));
++  const { findTable, TableMap } = window.MW.tables;
++  const $h = v.state.selection.$head;
++  let cellStart = -1;
++  for (let d = $h.depth; d > 0; d--) { const nm = $h.node(d).type.name; if (nm === 'table_cell' || nm === 'table_header') { cellStart = $h.before(d); break; } }
++  const found = findTable($h); const map = TableMap.get(found.node);
++  const rect = map.findCell(cellStart - found.start);
++  const log = [];
++  let tr = v.state.tr;
++  for (let row = 0; row < map.height; row++) {
++    const abs = found.start + map.map[row * map.width + rect.left];
++    const node = v.state.doc.nodeAt(abs);
++    log.push({ abs, type: node && node.type.name, text: node && node.textContent });
++    tr = tr.setNodeMarkup(abs, null, { ...node.attrs, alignment: 'center' });
++  }
++  v.dispatch(tr);
++  return { rect, log, md: window.MW.toMarkdown() };
++})()`);
++console.log(JSON.stringify(out, null, 1));
++ws.close();
+diff --git a/tests/align-menu-only.mjs b/tests/align-menu-only.mjs
+new file mode 100644
+index 0000000..03700d1
+--- /dev/null
++++ b/tests/align-menu-only.mjs
+@@ -0,0 +1,30 @@
++import WebSocket from 'ws';
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
++const list = await (await fetch('http://127.0.0.1:9241/json/list')).json();
++const page = (list || []).find((t) => /app\.local/.test(t.url || ''));
++const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false });
++await new Promise((r) => ws.on('open', r));
++let seq = 0; const pending = new Map();
++ws.on('message', (b) => { const m = JSON.parse(b.toString()); if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.reject(new Error(JSON.stringify(m.error))) : p.resolve(m.result); } });
++const send = (method, params = {}) => new Promise((resolve, reject) => { const id = ++seq; pending.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params })); });
++const ev = async (expr) => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails.exception)); return r.result.value; };
++const out = await ev(`(async () => {
++  const v = window.MW.view(); const S = v.state.schema;
++  v.dispatch(v.state.tr.replaceWith(0, v.state.doc.content.size, S.nodes.paragraph.create()));
++  const cell = (type, t) => type.create(null, S.nodes.paragraph.create(null, S.text(t)));
++  const rows = [S.nodes.table_row.create(null, ['A','B','C'].map(t => cell(S.nodes.table_header, t)))];
++  rows.push(S.nodes.table_row.create(null, ['a1','b1','c1'].map(t => cell(S.nodes.table_cell, t))));
++  v.dispatch(v.state.tr.insert(0, S.nodes.table.create({aligns: []}, rows)));
++  await new Promise(r => setTimeout(r, 120));
++  const td = [...document.querySelectorAll('#editor td, #editor th')].find(t => t.textContent === 'B');
++  const r = td.getBoundingClientRect();
++  td.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 8, clientY: r.top + 8 }));
++  const cm = document.querySelector('.cm');
++  const info = { cellAtRightClick: v.state.selection.$head.parent.textContent };
++  const btn = [...cm.querySelectorAll('.cm-btn')].find(x => x.textContent === '中');
++  btn.click();
++  await new Promise(r => setTimeout(r, 200));
++  return { info, md: window.MW.toMarkdown(), align: JSON.stringify([0,1,2].map(i => v.state.doc.child(0).child(0).child(i).attrs.alignment)) };
++})()`);
++console.log(JSON.stringify(out, null, 1));
++ws.close();
+diff --git a/tests/ctx-align-debug.mjs b/tests/ctx-align-debug.mjs
+new file mode 100644
+index 0000000..72d8985
+--- /dev/null
++++ b/tests/ctx-align-debug.mjs
+@@ -0,0 +1,33 @@
++import WebSocket from 'ws';
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
++const list = await (await fetch('http://127.0.0.1:9241/json/list')).json();
++const page = (list || []).find((t) => /app\.local/.test(t.url || ''));
++const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false });
++await new Promise((r) => ws.on('open', r));
++let seq = 0; const pending = new Map();
++ws.on('message', (b) => { const m = JSON.parse(b.toString()); if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.reject(new Error(JSON.stringify(m.error))) : p.resolve(m.result); } });
++const send = (method, params = {}) => new Promise((resolve, reject) => { const id = ++seq; pending.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params })); });
++const ev = async (expr) => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails.exception)); return r.result.value; };
++const out = await ev(`(async () => {
++  const v = window.MW.view();
++  // 找到 c11 单元格并右键
++  const td = [...document.querySelectorAll('#editor td')].find(t => t.textContent === 'c11');
++  const r = td.getBoundingClientRect();
++  td.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 8, clientY: r.top + 8 }));
++  const sel_ = v.state.selection;
++  const $h = sel_.$head;
++  let cellText = '';
++  const cellNode = $h.parent;
++  const cellInfo = { parent: cellNode.type.name, text: cellNode.textContent };
++  const cm = document.querySelector('.cm');
++  const before = [];
++  v.state.doc.descendants(n => { if (n.type.name === 'table') n.forEach(row => { const arr = []; row.forEach(c => arr.push(c.attrs.alignment || '-')); before.push(arr.join(',')); }); });
++  [...cm.querySelectorAll('.cm-btn')].find(b => b.textContent === '中').click();
++  await new Promise(r2 => setTimeout(r2, 200));
++  const after = [];
++  let aligns = null;
++  v.state.doc.descendants(n => { if (n.type.name === 'table') { aligns = JSON.stringify(n.attrs.aligns); n.forEach(row => { const arr = []; row.forEach(c => arr.push(c.attrs.alignment || '-')); after.push(arr.join(',')); }); } });
++  return { cellInfo, before, after, aligns, md: window.MW.toMarkdown().split(String.fromCharCode(10)).filter(l => l.indexOf('|') >= 0).slice(0,3) };
++})()`);
++console.log(JSON.stringify(out, null, 1));
++ws.close();
+diff --git a/tests/ctx-cellinfo.mjs b/tests/ctx-cellinfo.mjs
+new file mode 100644
+index 0000000..ebb8800
+--- /dev/null
++++ b/tests/ctx-cellinfo.mjs
+@@ -0,0 +1,36 @@
++import WebSocket from 'ws';
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
++const list = await (await fetch('http://127.0.0.1:9241/json/list')).json();
++const page = (list || []).find((t) => /app\.local/.test(t.url || ''));
++const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false });
++await new Promise((r) => ws.on('open', r));
++let seq = 0; const pending = new Map();
++ws.on('message', (b) => { const m = JSON.parse(b.toString()); if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.reject(new Error(JSON.stringify(m.error))) : p.resolve(m.result); } });
++const send = (method, params = {}) => new Promise((resolve, reject) => { const id = ++seq; pending.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params })); });
++const ev = async (expr) => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails.exception)); return r.result.value; };
++const setup = `(() => {
++  const v = window.MW.view(); const S = v.state.schema; const TS = window.MW.pm.TextSelection;
++  const cell = (type, t) => type.create(null, S.nodes.paragraph.create(null, t ? S.text(t) : null));
++  const rows = [S.nodes.table_row.create(null, [1,2,3].map(i => cell(S.nodes.table_header, 'H'+i)))];
++  for (let r = 0; r < 2; r++) rows.push(S.nodes.table_row.create(null, [1,2,3].map(i => cell(S.nodes.table_cell, 'c'+r+i))));
++  v.dispatch(v.state.tr.insert(3, S.nodes.table.create({aligns: []}, rows)));
++  return 1;
++})()`;
++await ev(setup);
++await sleep(150);
++const out = await ev(`(async () => {
++  const v = window.MW.view();
++  const td = [...document.querySelectorAll('#editor td')].find(t => t.textContent === 'c11');
++  const r = td.getBoundingClientRect();
++  td.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 8, clientY: r.top + 8 }));
++  const { findTable, TableMap } = window.MW.tables;
++  const $h = v.state.selection.$head;
++  let cellStart = -1;
++  for (let d = $h.depth; d > 0; d--) { const nm = $h.node(d).type.name; if (nm === 'table_cell' || nm === 'table_header') { cellStart = $h.before(d); break; } }
++  const found = findTable($h);
++  const map = TableMap.get(found.node);
++  const rect = map.findCell(cellStart - found.start);
++  return { cellText: $h.parent.textContent, cellStart, foundStart: found.start, rel: cellStart - found.start, rect, width: map.width };
++})()`);
++console.log(JSON.stringify(out));
++ws.close();
+diff --git a/tests/ctx-mapdump.mjs b/tests/ctx-mapdump.mjs
+new file mode 100644
+index 0000000..d8747b8
+--- /dev/null
++++ b/tests/ctx-mapdump.mjs
+@@ -0,0 +1,22 @@
++import WebSocket from 'ws';
++const list = await (await fetch('http://127.0.0.1:9241/json/list')).json();
++const page = (list || []).find((t) => /app\.local/.test(t.url || ''));
++const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false });
++await new Promise((r) => ws.on('open', r));
++let seq = 0; const pending = new Map();
++ws.on('message', (b) => { const m = JSON.parse(b.toString()); if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.reject(new Error(JSON.stringify(m.error))) : p.resolve(m.result); } });
++const send = (method, params = {}) => new Promise((resolve, reject) => { const id = ++seq; pending.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params })); });
++const ev = async (expr) => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails.exception)); return r.result.value; };
++const out = await ev(`(() => {
++  const v = window.MW.view();
++  const { findTable, TableMap } = window.MW.tables;
++  const found = findTable(v.state.selection.$head);
++  const map = TableMap.get(found.node);
++  const structure = [];
++  v.state.doc.forEach((n, off) => structure.push(n.type.name + '@' + off));
++  const cells = [];
++  v.state.doc.descendants((n, pos) => { if (n.type.name === 'table_cell' || n.type.name === 'table_header') cells.push({ pos, text: n.textContent }); });
++  return { foundStart: found.start, tablePos: found.$pos, map: map.map, width: map.width, structure, cells, mapStart: map.start };
++})()`);
++console.log(JSON.stringify(out));
++ws.close();
+diff --git a/tests/ctx-seq.mjs b/tests/ctx-seq.mjs
+new file mode 100644
+index 0000000..c6f64ae
+--- /dev/null
++++ b/tests/ctx-seq.mjs
+@@ -0,0 +1,42 @@
++import WebSocket from 'ws';
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
++const list = await (await fetch('http://127.0.0.1:9241/json/list')).json();
++const page = (list || []).find((t) => /app\.local/.test(t.url || ''));
++const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false });
++await new Promise((r) => ws.on('open', r));
++let seq = 0; const pending = new Map();
++ws.on('message', (b) => { const m = JSON.parse(b.toString()); if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.reject(new Error(JSON.stringify(m.error))) : p.resolve(m.result); } });
++const send = (method, params = {}) => new Promise((resolve, reject) => { const id = ++seq; pending.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params })); });
++const ev = async (expr) => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails.exception)); return r.result.value; };
++
++await ev(`(() => { const v = window.MW.view(); const S = v.state.schema;
++  v.dispatch(v.state.tr.replaceWith(0, v.state.doc.content.size, S.nodes.paragraph.create()));
++  const cell = (type, t) => type.create(null, S.nodes.paragraph.create(null, S.text(t)));
++  const rows = [S.nodes.table_row.create(null, ['A','B','C'].map(t => cell(S.nodes.table_header, t)))];
++  for (let r = 1; r <= 2; r++) rows.push(S.nodes.table_row.create(null, ['a','b','c'].map((_, i) => cell(S.nodes.table_cell, String(r) + (i + 1)))));
++  v.dispatch(v.state.tr.insert(0, S.nodes.table.create({aligns: []}, rows))); return 1; })()`);
++await sleep(200);
++
++const out = await ev(`(async () => {
++  const v = window.MW.view();
++  const log = [];
++  const open = (txt) => {
++    const cells = [...document.querySelectorAll('#editor td, #editor th')].map(t => t.textContent);
++    const td = [...document.querySelectorAll('#editor td, #editor th')].find(t => t.textContent === txt);
++    log.push({ want: txt, cells, found: !!td, cmBefore: !!document.querySelector('.cm') });
++    if (!td) return null;
++    const r = td.getBoundingClientRect();
++    td.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 8, clientY: r.top + 8 }));
++    log[log.length - 1].cmAfter = !!document.querySelector('.cm');
++    return document.querySelector('.cm');
++  };
++  const click = (cm, label) => { const b = cm && [...cm.querySelectorAll('.cm-btn')].find(x => x.textContent === label); log.push({ click: label, hit: !!b }); if (b) b.click(); };
++  let cm = open('22'); click(cm, '中');
++  await new Promise(r => setTimeout(r, 250));
++  log.push({ md: window.MW.toMarkdown() });
++  cm = open('22');
++  log.push({ secondOpen: !!cm });
++  return log;
++})()`);
++console.log(JSON.stringify(out, null, 1));
++ws.close();
+diff --git a/tests/ctx-step.mjs b/tests/ctx-step.mjs
+new file mode 100644
+index 0000000..fc85692
+--- /dev/null
++++ b/tests/ctx-step.mjs
+@@ -0,0 +1,17 @@
++import WebSocket from 'ws';
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
++const list = await (await fetch('http://127.0.0.1:9241/json/list')).json();
++const page = (list || []).find((t) => /app\.local/.test(t.url || ''));
++const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false });
++await new Promise((r) => ws.on('open', r));
++let seq = 0; const pending = new Map();
++ws.on('message', (b) => { const m = JSON.parse(b.toString()); if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.reject(new Error(JSON.stringify(m.error))) : p.resolve(m.result); } });
++const send = (method, params = {}) => new Promise((resolve, reject) => { const id = ++seq; pending.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params })); });
++const ev = async (expr) => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails.exception)); return r.result.value; };
++const out = await ev(`(() => {
++  const cells = [...document.querySelectorAll('#editor td, #editor th')].map(t => JSON.stringify(t.textContent));
++  const kinds = []; window.MW.view().state.doc.forEach(n => kinds.push(n.type.name));
++  return { cells, kinds, md: window.MW.toMarkdown() };
++})()`);
++console.log(JSON.stringify(out, null, 1));
++ws.close();
+diff --git a/tests/ctx-tablemenu.mjs b/tests/ctx-tablemenu.mjs
+new file mode 100644
+index 0000000..068b927
+--- /dev/null
++++ b/tests/ctx-tablemenu.mjs
+@@ -0,0 +1,57 @@
++import WebSocket from 'ws';
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
++const list = await (await fetch('http://127.0.0.1:9241/json/list')).json();
++const page = (list || []).find((t) => /app\.local/.test(t.url || ''));
++const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false });
++await new Promise((r) => ws.on('open', r));
++let seq = 0; const pending = new Map();
++ws.on('message', (b) => { const m = JSON.parse(b.toString()); if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.reject(new Error(JSON.stringify(m.error))) : p.resolve(m.result); } });
++const send = (method, params = {}) => new Promise((resolve, reject) => { const id = ++seq; pending.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params })); });
++const ev = async (expr) => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails.exception)); return r.result.value; };
++
++const setup = `(() => { const v = window.MW.view(); const S = v.state.schema;
++  v.dispatch(v.state.tr.replaceWith(0, v.state.doc.content.size, S.nodes.paragraph.create()));
++  const cell = (type, t) => type.create(null, S.nodes.paragraph.create(null, S.text(t)));
++  const rows = [S.nodes.table_row.create(null, ['A','B','C'].map(t => cell(S.nodes.table_header, t)))];
++  for (let r = 1; r <= 3; r++) rows.push(S.nodes.table_row.create(null, ['a','b','c'].map((_, i) => cell(S.nodes.table_cell, 'r' + r + 'c' + (i + 1)))));
++  v.dispatch(v.state.tr.insert(0, S.nodes.table.create({aligns: []}, rows))); return 1; })()`;
++
++let out = await ev(`(async () => {
++  ${setup.replace(/^/, '')}
++  await new Promise(r => setTimeout(r, 150));
++  const v = window.MW.view();
++  const wait = (ms) => new Promise(r => setTimeout(r, ms));
++  const size = () => { let i = null; v.state.doc.descendants(n => { if (!i && n.type.name === 'table') i = { rows: n.childCount, cols: n.firstChild.childCount }; }); return i; };
++  const md = () => window.MW.toMarkdown();
++  const open = (txt) => {
++    const td = [...document.querySelectorAll('#editor td, #editor th')].find(t => t.textContent === txt);
++    if (!td) return null;
++    const r = td.getBoundingClientRect();
++    td.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 8, clientY: r.top + 8 }));
++    return document.querySelector('.cm');
++  };
++  const click = (cm, label) => { const b = cm && [...cm.querySelectorAll('.cm-btn')].find(x => x.textContent === label); if (!b) return 'MISS'; b.click(); return 'ok'; };
++  const res = { start: size() };
++
++  const cmHead = open('B');
++  res.headLabels = cmHead ? [...cmHead.querySelectorAll('.cm-btn')].map(b => b.textContent) : null;
++  res.headHasUp = res.headLabels ? res.headLabels.includes('↑行') : null;
++  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); await wait(100);
++
++  const cmBody = open('r2c2');
++  res.bodyLabels = cmBody ? [...cmBody.querySelectorAll('.cm-btn')].map(b => b.textContent) : null;
++  res.bodyHasUp = res.bodyLabels ? res.bodyLabels.includes('↑行') : null;
++  res.align = click(cmBody, '右'); await wait(200); res.alignedMd = md();
++
++  let cm = open('r2c2'); res.addRowBelow = click(cm, '↓行'); await wait(200); res.afterAddRow = size();
++  cm = open('r2c2'); res.addRowAbove = click(cm, '↑行'); await wait(200); res.afterAddRowAbove = size();
++  cm = open('r2c2'); res.addCol = click(cm, '→列'); await wait(200); res.afterAddCol = size();
++  res.mdAfterCol = md();
++  cm = open('r2c2'); res.delCol = click(cm, '删列'); await wait(200); res.afterDelCol = size();
++  cm = open('r2c2'); res.delRow = click(cm, '删行'); await wait(200); res.afterDelRow = size();
++  res.mdAfterAll = md();
++  res.leftoverMenus = document.querySelectorAll('.cm').length;
++  return res;
++})()`);
++console.log(JSON.stringify(out, null, 1));
++ws.close();
+diff --git a/tests/shot-tablemenu.mjs b/tests/shot-tablemenu.mjs
+new file mode 100644
+index 0000000..cc20b7e
+--- /dev/null
++++ b/tests/shot-tablemenu.mjs
+@@ -0,0 +1,26 @@
++import fs from 'node:fs';
++import WebSocket from 'ws';
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
++const list = await (await fetch('http://127.0.0.1:9241/json/list')).json();
++const page = (list || []).find((t) => /app\.local/.test(t.url || ''));
++const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false });
++await new Promise((r) => ws.on('open', r));
++let seq = 0; const pending = new Map();
++ws.on('message', (b) => { const m = JSON.parse(b.toString()); if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.reject(new Error(JSON.stringify(m.error))) : p.resolve(m.result); } });
++const send = (method, params = {}) => new Promise((resolve, reject) => { const id = ++seq; pending.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params })); });
++const ev = async (expr) => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails.exception)); return r.result.value; };
++await ev(`(() => { const v = window.MW.view(); const S = v.state.schema;
++  v.dispatch(v.state.tr.replaceWith(0, v.state.doc.content.size, S.nodes.paragraph.create()));
++  const cell = (type, t) => type.create(null, S.nodes.paragraph.create(null, S.text(t)));
++  const rows = [S.nodes.table_row.create(null, ['A','B','C'].map(t => cell(S.nodes.table_header, t)))];
++  for (let r = 1; r <= 3; r++) rows.push(S.nodes.table_row.create(null, ['a','b','c'].map((_, i) => cell(S.nodes.table_cell, 'r' + r + 'c' + (i + 1)))));
++  v.dispatch(v.state.tr.insert(0, S.nodes.table.create({aligns: []}, rows))); return 1; })()`);
++await sleep(300);
++await ev(`(() => { const td = [...document.querySelectorAll('#editor td')].find(t => t.textContent === 'r2c2');
++  const r = td.getBoundingClientRect();
++  td.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 8, clientY: r.top + 8 })); return 1; })()`);
++await sleep(300);
++const shot = await send('Page.captureScreenshot', { format: 'png' });
++fs.writeFileSync('<tmp>/n-tablemenu.png', Buffer.from(shot.data, 'base64'));
++console.log('saved');
++ws.close();
+-- 
+2.56.0.windows.4
+

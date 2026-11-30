@@ -1,0 +1,585 @@
+From da794f7f388efa78cdcbecec0cbbdfcb9a745784 Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Fri, 20 Nov 2026 17:28:08 +0800
+Subject: [PATCH 010/111] =?UTF-8?q?fix(editor):=20=E8=A1=A8=E6=A0=BC?=
+ =?UTF-8?q?=E9=87=8C=E6=8B=96=E6=8B=BD=E9=80=89=E8=AF=8D/=E6=A0=BC?=
+ =?UTF-8?q?=E5=BC=8F=E5=8C=96=E4=BF=AE=E5=A5=BD=EF=BC=9B=E8=AF=AD=E8=A8=80?=
+ =?UTF-8?q?=E6=A0=87=E8=AE=B0=E6=94=B9=E4=B8=BA=E5=B0=B1=E5=9C=B0=E8=BE=93?=
+ =?UTF-8?q?=E5=85=A5=EF=BC=9B=E6=BB=9A=E5=8A=A8=E6=9D=A1=E8=B7=9F=E4=B8=BB?=
+ =?UTF-8?q?=E9=A2=98?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+1. 表格里"格式要切源码才生效"的真因：上一版给单元格加的 mousedown 处理
+   preventDefault + 自己 dispatch 选区，把 PM 的拖拽选词整个吞掉了 ——
+   在单元格里拖鼠标选不中文字（实测 from==to），格式命令自然打不上，
+   只有去源码里手打 ** 再切回来才看得到。
+   改成不动事件流：包一层 view.posAtCoords，当 PM 把 inside 算成
+   "表格行/表格"而 pos 其实落在单元格段落里时，把 inside 置 -1 让 PM 用 pos。
+   这样点击（含内边距）和原生拖拽选词都走 PM 自己的逻辑。
+   实测：拖选 KaTeX → 选区 804..809，宿主菜单加粗 → DOM 立刻
+   <p><strong>KaTeX</strong></p>，md 为 | 公式 | **KaTeX** |。
+
+2. 改代码块语言不再用 window.prompt（WebView2 弹的是系统白框，跟主题不搭）。
+   点右下角语言标记就地出一个小输入框：带候选（js/python/csharp… datalist）、
+   回车确认、Esc 取消、失焦也算确认；keydown 里 stopPropagation，
+   免得编辑区 keymap 抢走回车/退格。
+
+3. 滚动条底色是白的：补上 ::-webkit-scrollbar 主题化（track 透明、
+   thumb 用 --line / hover 用 --fg-muted），并按主题设 color-scheme
+   （night → dark），原生控件也跟着变暗。
+
+验证：真机拖拽+菜单加粗即时渲染；单元格点击/打字/Tab 仍正常；
+代码语言 js → typescript（md 围栏同步变化）；夜间主题截图确认滚动条不再白；
+sample 6 个文件 node 与真机逐字节一致；dotnet build 0 警告 0 错误。
+---
+ Resources/editor/app.bundle.js | 153 +++++++++++++++++++++++----------
+ Resources/editor/src/main.js   | 128 +++++++++++++++++----------
+ Resources/editor/styles.css    |  36 ++++++++
+ tests/drag-format.mjs          | 136 +++++++++++++++++++++++++++++
+ 4 files changed, 362 insertions(+), 91 deletions(-)
+ create mode 100644 tests/drag-format.mjs
+
+diff --git a/Resources/editor/app.bundle.js b/Resources/editor/app.bundle.js
+index 9057ba5..f61c732 100644
+--- a/Resources/editor/app.bundle.js
++++ b/Resources/editor/app.bundle.js
+@@ -21374,42 +21374,6 @@
+         }
+       }
+     });
+-    const cellClick = new Plugin({
+-      props: {
+-        handleDOMEvents: {
+-          mousedown(view2, event) {
+-            if (event.button !== 0 || event.shiftKey) return false;
+-            const t = event.target;
+-            if (!t || !t.closest) return false;
+-            const cell = t.closest("td, th");
+-            if (!cell || !view2.dom.contains(cell)) return false;
+-            const r = document.caretRangeFromPoint ? document.caretRangeFromPoint(event.clientX, event.clientY) : null;
+-            let pos = null;
+-            try {
+-              if (r && cell.contains(r.startContainer)) pos = view2.posAtDOM(r.startContainer, r.startOffset);
+-            } catch (e) {
+-              pos = null;
+-            }
+-            if (pos == null) pos = view2.posAtCoords({ left: event.clientX, top: event.clientY })?.pos ?? null;
+-            if (pos == null) return false;
+-            const $pos = view2.state.doc.resolve(pos);
+-            let inCell = false;
+-            for (let d = $pos.depth; d > 0; d--) {
+-              const n = $pos.node(d).type.name;
+-              if (n === "table_cell" || n === "table_header") {
+-                inCell = true;
+-                break;
+-              }
+-            }
+-            if (!inCell) return false;
+-            view2.dispatch(view2.state.tr.setSelection(TextSelection.create(view2.state.doc, pos)));
+-            view2.focus();
+-            event.preventDefault();
+-            return true;
+-          }
+-        }
+-      }
+-    });
+     const tableArrowsPlugin = new Plugin({
+       props: {
+         handleKeyDown(view2, event) {
+@@ -21424,7 +21388,6 @@
+       history(),
+       taskClick,
+       headingBadge,
+-      cellClick,
+       tableArrowsPlugin,
+       tableEditing()
+     ];
+@@ -21569,17 +21532,97 @@
+     syncChrome(node);
+     paint(node);
+     wrap3.append(hl, pre, badge);
+-    badge.addEventListener("mousedown", (e) => e.preventDefault());
+-    badge.addEventListener("click", () => {
++    const LANGS = [
++      "js",
++      "javascript",
++      "jsx",
++      "ts",
++      "typescript",
++      "tsx",
++      "json",
++      "html",
++      "css",
++      "scss",
++      "python",
++      "bash",
++      "shell",
++      "powershell",
++      "c",
++      "cpp",
++      "csharp",
++      "java",
++      "go",
++      "rust",
++      "php",
++      "ruby",
++      "sql",
++      "yaml",
++      "toml",
++      "xml",
++      "markdown",
++      "diff",
++      "ini",
++      "makefile",
++      "dockerfile"
++    ];
++    const ensureLangList = () => {
++      let dl = document.getElementById("mw-langs");
++      if (dl) return dl;
++      dl = document.createElement("datalist");
++      dl.id = "mw-langs";
++      for (const l of LANGS) {
++        const o = document.createElement("option");
++        o.value = l;
++        dl.appendChild(o);
++      }
++      document.body.appendChild(dl);
++      return dl;
++    };
++    const applyLang = (raw) => {
+       if (typeof getPos !== "function") return;
+-      const cur = langOf(current);
+-      const next = window.prompt("\u4EE3\u7801\u5757\u8BED\u8A00\uFF08\u7559\u7A7A\u8868\u793A\u7EAF\u6587\u672C\uFF09", cur);
+-      if (next == null) return;
+       const pos = getPos();
+       const n = view2.state.doc.nodeAt(pos);
+       if (!n) return;
+-      view2.dispatch(view2.state.tr.setNodeMarkup(pos, null, { ...n.attrs, params: next.trim() }));
+-    });
++      const next = String(raw || "").trim();
++      if (next === langOf(current)) return;
++      view2.dispatch(view2.state.tr.setNodeMarkup(pos, null, { ...n.attrs, params: next }));
++    };
++    const startLangEdit = () => {
++      if (wrap3.querySelector(".code-lang-input")) return;
++      ensureLangList();
++      const input = document.createElement("input");
++      input.className = "code-lang-input";
++      input.type = "text";
++      input.value = langOf(current);
++      input.placeholder = "js / python / text";
++      input.spellcheck = false;
++      input.setAttribute("list", "mw-langs");
++      badge.style.display = "none";
++      wrap3.appendChild(input);
++      let done = false;
++      const finish = (commit) => {
++        if (done) return;
++        done = true;
++        if (commit) applyLang(input.value);
++        input.remove();
++        badge.style.display = "";
++      };
++      input.addEventListener("keydown", (e) => {
++        e.stopPropagation();
++        if (e.key === "Enter") {
++          e.preventDefault();
++          finish(true);
++        } else if (e.key === "Escape") {
++          e.preventDefault();
++          finish(false);
++        }
++      });
++      input.addEventListener("blur", () => finish(true));
++      input.focus();
++      input.select();
++    };
++    badge.addEventListener("mousedown", (e) => e.preventDefault());
++    badge.addEventListener("click", startLangEdit);
+     return {
+       dom: wrap3,
+       contentDOM: code2,
+@@ -21821,6 +21864,28 @@
+       post({ type: "scroll", ratio: scroller.scrollTop / max });
+     }, 150);
+   });
++  {
++    const rawPosAtCoords = view.posAtCoords.bind(view);
++    view.posAtCoords = (coords) => {
++      const r = rawPosAtCoords(coords);
++      if (!r || typeof r.inside !== "number" || r.inside < 0) return r;
++      try {
++        const $pos = view.state.doc.resolve(r.pos);
++        const $in = view.state.doc.resolve(r.inside);
++        let inTable = false;
++        for (let d = $pos.depth; d > 0; d--) {
++          if ($pos.node(d).type.name === "table") {
++            inTable = true;
++            break;
++          }
++        }
++        const insideStruct = $in.parent.type.name === "table_row" || $in.parent.type.name === "table";
++        if (inTable && $pos.parent.isTextblock && insideStruct) return { pos: r.pos, inside: -1 };
++      } catch (e) {
++      }
++      return r;
++    };
++  }
+   window.MW = {
+     nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
+     debugQuoteBackspace: () => quoteBackspace(view.state, view.dispatch),
+diff --git a/Resources/editor/src/main.js b/Resources/editor/src/main.js
+index e20dd38..efdcc33 100644
+--- a/Resources/editor/src/main.js
++++ b/Resources/editor/src/main.js
+@@ -256,44 +256,6 @@ function buildPlugins() {
+     },
+   });
+ 
+-  /* 表格单元格点击：PM 的 posAtCoords 在单元格内边距上会返回
+-     {pos: 单元格内, inside: 行}，而 mousedown 用的是 inside，光标就跑到表格外面去了
+-     （现象：表格"点不进去/改不了"）。这里按"点击处的文本节点"重新算一次位置。 */
+-  const cellClick = new Plugin({
+-    props: {
+-      handleDOMEvents: {
+-        mousedown(view, event) {
+-          if (event.button !== 0 || event.shiftKey) return false;
+-          const t = event.target;
+-          if (!t || !t.closest) return false;
+-          const cell = t.closest('td, th');
+-          if (!cell || !view.dom.contains(cell)) return false;
+-          const r = document.caretRangeFromPoint
+-            ? document.caretRangeFromPoint(event.clientX, event.clientY)
+-            : null;
+-          let pos = null;
+-          try {
+-            if (r && cell.contains(r.startContainer)) pos = view.posAtDOM(r.startContainer, r.startOffset);
+-          } catch (e) { pos = null; }
+-          if (pos == null) pos = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos ?? null;
+-          if (pos == null) return false;
+-          const $pos = view.state.doc.resolve(pos);
+-          // 只有真的落在单元格里才接管，别抢别的地方的点击
+-          let inCell = false;
+-          for (let d = $pos.depth; d > 0; d--) {
+-            const n = $pos.node(d).type.name;
+-            if (n === 'table_cell' || n === 'table_header') { inCell = true; break; }
+-          }
+-          if (!inCell) return false;
+-          view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos)));
+-          view.focus();
+-          event.preventDefault();
+-          return true;
+-        },
+-      },
+-    },
+-  });
+-
+   const tableArrowsPlugin = new Plugin({
+     props: {
+       handleKeyDown(view, event) {
+@@ -302,7 +264,7 @@ function buildPlugins() {
+     },
+   });
+ 
+-  return [rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge, cellClick,
++  return [rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge,
+     tableArrowsPlugin, tableEditing()];
+ }
+ 
+@@ -478,18 +440,68 @@ function codeView(node, view, getPos) {
+   paint(node);
+   wrap.append(hl, pre, badge);
+ 
+-  // 点右下角的语言标记改语言（markdown 里就是 ```lang 那一截）
+-  badge.addEventListener('mousedown', (e) => e.preventDefault());
+-  badge.addEventListener('click', () => {
++  // 点右下角的语言标记就地改语言（不用 window.prompt：WebView2 弹的是系统白框，
++  // 和主题完全不搭）。输入框直接长在代码块右下角，回车确认、Esc 取消。
++  const LANGS = ['js', 'javascript', 'jsx', 'ts', 'typescript', 'tsx', 'json', 'html', 'css', 'scss',
++    'python', 'bash', 'shell', 'powershell', 'c', 'cpp', 'csharp', 'java', 'go', 'rust', 'php', 'ruby',
++    'sql', 'yaml', 'toml', 'xml', 'markdown', 'diff', 'ini', 'makefile', 'dockerfile'];
++  const ensureLangList = () => {
++    let dl = document.getElementById('mw-langs');
++    if (dl) return dl;
++    dl = document.createElement('datalist');
++    dl.id = 'mw-langs';
++    for (const l of LANGS) {
++      const o = document.createElement('option');
++      o.value = l;
++      dl.appendChild(o);
++    }
++    document.body.appendChild(dl);
++    return dl;
++  };
++
++  const applyLang = (raw) => {
+     if (typeof getPos !== 'function') return;
+-    const cur = langOf(current);
+-    const next = window.prompt('代码块语言（留空表示纯文本）', cur);
+-    if (next == null) return;
+     const pos = getPos();
+     const n = view.state.doc.nodeAt(pos);
+     if (!n) return;
+-    view.dispatch(view.state.tr.setNodeMarkup(pos, null, { ...n.attrs, params: next.trim() }));
+-  });
++    const next = String(raw || '').trim();
++    if (next === langOf(current)) return;
++    view.dispatch(view.state.tr.setNodeMarkup(pos, null, { ...n.attrs, params: next }));
++  };
++
++  const startLangEdit = () => {
++    if (wrap.querySelector('.code-lang-input')) return;
++    ensureLangList();
++    const input = document.createElement('input');
++    input.className = 'code-lang-input';
++    input.type = 'text';
++    input.value = langOf(current);
++    input.placeholder = 'js / python / text';
++    input.spellcheck = false;
++    input.setAttribute('list', 'mw-langs');
++    badge.style.display = 'none';
++    wrap.appendChild(input);
++    let done = false;
++    const finish = (commit) => {
++      if (done) return;
++      done = true;
++      if (commit) applyLang(input.value);
++      input.remove();
++      badge.style.display = '';
++    };
++    input.addEventListener('keydown', (e) => {
++      // 别让编辑区的 keymap 接到（回车、退格、Ctrl+B...）
++      e.stopPropagation();
++      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
++      else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
++    });
++    input.addEventListener('blur', () => finish(true));
++    input.focus();
++    input.select();
++  };
++
++  badge.addEventListener('mousedown', (e) => e.preventDefault());
++  badge.addEventListener('click', startLangEdit);
+ 
+   return {
+     dom: wrap,
+@@ -763,6 +775,28 @@ window.addEventListener('scroll', () => {
+ });
+ 
+ /* 调试/测试入口 */
++  // 表格：PM 在单元格内边距上会把 inside 算成"表格行"，而 mousedown 优先用 inside，
++  // 光标就落到表格外面（点不进去、拖拽选不中、格式也就打不上）。pos 本身是对的，
++  // 所以这种情况直接把 inside 置 -1，让 PM 用 pos —— 这样原生的拖拽选词也能正常工作。
++  {
++    const rawPosAtCoords = view.posAtCoords.bind(view);
++    view.posAtCoords = (coords) => {
++      const r = rawPosAtCoords(coords);
++      if (!r || typeof r.inside !== 'number' || r.inside < 0) return r;
++      try {
++        const $pos = view.state.doc.resolve(r.pos);
++        const $in = view.state.doc.resolve(r.inside);
++        let inTable = false;
++        for (let d = $pos.depth; d > 0; d--) {
++          if ($pos.node(d).type.name === 'table') { inTable = true; break; }
++        }
++        const insideStruct = $in.parent.type.name === 'table_row' || $in.parent.type.name === 'table';
++        if (inTable && $pos.parent.isTextblock && insideStruct) return { pos: r.pos, inside: -1 };
++      } catch (e) { /* 位置越界原样返回 */ }
++      return r;
++    };
++  }
++
+ window.MW = {
+   nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
+   debugQuoteBackspace: () => quoteBackspace(view.state, view.dispatch),
+diff --git a/Resources/editor/styles.css b/Resources/editor/styles.css
+index 7fd66d6..f25f911 100644
+--- a/Resources/editor/styles.css
++++ b/Resources/editor/styles.css
+@@ -319,3 +319,39 @@ html[data-mode="source"] #source { display: block; }
+   opacity: .75;
+ }
+ #editor .code-lang:hover { opacity: 1; }
++
++/* 代码语言就地输入框（替掉 window.prompt 的系统白框） */
++#editor .code-lang-input {
++  position: absolute;
++  right: .5em;
++  bottom: .4em;
++  z-index: 3;
++  width: 8.5em;
++  font: inherit;
++  font-size: 11px;
++  line-height: 1;
++  padding: 3px 6px;
++  border-radius: 5px;
++  border: 1px solid var(--accent);
++  background: var(--panel);
++  color: var(--fg);
++  outline: none;
++}
++
++/* ---------- 滚动条：跟着主题走，不要系统白底 ---------- */
++html { color-scheme: light; }
++html[data-theme="night"] { color-scheme: dark; }
++
++::-webkit-scrollbar { width: 11px; height: 11px; }
++::-webkit-scrollbar-track,
++::-webkit-scrollbar-corner { background: transparent; }
++::-webkit-scrollbar-thumb {
++  background: var(--line);
++  border-radius: 6px;
++  border: 3px solid transparent;
++  background-clip: padding-box;
++}
++::-webkit-scrollbar-thumb:hover {
++  background: var(--fg-muted);
++  background-clip: padding-box;
++}
+diff --git a/tests/drag-format.mjs b/tests/drag-format.mjs
+new file mode 100644
+index 0000000..7d9f75b
+--- /dev/null
++++ b/tests/drag-format.mjs
+@@ -0,0 +1,136 @@
++/**
++ * 真机拖拽选词 → 宿主菜单格式化 → 看 DOM 有没有立刻变。
++ * 用法: node tests/drag-format.mjs <md> [目标文字] [mark]
++ *   node tests/drag-format.mjs sample/try-now.md KaTeX **
++ * 会临时起一个 MarkWrite 窗口，跑完自动关。
++ */
++import { spawn, execSync } from 'node:child_process';
++import { fileURLToPath } from 'node:url';
++import path from 'node:path';
++import WebSocket from 'ws';
++
++const HERE = path.dirname(fileURLToPath(import.meta.url));
++const ROOT = path.resolve(HERE, '..');
++const EXE = process.env.MW_EXE || path.join(ROOT, 'bin', 'Release', 'net10.0-windows', 'MarkWrite.exe');
++const PORT = 9229;
++
++const mdFile = process.argv[2];
++const target = process.argv[3] || 'KaTeX';
++const mark = process.argv[4] || '**';
++if (!mdFile) {
++  console.error('用法: node tests/drag-format.mjs <md> [目标文字] [mark]');
++  process.exit(2);
++}
++
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
++
++async function portAlive() {
++  try { await fetch('http://127.0.0.1:' + PORT + '/json/version'); return true; } catch { return false; }
++}
++if (await portAlive()) {
++  try { execSync('taskkill /IM MarkWrite.exe /F', { stdio: 'ignore' }); } catch { /* 没在跑 */ }
++  for (let i = 0; i < 40 && (await portAlive()); i++) await sleep(250);
++}
++
++spawn(EXE, [mdFile], {
++  env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + PORT },
++  stdio: 'ignore',
++});
++
++let page = null;
++for (let i = 0; i < 80; i++) {
++  try {
++    const list = await (await fetch('http://127.0.0.1:' + PORT + '/json/list')).json();
++    page = (list || []).find((t) => /app\.local/.test(t.url || ''));
++    if (page) break;
++  } catch { /* 还没起来 */ }
++  await sleep(250);
++}
++if (!page) throw new Error('没等到编辑器页面');
++
++const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false });
++await new Promise((r) => ws.on('open', r));
++let seq = 0;
++const pending = new Map();
++ws.on('message', (b) => {
++  const m = JSON.parse(b.toString());
++  if (m.id && pending.has(m.id)) {
++    const { resolve, reject } = pending.get(m.id);
++    pending.delete(m.id);
++    if (m.error) reject(new Error(JSON.stringify(m.error)));
++    else resolve(m.result);
++  }
++});
++const send = (method, params = {}) => new Promise((resolve, reject) => {
++  const id = ++seq;
++  pending.set(id, { resolve, reject });
++  ws.send(JSON.stringify({ id, method, params }));
++});
++const evaluate = async (expr) => {
++  const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
++  if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails.exception));
++  return r.result.value;
++};
++
++await send('Runtime.enable');
++await sleep(2500);
++
++// 等编辑器就绪
++for (let i = 0; i < 40; i++) {
++  const ok = await evaluate('!!(window.MW && window.MW.view)');
++  if (ok) break;
++  await sleep(250);
++}
++
++const box = await evaluate(`(() => {
++  const el = [...document.querySelectorAll('#editor td, #editor p')].find((x) => x.textContent.trim() === ${JSON.stringify(target)});
++  if (!el) return null;
++  el.scrollIntoView({ block: 'center' });
++  const r = el.getBoundingClientRect();
++  return { x: r.left, y: r.top + r.height / 2, w: r.width };
++})()`);
++if (!box) throw new Error('找不到目标: ' + target);
++await sleep(200);
++const box2 = await evaluate(`(() => {
++  const el = [...document.querySelectorAll('#editor td, #editor p')].find((x) => x.textContent.trim() === ${JSON.stringify(target)});
++  const r = el.getBoundingClientRect();
++  return { x: r.left, y: r.top + r.height / 2, w: r.width };
++})()`);
++
++const x1 = box2.x + 2;
++const x2 = box2.x + box2.w - 2;
++const y = box2.y;
++await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x1, y, button: 'none', buttons: 0, pointerType: 'mouse' });
++await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: x1, y, button: 'left', buttons: 1, clickCount: 1, pointerType: 'mouse' });
++for (let i = 1; i <= 6; i++) {
++  const x = x1 + ((x2 - x1) * i) / 6;
++  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'left', buttons: 1, pointerType: 'mouse' });
++  await sleep(15);
++}
++await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x2, y, button: 'left', buttons: 0, clickCount: 1, pointerType: 'mouse' });
++await sleep(300);
++
++const before = await evaluate(`(() => {
++  const v = window.MW.view();
++  return { from: v.state.selection.from, to: v.state.selection.to, text: v.state.doc.textBetween(v.state.selection.from, v.state.selection.to) };
++})()`);
++
++// 走宿主菜单那条路
++await evaluate(`window.chrome.webview.dispatchEvent(new MessageEvent('message', { data: { cmd: 'format', mark: ${JSON.stringify(mark)} } })), 1`);
++await sleep(300);
++
++const after = await evaluate(`(() => {
++  const v = window.MW.view();
++  const cell = [...document.querySelectorAll('#editor td')].find((c) => c.textContent.indexOf(${JSON.stringify(target)}) >= 0);
++  return {
++    sel: v.state.doc.textBetween(v.state.selection.from, v.state.selection.to),
++    html: cell ? cell.innerHTML : 'no cell',
++    md: window.MW.toMarkdown().split(String.fromCharCode(10)).filter((l) => l.indexOf(${JSON.stringify(target)}) >= 0)[0],
++  };
++})()`);
++
++console.log('拖拽选中的内容:', JSON.stringify(before));
++console.log('格式化后 DOM  :', after.html);
++console.log('格式化后 md   :', after.md);
++ws.close();
++try { execSync('taskkill /IM MarkWrite.exe /F', { stdio: 'ignore' }); } catch { /* 已关 */ }
+-- 
+2.56.0.windows.4
+

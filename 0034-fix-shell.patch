@@ -1,0 +1,61 @@
+From 4a34a32671b325a1822dccbc8de95a3a1273ef9d Mon Sep 17 00:00:00 2001
+From: cythe <harrylighter@hotmail.com>
+Date: Mon, 23 Nov 2026 18:10:28 +0800
+Subject: [PATCH 034/111] =?UTF-8?q?fix(shell):=20=E6=BA=90=E7=A0=81?=
+ =?UTF-8?q?=E5=88=87=E6=8D=A2=E6=8C=89=E9=92=AE=E6=96=87=E6=A1=88=E6=8D=A2?=
+ =?UTF-8?q?=E6=88=90=E3=80=8C=E6=98=BE=E7=A4=BA=E6=BA=90=E7=A0=81=20/=20?=
+ =?UTF-8?q?=E9=9A=90=E8=97=8F=E6=BA=90=E7=A0=81=E3=80=8D?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+"返回渲染"读着别扭，改成一对对齐的动作词：
+
+  渲染视图下 → 显示源码
+  源码视图下 → 隐藏源码
+  菜单项     → 显示源码 / 隐藏源码（Ctrl+/）
+
+实测：点一下正文变源码、按钮变"隐藏源码"；再点回渲染态、变回"显示源码"。
+---
+ MainWindow.xaml    | 2 +-
+ MainWindow.xaml.cs | 4 ++--
+ 2 files changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/MainWindow.xaml b/MainWindow.xaml
+index 19932a1..4637884 100644
+--- a/MainWindow.xaml
++++ b/MainWindow.xaml
+@@ -303,7 +303,7 @@
+           </StackPanel>
+           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+             <Button x:Name="ModeBtn" Content="显示源码" Style="{StaticResource SideTab}" Height="20" Padding="8,0"
+-                    FontSize="11.5" Click="ModeBtn_Click" ToolTip="显示 markdown 源码 / 返回渲染视图 (Ctrl+/)" />
++                    FontSize="11.5" Click="ModeBtn_Click" ToolTip="显示 markdown 源码 / 隐藏源码回到渲染 (Ctrl+/)" />
+             <TextBlock Text="·" Style="{StaticResource StatusText}" Margin="6,0" />
+             <TextBlock x:Name="StatTheme" Text="github" Style="{StaticResource StatusText}" />
+             <TextBlock Text="·" Style="{StaticResource StatusText}" Margin="8,0" />
+diff --git a/MainWindow.xaml.cs b/MainWindow.xaml.cs
+index 44ebdfc..a938372 100644
+--- a/MainWindow.xaml.cs
++++ b/MainWindow.xaml.cs
+@@ -1177,7 +1177,7 @@ public partial class MainWindow : Window
+     private void UpdateModeButton()
+     {
+         var src = _current?.Mode == "source";
+-        ModeBtn.Content = src ? "返回渲染" : "显示源码";
++        ModeBtn.Content = src ? "隐藏源码" : "显示源码";
+     }
+ 
+     private void ModeBtn_Click(object sender, RoutedEventArgs e) => Send(new { cmd = "toggleSource" });
+@@ -1369,7 +1369,7 @@ public partial class MainWindow : Window
+             MI("行内代码", null, () => Send(new { cmd = "format", mark = "`" }))));
+ 
+         cm.Items.Add(Group("视图",
+-            MI("显示源码 / 返回渲染", "Ctrl+/", () => Send(new { cmd = "toggleSource" })),
++            MI("显示源码 / 隐藏源码", "Ctrl+/", () => Send(new { cmd = "toggleSource" })),
+             MI(_settings.SidebarVisible ? "隐藏侧栏" : "显示侧栏", null,
+                 () => SidebarToggle_Click(this, new RoutedEventArgs())),
+             new Separator(),
+-- 
+2.56.0.windows.4
+
