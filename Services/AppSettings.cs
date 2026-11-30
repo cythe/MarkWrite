@@ -28,6 +28,9 @@ public class AppSettings
     /// <summary>每个文件保留多少份历史版本（&lt;=0 表示不限）</summary>
     public int HistoryKeep { get; set; } = 30;
 
+    /// <summary>自定义键位：命令 id → 键位（空串表示禁用；" / " 分隔多个）</summary>
+    public Dictionary<string, string> Keybindings { get; set; } = new();
+
     /// <summary>首次启动的引导（选图片存放位置）是否已经走过</summary>
     public bool FirstRunDone { get; set; } = false;
 

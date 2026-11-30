@@ -289,8 +289,6 @@ function buildPlugins() {
     'Mod-Shift-s': () => { post({ type: 'shortcut', key: 'shift+s' }); return true; },
     'Mod-o': () => { post({ type: 'shortcut', key: 'o' }); return true; },
     'Mod-n': () => { post({ type: 'shortcut', key: 'n' }); return true; },
-    'Mod-p': () => { post({ type: 'shortcut', key: 'p' }); return true; },
-    'Mod-Shift-t': () => { post({ type: 'shortcut', key: 'shift+t' }); return true; },
     'Mod-w': () => { post({ type: 'shortcut', key: 'w' }); return true; },
     // Ctrl+Tab / Ctrl+Shift+Tab 切标签（焦点在 WebView 里时宿主收不到，必须页面转发）
     'Mod-Tab': () => { post({ type: 'shortcut', key: 'tabNext' }); return true; },

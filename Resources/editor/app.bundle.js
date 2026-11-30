@@ -23655,14 +23655,6 @@
         post3({ type: "shortcut", key: "n" });
         return true;
       },
-      "Mod-p": () => {
-        post3({ type: "shortcut", key: "p" });
-        return true;
-      },
-      "Mod-Shift-t": () => {
-        post3({ type: "shortcut", key: "shift+t" });
-        return true;
-      },
       "Mod-w": () => {
         post3({ type: "shortcut", key: "w" });
         return true;

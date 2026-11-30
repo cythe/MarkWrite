@@ -242,6 +242,32 @@ public partial class MainWindow
         });
 
         // ---- 图片位置 ----
+        // ---- 键位 ----
+        form.Children.Add(Label("键位"));
+        var keysRow = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+        keysRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        keysRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        keysRow.Children.Add(new TextBlock
+        {
+            Text = "命令面板 Ctrl+Shift+P；想改快捷键就在这里改，冲突会标红。",
+            FontSize = 11.5,
+            Foreground = mutedBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 8, 0),
+        });
+        var keysBtn = new Button
+        {
+            Content = "编辑键位…",
+            Height = 28,
+            Padding = new Thickness(12, 0, 12, 0),
+            Style = (Style)FindResource("SideTab"),
+        };
+        keysBtn.Click += (_, _) => ShowKeybindings();
+        Grid.SetColumn(keysBtn, 1);
+        keysRow.Children.Add(keysBtn);
+        form.Children.Add(keysRow);
+
         form.Children.Add(Label("图片存放位置"));
         var modeAssets = new RadioButton
         {

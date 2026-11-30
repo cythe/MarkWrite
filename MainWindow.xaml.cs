@@ -70,7 +70,7 @@ public partial class MainWindow : Window
         ApplyTheme(_settings.Theme, notifyEditor: false);
         ShowSideMode(_settings.SidebarMode);
         // F1 = 快捷键一览（WebView2 里按键先到页面，F1 不拦，会在窗口级别冒上来）
-        HookSearchHotkeys();
+        HookCommandHotkeys();
         PreviewKeyDown += (_, ke) =>
         {
             if (ke.Key == Key.F1) { ke.Handled = true; ShowShortcuts(); }
@@ -2216,12 +2216,12 @@ public partial class MainWindow : Window
             MI("重新载入（丢弃本地修改）", null, () => _ = ReloadCurrentAsync()),
             MI("历史版本…", null, ShowHistory),
             MI("打开系统回收站", null, ShellRecycle.OpenRecycleBin),
-            MI("待办…", "Ctrl+Shift+T", ShowTodos),
+            MI("待办…", null, ShowTodos),
             MI("在外部程序中打开…", null, () => OpenExternally()),
             new Separator(),
             Group("导出",
                 MI("导出 HTML…", null, () => _ = ExportHtmlAsync()),
-                MI("导出 PDF…", "Ctrl+P", () => _ = ExportPdfAsync()),
+                MI("导出 PDF…", null, () => _ = ExportPdfAsync()),
                 MI("导出 Word (docx)…", null, () => _ = ExportWordAsync())),
             new Separator(),
             MI("关闭标签", "Ctrl+W", () => _ = CloseTabAsync(_current)),
@@ -2289,6 +2289,7 @@ public partial class MainWindow : Window
             MI("设置…（主题 / 字体 / 字号 / 历史 / 图片）", null, ShowSettings)));
 
         cm.Items.Add(Group("帮助",
+            MI("命令面板…", "Ctrl+Shift+P", ShowPalette),
             MI("快捷键…", "F1", ShowShortcuts),
             MI("关于 MarkWrite", null, () => InfoDialog("关于 MarkWrite",
                 "MarkWrite 1.0" + Environment.NewLine + Environment.NewLine +
