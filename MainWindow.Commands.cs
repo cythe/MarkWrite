@@ -39,11 +39,17 @@ public partial class MainWindow
             new("file.exportWord", "导出 Word…", "导出", null, "daochu export word docx", "host", () => Later(ExportWordAsync), true),
             new("file.closeTab", "关闭标签", "文件", "Ctrl+W", "guanbi close tab", "host", () => Later(() => CloseTabAsync(_current)), true),
             new("file.openExternal", "在外部程序中打开…", "文件", null, "waibu external", "host", OpenExternally, true),
+            new("file.quit", "退出", "文件", null, "tuichu quit exit", "host", Close, true),
+
+            // ---- 编辑（菜单里的一组，面板也能搜）----
+            new("edit.undo", "撤销", "编辑", "Ctrl+Z", "chexiao undo", "host", () => Send(new { cmd = "exec", op = "undo" }), true),
+            new("edit.redo", "重做", "编辑", "Ctrl+Y", "zhongzuo redo", "host", () => Send(new { cmd = "exec", op = "redo" }), true),
+            new("edit.selectAll", "全选", "编辑", "Ctrl+A", "quanxuan selectall", "host", () => Send(new { cmd = "exec", op = "selectAll" }), true),
 
             // ---- 导航 ----
             new("nav.searchFolder", "在目录中搜索…", "导航", "Ctrl+Shift+F / Ctrl+Alt+F", "sousuo search find", "host", ShowFolderSearch, true),
-            new("nav.find", "在本文中查找", "导航", "Ctrl+F", "chazhao find", "editor", () => { }, true),
-            new("nav.replace", "在本文中查找并替换", "导航", "Ctrl+H", "tihuan replace", "editor", () => { }, true),
+            new("nav.find", "在本文中查找", "导航", "Ctrl+F", "chazhao find", "editor", () => Send(new { cmd = "find" }), true),
+            new("nav.replace", "在本文中查找并替换", "导航", "Ctrl+H", "tihuan replace", "editor", () => Send(new { cmd = "findReplace" }), true),
             new("nav.nextTab", "下一个标签", "导航", "Ctrl+Tab", "xiayige tab next", "host", () => CycleTab(1), false),
             new("nav.prevTab", "上一个标签", "导航", "Ctrl+Shift+Tab", "shangyige tab prev", "host", () => CycleTab(-1), false),
             new("nav.source", "显示 / 隐藏源码", "导航", "Ctrl+/", "yuanyuan source markdown", "editor", () => Send(new { cmd = "toggleSource" }), true),
@@ -59,8 +65,12 @@ public partial class MainWindow
             new("view.splitOther", "分屏：并排打开另一篇…", "视图", null, "fenping split other bingpai", "host", SplitOpenOther, true),
             new("view.splitOff", "分屏：关闭", "视图", null, "fenping split close off", "host", SplitOff, true),
             new("view.sourceToggle", "源码视图开关", "视图", null, "yuanyuan source", "host", () => Send(new { cmd = "toggleSource" }), false),
+            new("view.fontUp", "放大字号", "视图", null, "fangda zihao fontsize bigger", "host", () => ChangeFontSize(1), true),
+            new("view.fontDown", "缩小字号", "视图", null, "suoxiao zihao fontsize smaller", "host", () => ChangeFontSize(-1), true),
+            new("view.fontReset", "重置字号", "视图", null, "chongzhi zihao fontsize reset", "host", () => ChangeFontSize(0), true),
 
             // ---- 段落 / 格式（插入类，走面板）----
+            new("para.p", "正文", "段落", null, "zhengwen paragraph body", "host", () => Send(new { cmd = "toParagraph" }), true),
             new("para.h1", "一级标题", "段落", null, "h1 biaoti title", "host", () => InsertSnippet("# "), true),
             new("para.h2", "二级标题", "段落", null, "h2 biaoti title", "host", () => InsertSnippet("## "), true),
             new("para.h3", "三级标题", "段落", null, "h3 biaoti title", "host", () => InsertSnippet("### "), true),
@@ -72,6 +82,7 @@ public partial class MainWindow
             new("para.table", "表格…", "段落", null, "biaoge table", "host", () => Send(new { cmd = "insertTable" }), true),
             new("para.code", "代码块", "段落", null, "daima code block", "host", () => InsertSnippet("```\n\n```\n\n"), true),
             new("para.math", "公式块", "段落", null, "gongshi math formula", "host", () => InsertSnippet("$$\n\n$$\n\n"), true),
+            new("para.mermaid", "Mermaid 图", "段落", null, "mermaid tu graph", "host", () => InsertSnippet("```mermaid" + Environment.NewLine + "graph LR" + Environment.NewLine + "  A --> B" + Environment.NewLine + "```" + Environment.NewLine + Environment.NewLine), true),
             new("para.image", "插入图片…", "段落", null, "tupian image insert", "host", () => Later(PickImageAsync), true),
 
             new("fmt.bold", "加粗", "格式", "Ctrl+B", "jiacu bold", "editor", () => Send(new { cmd = "format", mark = "**" }), true),

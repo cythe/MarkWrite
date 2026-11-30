@@ -23529,12 +23529,12 @@
     return true;
   }
   function buildPlugins() {
-    const listItem = schema2.nodes.list_item;
+    const listItem2 = schema2.nodes.list_item;
     const newSiblingIfAtEnd = (state, dispatch) => {
       const { $from } = state.selection;
       let depth = -1;
       for (let d = $from.depth; d > 0; d--) {
-        if ($from.node(d).type === listItem) {
+        if ($from.node(d).type === listItem2) {
           depth = d;
           break;
         }
@@ -23556,7 +23556,7 @@
       if (!onlySublists) return false;
       if (dispatch) {
         const after = $from.after(depth);
-        const fresh = listItem.create(
+        const fresh = listItem2.create(
           { checked: item.attrs.checked == null ? null : false },
           schema2.nodes.paragraph.create()
         );
@@ -23570,18 +23570,18 @@
       const { $from } = state.selection;
       for (let d = $from.depth; d > 0; d--) {
         const node = $from.node(d);
-        if (node.type === listItem && node.attrs.checked != null) {
+        if (node.type === listItem2 && node.attrs.checked != null) {
           const atEnd = $from.parentOffset === $from.parent.content.size;
           if (atEnd) {
             const tr = state.tr;
-            splitListItem(listItem)(state, (t) => {
+            splitListItem(listItem2)(state, (t) => {
               tr.step(t.steps[0]);
             });
             if (dispatch) {
               const $pos = tr.selection.$from;
               let itemPos = null;
               for (let dd = $pos.depth; dd > 0; dd--) {
-                if ($pos.node(dd).type === listItem) {
+                if ($pos.node(dd).type === listItem2) {
                   itemPos = $pos.before(dd);
                   break;
                 }
@@ -23596,7 +23596,7 @@
       return false;
     };
     const keys2 = {
-      Enter: chainCommands(enterInTable, newSiblingIfAtEnd, enterTask, splitListItem(listItem), baseKeymap.Enter),
+      Enter: chainCommands(enterInTable, newSiblingIfAtEnd, enterTask, splitListItem(listItem2), baseKeymap.Enter),
       "Shift-Enter": (state, dispatch) => {
         if (dispatch) dispatch(state.tr.replaceSelectionWith(schema2.nodes.hard_break.create()).scrollIntoView());
         return true;
@@ -23605,13 +23605,13 @@
       Backspace: chainCommands(unmarkAtBoundary, quoteBackspace, baseKeymap.Backspace),
       Tab: (state, dispatch) => {
         if (goToNextCell(1)(state, dispatch)) return true;
-        if (sinkListItem(listItem)(state, dispatch)) return true;
+        if (sinkListItem(listItem2)(state, dispatch)) return true;
         if (dispatch) dispatch(state.tr.insertText("    "));
         return true;
       },
       "Shift-Tab": (state, dispatch) => {
         if (goToNextCell(-1)(state, dispatch)) return true;
-        if (liftListItem(listItem)(state, dispatch)) return true;
+        if (liftListItem(listItem2)(state, dispatch)) return true;
         if (dispatch) {
           const { $from } = state.selection;
           const start = $from.start();
@@ -23745,7 +23745,7 @@
           const $pos = view2.state.doc.resolve(pos);
           for (let d = $pos.depth; d > 0; d--) {
             const node = $pos.node(d);
-            if (node.type === listItem && node.attrs.checked != null) {
+            if (node.type === listItem2 && node.attrs.checked != null) {
               const itemPos = $pos.before(d);
               view2.dispatch(view2.state.tr.setNodeMarkup(itemPos, null, { checked: !node.attrs.checked }));
               return true;
@@ -24787,6 +24787,20 @@
         const map3 = { "**": "strong", "*": "em", "~~": "strike", "`": "code", "==": "highlight" };
         const mark = schema2.marks[map3[m.mark]];
         if (mark) toggleMark(mark)(view.state, view.dispatch);
+        break;
+      }
+      case "toParagraph": {
+        const para = schema2.nodes.paragraph;
+        if (!setBlockType2(para)(view.state, view.dispatch)) {
+          const { $from } = view.state.selection;
+          for (let d = $from.depth; d > 0; d--) {
+            if ($from.node(d).type.name === "list_item") {
+              liftListItem(listItem)(view.state, view.dispatch);
+              break;
+            }
+          }
+        }
+        view.focus();
         break;
       }
       case "insert":

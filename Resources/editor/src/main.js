@@ -1470,6 +1470,21 @@ function onHost(msg) {
       if (mark) toggleMark(mark)(view.state, view.dispatch);
       break;
     }
+    case 'toParagraph': {
+      // 正文：把选中的块（标题/引用/列表项）退回普通段落
+      const para = schema.nodes.paragraph;
+      if (!setBlockType(para)(view.state, view.dispatch)) {
+        const { $from } = view.state.selection;
+        for (let d = $from.depth; d > 0; d--) {
+          if ($from.node(d).type.name === 'list_item') {
+            liftListItem(listItem)(view.state, view.dispatch);
+            break;
+          }
+        }
+      }
+      view.focus();
+      break;
+    }
     case 'insert':
       if (m.text) insertSnippet(m.text);
       break;

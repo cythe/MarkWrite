@@ -2255,27 +2255,29 @@ public partial class MainWindow : Window
             Style = (Style)FindResource("MenuStyle")
         };
 
+        // 菜单项一律从命令注册表取（标题 / 键位 / 动作），这里只决定「放哪、怎么分组」。
+        // 以前菜单和面板各写一份，改了一处另一处漂移（Ctrl+N 就这么漂过）。
         cm.Items.Add(Group("文件",
-            MI("新建文档", "Ctrl+N", CreateNewTab),
-            MI("从模板新建…", null, ShowTemplatePicker),
-            MI("打开文件…", "Ctrl+O", ShowOpenDialog),
-            MI("打开文件夹…", null, () => OpenFolder_Click(this, new RoutedEventArgs())),
+            Cmd("file.new"),
+            Cmd("file.newFromTemplate"),
+            Cmd("file.open"),
+            Cmd("file.openFolder"),
             new Separator(),
-            MI("保存", "Ctrl+S", () => _ = SaveCurrentAsync(false)),
-            MI("另存为…", "Ctrl+Shift+S", () => _ = SaveCurrentAsync(true)),
-            MI("重新载入（丢弃本地修改）", null, () => _ = ReloadCurrentAsync()),
-            MI("历史版本…", null, ShowHistory),
-            MI("打开系统回收站", null, ShellRecycle.OpenRecycleBin),
-            MI("待办…", null, ShowTodos),
-            MI("在外部程序中打开…", null, () => OpenExternally()),
+            Cmd("file.save"),
+            Cmd("file.saveAs"),
+            Cmd("file.reload"),
+            Cmd("file.history"),
+            Cmd("file.trash"),
+            Cmd("file.todo"),
+            Cmd("file.openExternal"),
             new Separator(),
             Group("导出",
-                MI("导出 HTML…", null, () => _ = ExportHtmlAsync()),
-                MI("导出 PDF…", null, () => _ = ExportPdfAsync()),
-                MI("导出 Word (docx)…", null, () => _ = ExportWordAsync())),
+                Cmd("file.exportHtml"),
+                Cmd("file.exportPdf"),
+                Cmd("file.exportWord")),
             new Separator(),
-            MI("关闭标签", "Ctrl+W", () => _ = CloseTabAsync(_current)),
-            MI("退出", null, Close)));
+            Cmd("file.closeTab"),
+            Cmd("file.quit")));
 
         var recent = _settings.RecentFiles.Where(File.Exists).Take(8).ToList();
         if (recent.Count > 0)
@@ -2285,73 +2287,76 @@ public partial class MainWindow : Window
         }
 
         cm.Items.Add(Group("编辑",
-            MI("撤销", "Ctrl+Z", () => Send(new { cmd = "exec", op = "undo" })),
-            MI("重做", "Ctrl+Y", () => Send(new { cmd = "exec", op = "redo" })),
+            Cmd("edit.undo"),
+            Cmd("edit.redo"),
             new Separator(),
-            MI("查找", "Ctrl+F", () => Send(new { cmd = "find" })),
-            MI("替换", "Ctrl+H", () => Send(new { cmd = "findReplace" })),
-            MI("在目录中搜索…", "Ctrl+Shift+F / Ctrl+Alt+F", ShowFolderSearch),
+            Cmd("nav.find"),
+            Cmd("nav.replace"),
+            Cmd("nav.searchFolder"),
             new Separator(),
-            MI("全选", "Ctrl+A", () => Send(new { cmd = "exec", op = "selectAll" }))));
+            Cmd("edit.selectAll")));
 
         cm.Items.Add(Group("段落",
-            MI("一级标题", null, () => InsertSnippet("# 标题")),
-            MI("二级标题", null, () => InsertSnippet("## 标题")),
-            MI("三级标题", null, () => InsertSnippet("### 标题")),
-            MI("正文", null, () => InsertSnippet("正文")),
+            Cmd("para.h1"),
+            Cmd("para.h2"),
+            Cmd("para.h3"),
+            Cmd("para.p"),
             new Separator(),
-            MI("引用", null, () => InsertSnippet("> 引用")),
-            MI("无序列表", null, () => InsertSnippet("- 项目")),
-            MI("有序列表", null, () => InsertSnippet("1. 项目")),
-            MI("任务列表", null, () => InsertSnippet("- [ ] 待办")),
-            MI("代码块", null, () => InsertSnippet("```\n\n```")),
-            MI("表格…", null, () => Send(new { cmd = "insertTable" })),
-            MI("公式块", null, () => InsertSnippet("$$\nE = mc^2\n$$")),
-            MI("Mermaid 图", null, () => InsertSnippet("```mermaid\ngraph LR\n  A --> B\n```")),
-            MI("分隔线", null, () => InsertSnippet("---"))));
+            Cmd("para.quote"),
+            Cmd("para.ul"),
+            Cmd("para.ol"),
+            Cmd("para.task"),
+            Cmd("para.code"),
+            Cmd("para.table"),
+            Cmd("para.math"),
+            Cmd("para.mermaid"),
+            Cmd("para.hr")));
 
         cm.Items.Add(Group("格式",
-            MI("加粗", "Ctrl+B", () => Send(new { cmd = "format", mark = "**" })),
-            MI("斜体", "Ctrl+I", () => Send(new { cmd = "format", mark = "*" })),
-            MI("删除线", null, () => Send(new { cmd = "format", mark = "~~" })),
-            MI("高亮", null, () => Send(new { cmd = "format", mark = "==" })),
-            MI("行内代码", null, () => Send(new { cmd = "format", mark = "`" }))));
+            Cmd("fmt.bold"),
+            Cmd("fmt.italic"),
+            Cmd("fmt.strike"),
+            Cmd("fmt.highlight"),
+            Cmd("fmt.code")));
 
         cm.Items.Add(Group("视图",
-            MI("显示源码 / 隐藏源码", "Ctrl+/", () => Send(new { cmd = "toggleSource" })),
-            MI(_settings.SidebarVisible ? "隐藏侧栏" : "显示侧栏", null,
-                () => SidebarToggle_Click(this, new RoutedEventArgs())),
+            Cmd("nav.source"),
+            Cmd("view.sidebar", _settings.SidebarVisible ? "隐藏侧栏" : "显示侧栏"),
             new Separator(),
-            MI("放大字号", null, () => ChangeFontSize(1)),
-            MI("缩小字号", null, () => ChangeFontSize(-1)),
-            MI("重置字号", null, () => ChangeFontSize(0)),
+            Cmd("view.fontUp"),
+            Cmd("view.fontDown"),
+            Cmd("view.fontReset"),
             new Separator(),
-            MI("分屏：左右对照（同一文档）", null, SplitSameDoc),
-            MI("分屏：并排打开另一篇…", null, SplitOpenOther),
-            MI("分屏：关闭", null, SplitOff)));
+            Cmd("view.splitSame"),
+            Cmd("view.splitOther"),
+            Cmd("view.splitOff")));
 
         var themeMenu = new MenuItem { Header = "主题" };
         foreach (var name in ThemePalette.Names)
         {
             var cur = string.Equals(_settings.Theme, name, StringComparison.OrdinalIgnoreCase);
-            var label = (cur ? "\u2713  " : "     ") + ThemePalette.DisplayName(name);
+            var label = (cur ? "✓  " : "     ") + ThemePalette.DisplayName(name);
             themeMenu.Items.Add(MI(label, null, () => { ApplyTheme(name); _settings.Save(); }));
         }
         cm.Items.Add(themeMenu);
 
         cm.Items.Add(Group("设置",
-            MI("设置…（主题 / 字体 / 字号 / 历史 / 图片）", null, ShowSettings)));
+            Cmd("app.settings"),
+            Cmd("app.keybindings")));
 
         cm.Items.Add(Group("帮助",
-            MI("命令面板…", "Ctrl+Shift+P", ShowPalette),
-            MI("快捷键…", "F1", ShowShortcuts),
-            MI("关于 MarkWrite", null, () => InfoDialog("关于 MarkWrite",
-                "MarkWrite 1.0" + Environment.NewLine + Environment.NewLine +
-                "所见即所得 Markdown 编辑器：WPF + WebView2 + ProseMirror" + Environment.NewLine + Environment.NewLine +
-                "支持：标题 / 列表 / 表格 / 代码高亮 / 公式 / Mermaid / 双链 / 图片 / 大纲 / 多标签 / 版本历史" + Environment.NewLine +
-                "导出：HTML / PDF / Word"))));
+            Cmd("nav.palette"),
+            Cmd("nav.shortcuts"),
+            Cmd("app.about")));
 
         return cm;
+    }
+
+    /// <summary>按命令 id 生成菜单项：标题 / 键位 / 动作都来自注册表，键位可被设置覆盖</summary>
+    private MenuItem Cmd(string id, string? label = null)
+    {
+        var cmd = BuildCommands().First(c => c.Id == id);
+        return MI(label ?? cmd.Title, EffectiveGesture(cmd), () => ExecuteCommand(cmd));
     }
 
     private void InsertSnippet(string text) => Send(new { cmd = "insert", text = text });
