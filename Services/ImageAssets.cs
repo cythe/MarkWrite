@@ -106,16 +106,22 @@ public static class ImageAssets
     /// 压缩一张图到 &lt;stem&gt;-min.ext（同名覆盖），keepOriginal=false 时删掉原图。
     /// 返回新的相对路径；失败返回 null。
     /// </summary>
-    public static string? Compress(string assetPath, bool keepOriginal, int quality = 82)
+    public static (string? Path, bool Skipped) Compress(string assetPath, bool keepOriginal, int quality = 82)
     {
         try
         {
             var dir = Path.GetDirectoryName(assetPath) ?? "";
             var stem = Path.GetFileNameWithoutExtension(assetPath);
-            if (stem.EndsWith("-min", StringComparison.OrdinalIgnoreCase)) return null;   // 已经压过
+            if (stem.EndsWith("-min", StringComparison.OrdinalIgnoreCase)) return (null, false);   // 已经压过
 
+            var before = new FileInfo(assetPath).Length;
             var res = ImageCompress.Compress(assetPath, 1_500_000, quality);
-            if (res == null) return null;
+            if (res == null) return (null, false);
+
+            // 小图（图标之类）重新编码反而更大，压了不如不压
+            if (res.Bytes.LongLength >= before &&
+                string.Equals(res.Ext, Path.GetExtension(assetPath), StringComparison.OrdinalIgnoreCase))
+                return (null, true);
 
             var target = Path.Combine(dir, stem + "-min" + res.Ext);
             File.WriteAllBytes(target, res.Bytes);
@@ -124,9 +130,9 @@ public static class ImageAssets
                 // 扩展名可能变了（png→jpg），旧文件也一起删
                 try { File.Delete(assetPath); } catch { }
             }
-            return target;
+            return (target, false);
         }
-        catch { return null; }
+        catch { return (null, false); }
     }
 
     /// <summary>

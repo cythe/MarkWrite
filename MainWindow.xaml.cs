@@ -115,6 +115,7 @@ public partial class MainWindow : Window
 
 
 
+
     }
 
     /// <summary>首次运行的图片位置选择：等页面 ready（启动文档加载完）再弹模态框</summary>

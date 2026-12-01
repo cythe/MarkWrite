@@ -250,13 +250,15 @@ public partial class MainWindow
             var changedFiles = 0;
             var mdFiles = ImageAssets.MarkdownFilesFor(scan.AssetDir, scan.Shared, docPath);
             var doneCount = 0;
+            var skippedCount = 0;
             var renames = new List<(string Old, string New)>();
 
             await Task.Run(() =>
             {
                 foreach (var t in targets)
                 {
-                    var newPath = ImageAssets.Compress(t.Path, keep);
+                    var (newPath, skipped) = ImageAssets.Compress(t.Path, keep);
+                    if (skipped) { skippedCount++; continue; }
                     if (newPath == null) continue;
                     doneCount++;
                     try { savedAfter += new FileInfo(newPath).Length; } catch { }
@@ -273,6 +275,7 @@ public partial class MainWindow
             Rebuild();
             compressBtn.IsEnabled = true;
             Toast("压缩 " + doneCount + " 张：省 " + FmtSize(Math.Max(0, savedBefore - savedAfter))
+                  + (skippedCount > 0 ? "；" + skippedCount + " 张已经够小，跳过" : "")
                   + (changedFiles > 0 ? "，改了 " + changedFiles + " 篇笔记的引用" : ""));
         };
 
