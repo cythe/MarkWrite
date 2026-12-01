@@ -111,9 +111,84 @@ public partial class MainWindow
         Grid.SetRow(scroll, 2);
         root.Children.Add(scroll);
 
-        var footer = new Grid { Margin = new Thickness(14, 0, 14, 12) };
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var footer = new StackPanel { Margin = new Thickness(14, 0, 14, 12) };
+
+        // ---- 压缩参数：画质 + 长边 ----
+        var optRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
+        var segStyle = (Style)FindResource("SideTab");
+        Brush AccentBrush() => (Brush)FindResource("Accent");
+
+        var qualityBtns = new List<(Button Btn, int Quality)>();
+        var edgeBtns = new List<(Button Btn, int Edge)>();
+
+        void PaintSegments()
+        {
+            foreach (var (b, q) in qualityBtns)
+            {
+                var on = _settings.ImageQuality == q;
+                b.Foreground = on ? AccentBrush() : mutedBrush;
+                b.FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
+                b.Opacity = on ? 1 : 0.85;
+            }
+            foreach (var (b, e) in edgeBtns)
+            {
+                var on = _settings.ImageMaxEdge == e;
+                b.Foreground = on ? AccentBrush() : mutedBrush;
+                b.FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
+                b.Opacity = on ? 1 : 0.85;
+            }
+        }
+
+        Button Seg(string text, Action onClick)
+        {
+            var b = new Button
+            {
+                Content = text,
+                Height = 24,
+                Padding = new Thickness(8, 0, 8, 0),
+                Margin = new Thickness(0, 0, 2, 0),
+                Style = segStyle,
+                FontSize = 11.5,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            b.Click += (_, _) => { onClick(); PaintSegments(); _settings.Save(); };
+            return b;
+        }
+
+        optRow.Children.Add(new TextBlock
+        {
+            Text = "画质",
+            Foreground = mutedBrush,
+            FontSize = 11.5,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 6, 0),
+        });
+        foreach (var (label, q) in new[] { ("标准 82", 82), ("高 92", 92), ("更小 72", 72) })
+        {
+            var btn = Seg(label, () => _settings.ImageQuality = q);
+            qualityBtns.Add((btn, q));
+            optRow.Children.Add(btn);
+        }
+        optRow.Children.Add(new TextBlock
+        {
+            Text = "   长边",
+            Foreground = mutedBrush,
+            FontSize = 11.5,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 6, 0),
+        });
+        foreach (var (label, e) in new[] { ("不缩放", 0), ("1600", 1600), ("2200", 2200), ("3000", 3000) })
+        {
+            var btn = Seg(label, () => _settings.ImageMaxEdge = e);
+            edgeBtns.Add((btn, e));
+            optRow.Children.Add(btn);
+        }
+        PaintSegments();
+        footer.Children.Add(optRow);
+
+        var barRow = new Grid();
+        barRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        barRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var bar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left };
         var keepOriginal = new CheckBox
         {
@@ -139,7 +214,7 @@ public partial class MainWindow
         };
         recycleBtn.Click += (_, _) => ShellRecycle.OpenRecycleBin();
         bar.Children.Add(recycleBtn);
-        footer.Children.Add(bar);
+        barRow.Children.Add(bar);
 
         var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         var tabStyle = (Style)FindResource("SideTab");
@@ -150,7 +225,8 @@ public partial class MainWindow
         btns.Children.Add(deleteBtn);
         btns.Children.Add(done);
         Grid.SetColumn(btns, 1);
-        footer.Children.Add(btns);
+        barRow.Children.Add(btns);
+        footer.Children.Add(barRow);
         Grid.SetRow(footer, 3);
         root.Children.Add(footer);
 
@@ -236,7 +312,10 @@ public partial class MainWindow
                 };
                 var sub = new TextBlock
                 {
-                    Text = FmtSize(it.Size) + "　" + (it.Orphan ? "没有笔记引用" : "被 " + it.RefCount + " 处引用") + (it.Compressed ? "　已压缩" : ""),
+                    Text = FmtSize(it.Size)
+                        + (it.Width > 0 ? "　" + it.Width + "×" + it.Height : "")
+                        + "　" + (it.Orphan ? "没有笔记引用" : "被 " + it.RefCount + " 处引用")
+                        + (it.Compressed ? "　已压缩" : ""),
                     FontSize = 11,
                     Foreground = mutedBrush,
                 };
@@ -260,6 +339,8 @@ public partial class MainWindow
             var targets = checks.Where(c => c.Box.IsChecked == true && !c.Info.Compressed && !c.Info.Orphan).Select(c => c.Info).ToList();
             if (targets.Count == 0) { Toast("没有勾选要压缩的图片"); return; }
             var keep = keepOriginal.IsChecked == true;
+            var quality = _settings.ImageQuality;
+            var edge = _settings.ImageMaxEdge;
             compressBtn.IsEnabled = false;
             var savedBefore = targets.Sum(t => t.Size);
             var savedAfter = 0L;
@@ -273,7 +354,7 @@ public partial class MainWindow
             {
                 foreach (var t in targets)
                 {
-                    var (newPath, skipped) = ImageAssets.Compress(t.Path, keep);
+                    var (newPath, skipped) = ImageAssets.Compress(t.Path, keep, quality, edge);
                     if (skipped) { skippedCount++; continue; }
                     if (newPath == null) continue;
                     doneCount++;

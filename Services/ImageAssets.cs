@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 namespace MarkWrite.Services;
 
 /// <summary>一张图片在「整理图片」里的状态</summary>
-public sealed record AssetInfo(string Path, string Rel, long Size, int RefCount, bool Compressed)
+public sealed record AssetInfo(string Path, string Rel, long Size, int RefCount, bool Compressed, int Width = 0, int Height = 0)
 {
     public bool Orphan => RefCount == 0;
     /// <summary>压缩过的图用 -min 后缀（-compressed 太长，源码里看着累）</summary>
@@ -90,8 +90,9 @@ public static class ImageAssets
             long size = 0;
             try { size = new FileInfo(f).Length; } catch { }
             counts.TryGetValue(Path.GetFullPath(f), out var refs);
+            var (w, h) = ImageCompress.SizeOf(f);
             items.Add(new AssetInfo(f, RelOf(docDir, f), size, refs,
-                Path.GetFileNameWithoutExtension(f).EndsWith("-min", StringComparison.OrdinalIgnoreCase)));
+                Path.GetFileNameWithoutExtension(f).EndsWith("-min", StringComparison.OrdinalIgnoreCase), w, h));
         }
 
         items.Sort((a, b) =>
@@ -106,7 +107,7 @@ public static class ImageAssets
     /// 压缩一张图到 &lt;stem&gt;-min.ext（同名覆盖），keepOriginal=false 时删掉原图。
     /// 返回新的相对路径；失败返回 null。
     /// </summary>
-    public static (string? Path, bool Skipped) Compress(string assetPath, bool keepOriginal, int quality = 82)
+    public static (string? Path, bool Skipped) Compress(string assetPath, bool keepOriginal, int quality = 82, int maxEdge = 2200)
     {
         try
         {
@@ -115,7 +116,7 @@ public static class ImageAssets
             if (stem.EndsWith("-min", StringComparison.OrdinalIgnoreCase)) return (null, false);   // 已经压过
 
             var before = new FileInfo(assetPath).Length;
-            var res = ImageCompress.Compress(assetPath, 1_500_000, quality);
+            var res = ImageCompress.Compress(assetPath, 1_500_000, quality, maxEdge <= 0 ? int.MaxValue : maxEdge);
             if (res == null) return (null, false);
 
             // 小图（图标之类）重新编码反而更大，压了不如不压

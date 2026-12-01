@@ -43,6 +43,12 @@ public class AppSettings
 
     public string ImageStoreMode { get; set; } = "assets";
 
+    /// <summary>整理图片时的 JPEG 质量（40–95），和长边上限一起记住</summary>
+    public int ImageQuality { get; set; } = 82;
+
+    /// <summary>整理图片时的长边上限；0 = 不缩放，只重编码</summary>
+    public int ImageMaxEdge { get; set; } = 2200;
+
     /// <summary>上次退出时开着哪些文件（按标签顺序），启动时恢复</summary>
     public List<string> LastOpenFiles { get; set; } = new();
     /// <summary>上次退出时激活的是第几个标签</summary>
