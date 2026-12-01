@@ -426,7 +426,9 @@ public partial class MainWindow : Window
             st.IsZoomControlEnabled = false;
             st.IsPasswordAutosaveEnabled = false;
             st.IsGeneralAutofillEnabled = false;
-            Web.AllowExternalDrop = false;
+            // 必须允许 WebView2 自己接住拖放：编辑区整个被 WebView2 的 HWND 盖住（airspace），
+            // WPF 的 DragOver/Drop 只在侧栏、工具栏那种非 WebView2 区域才会触发。
+            Web.AllowExternalDrop = true;
 
             core.SetVirtualHostNameToFolderMapping("app.local", EditorDir, CoreWebView2HostResourceAccessKind.Allow);
             core.AddWebResourceRequestedFilter("mw-img://*", CoreWebView2WebResourceContext.All);
@@ -666,6 +668,29 @@ public partial class MainWindow : Window
                     _ = PickImageAsync();
                     break;
 
+                case "dropFiles":
+                    // 页面接住拖放后把真实文件对象交回来（File 对象在 JS 里没有路径）
+                    try
+                    {
+                        var dropped = e.AdditionalObjects
+                            ?.Select(o => (o as Microsoft.Web.WebView2.Core.CoreWebView2File)?.Path)
+                            .Where(p2 => !string.IsNullOrEmpty(p2))
+                            .ToList() ?? new List<string?>();
+                        foreach (var dp in dropped)
+                        {
+                            if (dp == null) continue;
+                            if (IsMarkdownish(dp)) _ = OpenPathAsync(dp);
+                            else if (IsImageish(dp)) _ = DropImageFileAsync(dp);
+                        }
+                        MWLOG("DROP " + string.Join(" | ", dropped));
+                    }
+                    catch (Exception ex) { MWLOG("DROP 失败 " + ex.Message); }
+                    break;
+
+                case "dropFilesUnsupported":
+                    Toast("这个版本的 WebView2 不支持拖入文件，请用「插入图片…」或 Ctrl+V");
+                    break;
+
                 case "splitRatio":
                     if (root.TryGetProperty("ratio", out var ratioEl) && ratioEl.TryGetDouble(out var splitRatio))
                     {
@@ -786,6 +811,20 @@ public partial class MainWindow : Window
         catch { }
     }
 
+    private async Task DropImageFileAsync(string path)
+    {
+        try
+        {
+            var bytes = await File.ReadAllBytesAsync(path);
+            var (rel, name) = await SaveImageAsync(bytes, Path.GetExtension(path), Path.GetFileName(path));
+            var docDir = _current?.FilePath != null
+                ? (Path.GetDirectoryName(_current.FilePath) ?? "") : (_folderRoot ?? "");
+            Send(new { cmd = "insertImage", path = rel, docDir });
+            Toast("已插入图片 " + name);
+        }
+        catch (Exception ex) { Toast("图片保存失败：" + ex.Message); }
+    }
+
     /// <summary>把一张图片落到当前笔记的图片目录，返回 (相对路径, 文件名)。粘贴/拖拽/选文件共用。</summary>
     private async Task<(string Rel, string Name)> SaveImageAsync(byte[] bytes, string ext, string? suggestName = null)
     {
@@ -844,7 +883,9 @@ public partial class MainWindow : Window
             }
 
             var bytes = Convert.FromBase64String(dataUrl[(comma + 1)..]);
-            var (rel, name) = await SaveImageAsync(bytes, ext);
+            // 拖进来的文件带原名（重名由 SaveImageAsync 加 -2/-3）；截图粘贴没名字就用时间戳
+            var suggest = root.TryGetProperty("name", out var nameEl) ? nameEl.GetString() : null;
+            var (rel, name) = await SaveImageAsync(bytes, ext, suggest);
             Send(new { cmd = "insertImage", path = rel, docDir = _current?.FilePath != null
                 ? (Path.GetDirectoryName(_current.FilePath) ?? "") : (_folderRoot ?? "") });
             Toast("已插入图片 " + name);

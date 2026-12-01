@@ -1194,7 +1194,7 @@ const view = new EditorView(editorEl, {
     const imgFile = files.find((f) => (f.type || '').indexOf('image/') === 0);
     if (imgFile) {
       const reader = new FileReader();
-      reader.onload = () => post({ type: 'imagePaste', dataUrl: String(reader.result || '') });
+      reader.onload = () => post({ type: 'imagePaste', dataUrl: String(reader.result || ''), name: f.name });
       reader.readAsDataURL(imgFile);
       return true;
     }
@@ -1535,8 +1535,21 @@ function onHost(msg) {
       if (m.docDir) S.docDir = m.docDir;
       const src = m.path ? (m.path.startsWith('http') || m.path.startsWith('data:') ? m.path : m.path) : '';
       if (src) {
-        const node = schema.nodes.image.create({ src, alt: '', title: null });
-        view.dispatch(view.state.tr.replaceSelectionWith(node));
+        const node = schema.nodes.image.create({ src, alt: m.alt || '', title: null });
+        const { state } = view;
+        const { $from, empty } = state.selection;
+        let tr;
+        if (empty && $from.parent.isTextblock && $from.parent.content.size === 0) {
+          // 空段落里就直接放（用户通常就是这么点的）
+          tr = state.tr.replaceSelectionWith(node);
+        } else {
+          // 否则另起一段：图片单独成段，别混进标题/正文行里
+          const pos = $from.depth > 0 ? $from.after(1) : state.doc.content.size;
+          const para = schema.nodes.paragraph.create(null, node);
+          tr = state.tr.insert(pos, para);
+          tr = tr.setSelection(TextSelection.create(tr.doc, pos + 1));
+        }
+        view.dispatch(tr.scrollIntoView());
         view.focus();
       }
       break;
@@ -1968,6 +1981,52 @@ window.addEventListener('blur', () => {
 installContextMenu(view);
 blankClickToCaret();
 
+/* ---------------- 从资源管理器拖文件进来 ----------------
+   编辑区被 WebView2 的 HWND 盖住，WPF 侧收不到 Drop（airspace），所以在这里接管：
+   - 图片：FileReader 读成 dataURL → {type:'imagePaste'}，宿主按设置落盘再回插
+   - .md / .txt：File 对象没有路径，用 postMessageWithAdditionalObjects 把真实文件交给宿主
+   dragover 必须 preventDefault，否则 WebView2 会直接把拖进来的文件当导航打开。 */
+function initFileDrop() {
+  const block = (e) => {
+    if (!e.dataTransfer) return false;
+    const types = Array.from(e.dataTransfer.types || []);
+    if (types.indexOf('Files') < 0) return false;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    return true;
+  };
+  window.addEventListener('dragover', block, true);
+
+  window.addEventListener('drop', (e) => {
+    const dt = e.dataTransfer;
+    if (!dt) return;
+    const files = Array.from(dt.files || []);
+    if (!files.length) return;
+    block(e);
+
+    const images = files.filter((f) => (f.type || '').indexOf('image/') === 0);
+    const docs = files.filter((f) => /\.(md|markdown|mdown|txt)$/i.test(f.name || ''));
+
+    images.forEach((f) => {
+      const reader = new FileReader();
+      reader.onload = () => post({ type: 'imagePaste', dataUrl: String(reader.result || ''), name: f.name });
+      reader.readAsDataURL(f);
+    });
+
+    if (docs.length) {
+      try {
+        const cw = window.chrome && window.chrome.webview;
+        if (cw && cw.postMessageWithAdditionalObjects) {
+          cw.postMessageWithAdditionalObjects({ type: 'dropFiles' }, docs);
+        } else if (cw) {
+          cw.postMessage({ type: 'dropFilesUnsupported' });
+        }
+      } catch { }
+    }
+  }, true);
+}
+
 window.MW = {
   replaceInDoc,
   split: { open: (mode, md, title) => setSplit(mode, md, title), close: () => splitOff(), mode: () => splitMode },
@@ -2002,5 +2061,7 @@ window.MW = {
   view: () => view,
   schema,
 };
+
+initFileDrop();
 
 post({ type: 'ready' });

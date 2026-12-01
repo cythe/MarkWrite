@@ -78,9 +78,9 @@
         // :: ((key: string, value: any))
         // Call the given function for each key/value pair in the map, in
         // order.
-        forEach: function(f) {
+        forEach: function(f2) {
           for (var i = 0; i < this.content.length; i += 2)
-            f(this.content[i], this.content[i + 1]);
+            f2(this.content[i], this.content[i + 1]);
         },
         // :: (union<Object, OrderedMap>) → OrderedMap
         // Create a new map by prepending the keys in this map that don't
@@ -797,12 +797,12 @@
         positions (relative to start of this fragment). Doesn't descend
         into a node when the callback returns `false`.
         */
-        nodesBetween(from2, to, f, nodeStart = 0, parent) {
+        nodesBetween(from2, to, f2, nodeStart = 0, parent) {
           for (let i = 0, pos = 0; pos < to; i++) {
             let child = this.content[i], end = pos + child.nodeSize;
-            if (end > from2 && f(child, nodeStart + pos, parent || null, i) !== false && child.content.size) {
+            if (end > from2 && f2(child, nodeStart + pos, parent || null, i) !== false && child.content.size) {
               let start = pos + 1;
-              child.nodesBetween(Math.max(0, from2 - start), Math.min(child.content.size, to - start), f, nodeStart + start);
+              child.nodesBetween(Math.max(0, from2 - start), Math.min(child.content.size, to - start), f2, nodeStart + start);
             }
             pos = end;
           }
@@ -812,8 +812,8 @@
         relative to the start of the fragment. The callback may return
         `false` to prevent traversal of a given node's children.
         */
-        descendants(f) {
-          this.nodesBetween(0, this.size, f);
+        descendants(f2) {
+          this.nodesBetween(0, this.size, f2);
         }
         /**
         Extract the text between `from` and `to`. See the same method on
@@ -961,10 +961,10 @@
         Call `f` for every child node, passing the node, its offset
         into this parent node, and its index.
         */
-        forEach(f) {
+        forEach(f2) {
           for (let i = 0, p = 0; i < this.content.length; i++) {
             let child = this.content[i];
-            f(child, p, i);
+            f2(child, p, i);
             p += child.nodeSize;
           }
         }
@@ -1658,8 +1658,8 @@
         Call `f` for every child node, passing the node, its offset
         into this parent node, and its index.
         */
-        forEach(f) {
-          this.content.forEach(f);
+        forEach(f2) {
+          this.content.forEach(f2);
         }
         /**
         Invoke a callback for all descendant nodes recursively overlapping
@@ -1672,15 +1672,15 @@
         recursed over. The last parameter can be used to specify a
         starting position to count from.
         */
-        nodesBetween(from2, to, f, startPos = 0) {
-          this.content.nodesBetween(from2, to, f, startPos, this);
+        nodesBetween(from2, to, f2, startPos = 0) {
+          this.content.nodesBetween(from2, to, f2, startPos, this);
         }
         /**
         Call the given callback for every descendant node. Doesn't
         descend into a node when the callback returns `false`.
         */
-        descendants(f) {
-          this.nodesBetween(0, this.content.size, f);
+        descendants(f2) {
+          this.nodesBetween(0, this.content.size, f2);
         }
         /**
         Concatenates all the text nodes found in this fragment and its
@@ -3369,14 +3369,14 @@
   function recoverOffset(value) {
     return (value - (value & lower16)) / factor16;
   }
-  function mapFragment(fragment, f, parent) {
+  function mapFragment(fragment, f2, parent) {
     let mapped = [];
     for (let i = 0; i < fragment.childCount; i++) {
       let child = fragment.child(i);
       if (child.content.size)
-        child = child.copy(mapFragment(child.content, f, child));
+        child = child.copy(mapFragment(child.content, f2, child));
       if (child.isInline)
-        child = f(child, parent, i);
+        child = f2(child, parent, i);
       mapped.push(child);
     }
     return Fragment.fromArray(mapped);
@@ -4090,12 +4090,12 @@
         Calls the given function on each of the changed ranges included in
         this map.
         */
-        forEach(f) {
+        forEach(f2) {
           let oldIndex = this.inverted ? 2 : 1, newIndex = this.inverted ? 1 : 2;
           for (let i = 0, diff = 0; i < this.ranges.length; i += 3) {
             let start = this.ranges[i], oldStart = start - (this.inverted ? diff : 0), newStart = start + (this.inverted ? 0 : diff);
             let oldSize = this.ranges[i + oldIndex], newSize = this.ranges[i + newIndex];
-            f(oldStart, oldStart + oldSize, newStart, newStart + newSize);
+            f2(oldStart, oldStart + oldSize, newStart, newStart + newSize);
             diff += newSize - oldSize;
           }
         }
@@ -5309,8 +5309,8 @@
     });
     tr.setSelection(Selection.near(tr.doc.resolve(end), bias));
   }
-  function bind(f, self) {
-    return !self || !f ? f : f.bind(self);
+  function bind(f2, self) {
+    return !self || !f2 ? f2 : f2.bind(self);
   }
   function bindProps(obj, self, target) {
     for (let prop in obj) {
@@ -6733,14 +6733,14 @@
     let y = top ? rect.top : rect.bottom;
     return { top: y, bottom: y, left: rect.left, right: rect.right };
   }
-  function withFlushedState(view2, state, f) {
+  function withFlushedState(view2, state, f2) {
     let viewState = view2.state, active2 = view2.root.activeElement;
     if (viewState != state)
       view2.updateState(state);
     if (active2 != view2.dom)
       view2.focus();
     try {
-      return f();
+      return f2();
     } finally {
       if (viewState != state)
         view2.updateState(viewState);
@@ -7428,8 +7428,8 @@
     return false;
   }
   function serializeForClipboard(view2, slice2) {
-    view2.someProp("transformCopied", (f) => {
-      slice2 = f(slice2, view2);
+    view2.someProp("transformCopied", (f2) => {
+      slice2 = f2(slice2, view2);
     });
     let context = [], { content, openStart, openEnd } = slice2;
     while (openStart > 1 && openEnd > 1 && content.childCount == 1 && content.firstChild.childCount == 1) {
@@ -7455,7 +7455,7 @@
     }
     if (firstChild && isElt(firstChild))
       firstChild.setAttribute("data-pm-slice", `${openStart} ${openEnd}${wrappers ? ` -${wrappers}` : ""} ${JSON.stringify(context)}`);
-    let text2 = view2.someProp("clipboardTextSerializer", (f) => f(slice2, view2)) || slice2.content.textBetween(0, slice2.content.size, "\n\n");
+    let text2 = view2.someProp("clipboardTextSerializer", (f2) => f2(slice2, view2)) || slice2.content.textBetween(0, slice2.content.size, "\n\n");
     return { dom: wrap2, text: text2, slice: slice2 };
   }
   function parseFromClipboard(view2, text2, html, plainText, $context) {
@@ -7465,17 +7465,17 @@
       return null;
     let asText = !!text2 && (plainText || inCode || !html);
     if (asText) {
-      view2.someProp("transformPastedText", (f) => {
-        text2 = f(text2, inCode || plainText, view2);
+      view2.someProp("transformPastedText", (f2) => {
+        text2 = f2(text2, inCode || plainText, view2);
       });
       if (inCode) {
         slice2 = new Slice(Fragment.from(view2.state.schema.text(text2.replace(/\r\n?/g, "\n"))), 0, 0);
-        view2.someProp("transformPasted", (f) => {
-          slice2 = f(slice2, view2, true);
+        view2.someProp("transformPasted", (f2) => {
+          slice2 = f2(slice2, view2, true);
         });
         return slice2;
       }
-      let parsed = view2.someProp("clipboardTextParser", (f) => f(text2, $context, plainText, view2));
+      let parsed = view2.someProp("clipboardTextParser", (f2) => f2(text2, $context, plainText, view2));
       if (parsed) {
         slice2 = parsed;
       } else {
@@ -7489,8 +7489,8 @@
         });
       }
     } else {
-      view2.someProp("transformPastedHTML", (f) => {
-        html = f(html, view2);
+      view2.someProp("transformPastedHTML", (f2) => {
+        html = f2(html, view2);
       });
       dom = readHTML(html);
       if (webkit)
@@ -7532,8 +7532,8 @@
         slice2 = closeSlice(slice2, openStart, openEnd);
       }
     }
-    view2.someProp("transformPasted", (f) => {
-      slice2 = f(slice2, view2, plainText);
+    view2.someProp("transformPasted", (f2) => {
+      slice2 = f2(slice2, view2, plainText);
     });
     return slice2;
   }
@@ -7898,9 +7898,9 @@
     }
   }
   function selectionBetween(view2, $anchor, $head, bias) {
-    let sel = view2.someProp("createSelectionBetween", (f) => f(view2, $anchor, $head)) || TextSelection.between($anchor, $head, bias);
-    view2.someProp("adjustSelectionFromDOM", (f) => {
-      sel = f(view2, sel);
+    let sel = view2.someProp("createSelectionBetween", (f2) => f2(view2, $anchor, $head)) || TextSelection.between($anchor, $head, bias);
+    view2.someProp("adjustSelectionFromDOM", (f2) => {
+      sel = f2(view2, sel);
     });
     return sel;
   }
@@ -7982,7 +7982,7 @@
     input.lastKeyDispatched = true;
     if (typeof event == "string")
       event = keyEvent(event == "Backspace" ? 8 : 13, event);
-    return view2.someProp("handleKeyDown", (f) => f(view2, event));
+    return view2.someProp("handleKeyDown", (f2) => f2(view2, event));
   }
   function eventCoords(event) {
     return { left: event.clientX, top: event.clientY };
@@ -7996,7 +7996,7 @@
       return false;
     let $pos = view2.state.doc.resolve(inside);
     for (let i = $pos.depth + 1; i > 0; i--) {
-      if (view2.someProp(propName, (f) => i > $pos.depth ? f(view2, pos, $pos.nodeAfter, $pos.before(i), event, true) : f(view2, pos, $pos.node(i), $pos.before(i), event, false)))
+      if (view2.someProp(propName, (f2) => i > $pos.depth ? f2(view2, pos, $pos.nodeAfter, $pos.before(i), event, true) : f2(view2, pos, $pos.node(i), $pos.before(i), event, false)))
         return true;
     }
     return false;
@@ -8045,13 +8045,13 @@
     }
   }
   function handleSingleClick(view2, pos, inside, event, selectNode) {
-    return runHandlerOnContext(view2, "handleClickOn", pos, inside, event) || view2.someProp("handleClick", (f) => f(view2, pos, event)) || (selectNode ? selectClickedNode(view2, inside) : selectClickedLeaf(view2, inside));
+    return runHandlerOnContext(view2, "handleClickOn", pos, inside, event) || view2.someProp("handleClick", (f2) => f2(view2, pos, event)) || (selectNode ? selectClickedNode(view2, inside) : selectClickedLeaf(view2, inside));
   }
   function handleDoubleClick(view2, pos, inside, event) {
-    return runHandlerOnContext(view2, "handleDoubleClickOn", pos, inside, event) || view2.someProp("handleDoubleClick", (f) => f(view2, pos, event));
+    return runHandlerOnContext(view2, "handleDoubleClickOn", pos, inside, event) || view2.someProp("handleDoubleClick", (f2) => f2(view2, pos, event));
   }
   function handleTripleClick(view2, pos, inside, event) {
-    return runHandlerOnContext(view2, "handleTripleClickOn", pos, inside, event) || view2.someProp("handleTripleClick", (f) => f(view2, pos, event));
+    return runHandlerOnContext(view2, "handleTripleClickOn", pos, inside, event) || view2.someProp("handleTripleClick", (f2) => f2(view2, pos, event));
   }
   function selectionForTripleClick(doc3, inside, selectNodes) {
     if (inside == -1)
@@ -8285,7 +8285,7 @@
   }
   function doPaste(view2, text2, html, preferPlain, event) {
     let slice2 = parseFromClipboard(view2, text2, html, preferPlain, view2.state.selection.$from);
-    if (view2.someProp("handlePaste", (f) => f(view2, event, slice2 || Slice.empty)))
+    if (view2.someProp("handlePaste", (f2) => f2(view2, event, slice2 || Slice.empty)))
       return true;
     if (!slice2)
       return false;
@@ -8317,14 +8317,14 @@
     let $mouse = view2.state.doc.resolve(eventPos.pos);
     let slice2 = dragging && dragging.slice;
     if (slice2) {
-      view2.someProp("transformPasted", (f) => {
-        slice2 = f(slice2, view2, false);
+      view2.someProp("transformPasted", (f2) => {
+        slice2 = f2(slice2, view2, false);
       });
     } else {
       slice2 = parseFromClipboard(view2, getText(event.dataTransfer), brokenClipboardAPI ? null : event.dataTransfer.getData("text/html"), false, $mouse);
     }
     let move = !!(dragging && dragMoves(view2, event));
-    if (view2.someProp("handleDrop", (f) => f(view2, event, slice2 || Slice.empty, move))) {
+    if (view2.someProp("handleDrop", (f2) => f2(view2, event, slice2 || Slice.empty, move))) {
       event.preventDefault();
       return;
     }
@@ -8550,8 +8550,8 @@
   }
   function viewDecorations(view2) {
     let found2 = [];
-    view2.someProp("decorations", (f) => {
-      let result = f(view2.state);
+    view2.someProp("decorations", (f2) => {
+      let result = f2(view2.state);
       if (result && result != empty)
         found2.push(result);
     });
@@ -8722,7 +8722,7 @@
       } else if ($from.parent.child($from.index()).isText && $from.index() == $to.index() - ($to.textOffset ? 0 : 1)) {
         let text2 = $from.parent.textBetween($from.parentOffset, $to.parentOffset);
         let deflt = () => mkTr(view2.state.tr.insertText(text2, chFrom, chTo));
-        if (!view2.someProp("handleTextInput", (f) => f(view2, chFrom, chTo, text2, deflt)))
+        if (!view2.someProp("handleTextInput", (f2) => f2(view2, chFrom, chTo, text2, deflt)))
           view2.dispatch(deflt());
       } else {
         view2.dispatch(mkTr());
@@ -10156,7 +10156,7 @@
         let event = _event;
         if (inOrNearComposition(view2) || !event.charCode || event.ctrlKey && !event.altKey || mac && event.metaKey)
           return;
-        if (view2.someProp("handleKeyPress", (f) => f(view2, event))) {
+        if (view2.someProp("handleKeyPress", (f2) => f2(view2, event))) {
           event.preventDefault();
           return;
         }
@@ -10164,7 +10164,7 @@
         if (!(sel instanceof TextSelection) || !sel.$from.sameParent(sel.$to)) {
           let text2 = String.fromCharCode(event.charCode);
           let deflt = () => view2.state.tr.insertText(text2).scrollIntoView();
-          if (!/[\r\n]/.test(text2) && !view2.someProp("handleTextInput", (f) => f(view2, sel.$from.pos, sel.$to.pos, text2, deflt)))
+          if (!/[\r\n]/.test(text2) && !view2.someProp("handleTextInput", (f2) => f2(view2, sel.$from.pos, sel.$to.pos, text2, deflt)))
             view2.dispatch(deflt());
           event.preventDefault();
         }
@@ -10910,8 +10910,8 @@
           }
           return result;
         }
-        forEachSet(f) {
-          f(this);
+        forEachSet(f2) {
+          f2(this);
         }
       };
       DecorationSet.empty = new DecorationSet([], []);
@@ -10979,9 +10979,9 @@
               return new _DecorationGroup(members.every((m) => m instanceof DecorationSet) ? members : members.reduce((r, m) => r.concat(m instanceof DecorationSet ? m : m.members), []));
           }
         }
-        forEachSet(f) {
+        forEachSet(f2) {
           for (let i = 0; i < this.members.length; i++)
-            this.members[i].forEachSet(f);
+            this.members[i].forEachSet(f2);
         }
       };
       ruleFromNode = (added) => (dom) => {
@@ -11060,12 +11060,12 @@
           this.observer.disconnect();
           this.started = false;
         }
-        stopped(f) {
+        stopped(f2) {
           if (!this.started)
-            return f();
+            return f2();
           this.stop();
           try {
-            return f();
+            return f2();
           } finally {
             this.start();
           }
@@ -11393,7 +11393,7 @@
         scrollToSelection() {
           let startDOM = this.domSel.range.focusNode;
           if (!startDOM || !this.domSel.active) ;
-          else if (this.someProp("handleScrollToSelection", (f) => f(this))) ;
+          else if (this.someProp("handleScrollToSelection", (f2) => f2(this))) ;
           else if (this.state.selection instanceof NodeSelection) {
             let target = this.docView.domAfterPos(this.state.selection.from);
             if (isElt(target))
@@ -11442,20 +11442,20 @@
           }
           this.dragging = new Dragging(dragging.slice, dragging.move, found2 < 0 ? void 0 : NodeSelection.create(this.state.doc, found2));
         }
-        someProp(propName, f) {
+        someProp(propName, f2) {
           let prop = this._props && this._props[propName], value;
-          if (prop != null && (value = f ? f(prop) : prop))
+          if (prop != null && (value = f2 ? f2(prop) : prop))
             return value;
           for (let i = 0; i < this.directPlugins.length; i++) {
             let prop2 = this.directPlugins[i].props[propName];
-            if (prop2 != null && (value = f ? f(prop2) : prop2))
+            if (prop2 != null && (value = f2 ? f2(prop2) : prop2))
               return value;
           }
           let plugins = this.state.plugins;
           if (plugins)
             for (let i = 0; i < plugins.length; i++) {
               let prop2 = plugins[i].props[propName];
-              if (prop2 != null && (value = f ? f(prop2) : prop2))
+              if (prop2 != null && (value = f2 ? f2(prop2) : prop2))
                 return value;
             }
         }
@@ -12210,7 +12210,7 @@
     if (normalize4) (tr || (tr = state.tr)).setSelection(normalize4);
     return tr;
   }
-  function changedDescendants(old, cur, offset, f) {
+  function changedDescendants(old, cur, offset, f2) {
     const oldSize = old.childCount, curSize = cur.childCount;
     outer: for (let i = 0, j = 0; i < curSize; i++) {
       const child = cur.child(i);
@@ -12219,9 +12219,9 @@
         offset += child.nodeSize;
         continue outer;
       }
-      f(child, offset);
-      if (j < oldSize && old.child(j).sameMarkup(child)) changedDescendants(old.child(j), child, offset + 1, f);
-      else child.nodesBetween(0, child.content.size, f, offset + 1);
+      f2(child, offset);
+      if (j < oldSize && old.child(j).sameMarkup(child)) changedDescendants(old.child(j), child, offset + 1, f2);
+      else child.nodesBetween(0, child.content.size, f2, offset + 1);
       offset += child.nodeSize;
     }
   }
@@ -13156,12 +13156,12 @@
         replaceWith(tr, node) {
           this.replace(tr, new Slice(Fragment.from(node), 0, 0));
         }
-        forEachCell(f) {
+        forEachCell(f2) {
           const table2 = this.$anchorCell.node(-1);
           const map3 = TableMap.get(table2);
           const tableStart = this.$anchorCell.start(-1);
           const cells = map3.cellsInRect(map3.rectBetween(this.$anchorCell.pos - tableStart, this.$headCell.pos - tableStart));
-          for (let i = 0; i < cells.length; i++) f(table2.nodeAt(cells[i]), tableStart + cells[i]);
+          for (let i = 0; i < cells.length; i++) f2(table2.nodeAt(cells[i]), tableStart + cells[i]);
         }
         isColSelection() {
           const anchorTop = this.$anchorCell.index(-1);
@@ -19895,11 +19895,11 @@
         the end of the block, and `f` is a function that renders the
         content of the block.
         */
-        wrapBlock(delim, firstDelim, node, f) {
+        wrapBlock(delim, firstDelim, node, f2) {
           let old = this.delim;
           this.write(firstDelim != null ? firstDelim : delim);
           this.delim += delim;
-          f();
+          f2();
           this.delim = old;
           this.closeBlock(node);
         }
@@ -21564,21 +21564,21 @@
     }
     return this.getInner(i);
   };
-  RopeSequence.prototype.forEach = function forEach(f, from2, to) {
+  RopeSequence.prototype.forEach = function forEach(f2, from2, to) {
     if (from2 === void 0) from2 = 0;
     if (to === void 0) to = this.length;
     if (from2 <= to) {
-      this.forEachInner(f, from2, to, 0);
+      this.forEachInner(f2, from2, to, 0);
     } else {
-      this.forEachInvertedInner(f, from2, to, 0);
+      this.forEachInvertedInner(f2, from2, to, 0);
     }
   };
-  RopeSequence.prototype.map = function map(f, from2, to) {
+  RopeSequence.prototype.map = function map(f2, from2, to) {
     if (from2 === void 0) from2 = 0;
     if (to === void 0) to = this.length;
     var result = [];
     this.forEach(function(elt, i) {
-      return result.push(f(elt, i));
+      return result.push(f2(elt, i));
     }, from2, to);
     return result;
   };
@@ -21609,16 +21609,16 @@
     Leaf2.prototype.getInner = function getInner(i) {
       return this.values[i];
     };
-    Leaf2.prototype.forEachInner = function forEachInner(f, from2, to, start) {
+    Leaf2.prototype.forEachInner = function forEachInner(f2, from2, to, start) {
       for (var i = from2; i < to; i++) {
-        if (f(this.values[i], start + i) === false) {
+        if (f2(this.values[i], start + i) === false) {
           return false;
         }
       }
     };
-    Leaf2.prototype.forEachInvertedInner = function forEachInvertedInner(f, from2, to, start) {
+    Leaf2.prototype.forEachInvertedInner = function forEachInvertedInner(f2, from2, to, start) {
       for (var i = from2 - 1; i >= to; i--) {
-        if (f(this.values[i], start + i) === false) {
+        if (f2(this.values[i], start + i) === false) {
           return false;
         }
       }
@@ -21660,21 +21660,21 @@
     Append2.prototype.getInner = function getInner(i) {
       return i < this.left.length ? this.left.get(i) : this.right.get(i - this.left.length);
     };
-    Append2.prototype.forEachInner = function forEachInner(f, from2, to, start) {
+    Append2.prototype.forEachInner = function forEachInner(f2, from2, to, start) {
       var leftLen = this.left.length;
-      if (from2 < leftLen && this.left.forEachInner(f, from2, Math.min(to, leftLen), start) === false) {
+      if (from2 < leftLen && this.left.forEachInner(f2, from2, Math.min(to, leftLen), start) === false) {
         return false;
       }
-      if (to > leftLen && this.right.forEachInner(f, Math.max(from2 - leftLen, 0), Math.min(this.length, to) - leftLen, start + leftLen) === false) {
+      if (to > leftLen && this.right.forEachInner(f2, Math.max(from2 - leftLen, 0), Math.min(this.length, to) - leftLen, start + leftLen) === false) {
         return false;
       }
     };
-    Append2.prototype.forEachInvertedInner = function forEachInvertedInner(f, from2, to, start) {
+    Append2.prototype.forEachInvertedInner = function forEachInvertedInner(f2, from2, to, start) {
       var leftLen = this.left.length;
-      if (from2 > leftLen && this.right.forEachInvertedInner(f, from2 - leftLen, Math.max(to, leftLen) - leftLen, start + leftLen) === false) {
+      if (from2 > leftLen && this.right.forEachInvertedInner(f2, from2 - leftLen, Math.max(to, leftLen) - leftLen, start + leftLen) === false) {
         return false;
       }
-      if (to < leftLen && this.left.forEachInvertedInner(f, Math.min(from2, leftLen), to, start) === false) {
+      if (to < leftLen && this.left.forEachInvertedInner(f2, Math.min(from2, leftLen), to, start) === false) {
         return false;
       }
     };
@@ -24556,10 +24556,10 @@
       const cd = event.clipboardData;
       if (!cd) return false;
       const files = cd.files ? Array.from(cd.files) : [];
-      const imgFile = files.find((f) => (f.type || "").indexOf("image/") === 0);
+      const imgFile = files.find((f2) => (f2.type || "").indexOf("image/") === 0);
       if (imgFile) {
         const reader = new FileReader();
-        reader.onload = () => post3({ type: "imagePaste", dataUrl: String(reader.result || "") });
+        reader.onload = () => post3({ type: "imagePaste", dataUrl: String(reader.result || ""), name: f.name });
         reader.readAsDataURL(imgFile);
         return true;
       }
@@ -24851,8 +24851,19 @@
         if (m.docDir) S.docDir = m.docDir;
         const src = m.path ? m.path.startsWith("http") || m.path.startsWith("data:") ? m.path : m.path : "";
         if (src) {
-          const node = schema2.nodes.image.create({ src, alt: "", title: null });
-          view.dispatch(view.state.tr.replaceSelectionWith(node));
+          const node = schema2.nodes.image.create({ src, alt: m.alt || "", title: null });
+          const { state } = view;
+          const { $from, empty: empty2 } = state.selection;
+          let tr;
+          if (empty2 && $from.parent.isTextblock && $from.parent.content.size === 0) {
+            tr = state.tr.replaceSelectionWith(node);
+          } else {
+            const pos = $from.depth > 0 ? $from.after(1) : state.doc.content.size;
+            const para = schema2.nodes.paragraph.create(null, node);
+            tr = state.tr.insert(pos, para);
+            tr = tr.setSelection(TextSelection.create(tr.doc, pos + 1));
+          }
+          view.dispatch(tr.scrollIntoView());
           view.focus();
         }
         break;
@@ -25203,13 +25214,13 @@
     const base3 = pos + 1;
     let tr = view.state.tr;
     for (let i = picked.length - 1; i >= 0; i--) {
-      const f = picked[i];
-      const closeLen = f.markEnd - f.end;
-      const openLen = f.start - f.markStart;
-      if (closeLen > 0) tr = tr.delete(base3 + f.end, base3 + f.end + closeLen);
-      if (openLen > 0) tr = tr.delete(base3 + f.markStart, base3 + f.start);
-      const at = base3 + f.markStart;
-      tr = tr.addMark(at, at + (f.end - f.start), f.markType.create());
+      const f2 = picked[i];
+      const closeLen = f2.markEnd - f2.end;
+      const openLen = f2.start - f2.markStart;
+      if (closeLen > 0) tr = tr.delete(base3 + f2.end, base3 + f2.end + closeLen);
+      if (openLen > 0) tr = tr.delete(base3 + f2.markStart, base3 + f2.start);
+      const at = base3 + f2.markStart;
+      tr = tr.addMark(at, at + (f2.end - f2.start), f2.markType.create());
     }
     try {
       const cur = view.state.selection;
@@ -25237,6 +25248,43 @@
   });
   installContextMenu(view);
   blankClickToCaret();
+  function initFileDrop() {
+    const block2 = (e) => {
+      if (!e.dataTransfer) return false;
+      const types = Array.from(e.dataTransfer.types || []);
+      if (types.indexOf("Files") < 0) return false;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+      return true;
+    };
+    window.addEventListener("dragover", block2, true);
+    window.addEventListener("drop", (e) => {
+      const dt = e.dataTransfer;
+      if (!dt) return;
+      const files = Array.from(dt.files || []);
+      if (!files.length) return;
+      block2(e);
+      const images = files.filter((f2) => (f2.type || "").indexOf("image/") === 0);
+      const docs = files.filter((f2) => /\.(md|markdown|mdown|txt)$/i.test(f2.name || ""));
+      images.forEach((f2) => {
+        const reader = new FileReader();
+        reader.onload = () => post3({ type: "imagePaste", dataUrl: String(reader.result || ""), name: f2.name });
+        reader.readAsDataURL(f2);
+      });
+      if (docs.length) {
+        try {
+          const cw = window.chrome && window.chrome.webview;
+          if (cw && cw.postMessageWithAdditionalObjects) {
+            cw.postMessageWithAdditionalObjects({ type: "dropFiles" }, docs);
+          } else if (cw) {
+            cw.postMessage({ type: "dropFilesUnsupported" });
+          }
+        } catch {
+        }
+      }
+    }, true);
+  }
   window.MW = {
     replaceInDoc,
     split: { open: (mode, md2, title) => setSplit(mode, md2, title), close: () => splitOff(), mode: () => splitMode },
@@ -25271,5 +25319,6 @@
     view: () => view,
     schema: schema2
   };
+  initFileDrop();
   post3({ type: "ready" });
 })();
