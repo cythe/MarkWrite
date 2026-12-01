@@ -776,6 +776,36 @@ public partial class MainWindow : Window
         catch { }
     }
 
+    /// <summary>把一张图片落到当前笔记的图片目录，返回 (相对路径, 文件名)。粘贴/拖拽/选文件共用。</summary>
+    private async Task<(string Rel, string Name)> SaveImageAsync(byte[] bytes, string ext, string? suggestName = null)
+    {
+        var docDir = _current?.FilePath != null
+            ? (Path.GetDirectoryName(_current.FilePath) ?? "")
+            : (_folderRoot ?? "");
+        var noteName = _current?.FilePath != null
+            ? Path.GetFileNameWithoutExtension(_current.FilePath)
+            : "未命名";
+        var (imgDir, prefix) = ImageStore.Resolve(_current?.FilePath, docDir,
+            _settings.ImageStoreMode, noteName);
+        Directory.CreateDirectory(imgDir);
+
+        if (string.IsNullOrEmpty(ext)) ext = ".png";
+        if (!ext.StartsWith('.')) ext = "." + ext;
+        ext = ext.ToLowerInvariant();
+
+        // 拖进来的文件尽量保留原名，重名就加序号
+        var stem = string.IsNullOrWhiteSpace(suggestName)
+            ? "img_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff")
+            : Path.GetFileNameWithoutExtension(suggestName);
+        var name = stem + ext;
+        var n = 2;
+        while (File.Exists(Path.Combine(imgDir, name)))
+            name = stem + "-" + (n++) + ext;
+
+        await File.WriteAllBytesAsync(Path.Combine(imgDir, name), bytes);
+        return (prefix + name, name);
+    }
+
     private async Task HandleImagePasteAsync(JsonElement root)
     {
         try
@@ -783,22 +813,30 @@ public partial class MainWindow : Window
             var dataUrl = root.GetProperty("dataUrl").GetString() ?? "";
             var comma = dataUrl.IndexOf(',');
             if (comma < 0) return;
+
+            // data:image/png;base64,...  → 用真实类型决定扩展名（以前一律存成 .png，粘 jpeg 名字是假的）
+            var head = dataUrl[..comma];
+            var ext = ".png";
+            if (head.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase))
+            {
+                var type = head[11..];
+                var semi = type.IndexOf(';');
+                if (semi > 0) type = type[..semi];
+                ext = type.ToLowerInvariant() switch
+                {
+                    "jpeg" or "jpg" => ".jpg",
+                    "gif" => ".gif",
+                    "webp" => ".webp",
+                    "bmp" => ".bmp",
+                    "svg+xml" => ".svg",
+                    _ => ".png",
+                };
+            }
+
             var bytes = Convert.FromBase64String(dataUrl[(comma + 1)..]);
-
-            var docDir = _current?.FilePath != null
-                ? (Path.GetDirectoryName(_current.FilePath) ?? "")
-                : (_folderRoot ?? "");
-            var noteName = _current?.FilePath != null
-                ? Path.GetFileNameWithoutExtension(_current.FilePath)
-                : "未命名";
-            var (imgDir, prefix) = ImageStore.Resolve(_current?.FilePath, docDir,
-                _settings.ImageStoreMode, noteName);
-            Directory.CreateDirectory(imgDir);
-
-            var name = "img_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + ".png";
-            await File.WriteAllBytesAsync(Path.Combine(imgDir, name), bytes);
-
-            Send(new { cmd = "insertImage", path = prefix + name, docDir = docDir });
+            var (rel, name) = await SaveImageAsync(bytes, ext);
+            Send(new { cmd = "insertImage", path = rel, docDir = _current?.FilePath != null
+                ? (Path.GetDirectoryName(_current.FilePath) ?? "") : (_folderRoot ?? "") });
             Toast("已插入图片 " + name);
         }
         catch (Exception ex)
@@ -852,12 +890,18 @@ public partial class MainWindow : Window
         return ext is ".md" or ".markdown" or ".mdown" or ".txt";
     }
 
+    private static bool IsImageish(string path)
+    {
+        var ext = Path.GetExtension(path).ToLowerInvariant();
+        return ext is ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".bmp" or ".svg";
+    }
+
     private void Window_DragOver(object sender, DragEventArgs e)
     {
         e.Effects = DragDropEffects.None;
         if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
         if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths || paths.Length == 0) return;
-        var ok = paths.Any(p => Directory.Exists(p) || (File.Exists(p) && IsMarkdownish(p)));
+        var ok = paths.Any(p => Directory.Exists(p) || (File.Exists(p) && (IsMarkdownish(p) || IsImageish(p))));
         e.Effects = ok ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
@@ -882,10 +926,25 @@ public partial class MainWindow : Window
             return;
         }
 
+        // 图片：复制到当前笔记的图片目录，再按图片语法插到光标处
+        foreach (var f in paths.Where(p => File.Exists(p) && IsImageish(p)))
+        {
+            try
+            {
+                var bytes = await File.ReadAllBytesAsync(f);
+                var (rel, name) = await SaveImageAsync(bytes, Path.GetExtension(f), Path.GetFileName(f));
+                var docDir = _current?.FilePath != null
+                    ? (Path.GetDirectoryName(_current.FilePath) ?? "") : (_folderRoot ?? "");
+                Send(new { cmd = "insertImage", path = rel, docDir });
+                Toast("已插入图片 " + name);
+            }
+            catch (Exception ex) { Toast("图片保存失败：" + ex.Message); }
+        }
+
         foreach (var f in paths.Where(p => File.Exists(p) && IsMarkdownish(p)))
             await OpenPathAsync(f);
-        if (paths.Any(p => File.Exists(p) && !IsMarkdownish(p)))
-            Toast("只支持拖入 .md / .markdown / .txt 或文件夹");
+        if (paths.Any(p => File.Exists(p) && !IsMarkdownish(p) && !IsImageish(p)))
+            Toast("只支持拖入 .md / .markdown / .txt、图片或文件夹");
     }
 
     /* ===================== 双链（[[笔记]]）与反向链接 ===================== */

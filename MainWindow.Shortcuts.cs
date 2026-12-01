@@ -54,12 +54,8 @@ public partial class MainWindow
         const string I = "输入";
         return new List<ShortcutRow>
         {
-            new(E, "Ctrl+Z", "撤销"),
-            new(E, "Ctrl+Y / Ctrl+Shift+Z", "重做"),
-            new(E, "Ctrl+B / Ctrl+I", "加粗 / 斜体"),
-            new(E, "Ctrl+Shift+X", "删除线"),
-            new(E, "Ctrl+E", "行内代码"),
-            new(E, "Ctrl+A", "全选"),
+            // 撤销/重做/全选/加粗/斜体/删除线/行内代码 已经在命令注册表里（菜单也会收），
+            // 这里再写一份就会落到「编辑」组里重复出现 —— 让它们跟着注册表的组走。
             new(N, "Ctrl+Tab / Ctrl+Shift+Tab", "下一个 / 上一个标签（循环）"),
             new(N, "Ctrl+Shift+F / Ctrl+Alt+F", "在目录中搜索（可替换）；中文输入法常把 Ctrl+Shift+F 当简繁切换，用 Ctrl+Alt+F"),
             new(N, "Ctrl+F", "在本文中查找"),
