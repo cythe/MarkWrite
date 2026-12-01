@@ -1614,7 +1614,8 @@ function onHost(msg) {
         target = found == null ? NaN : found;
       }
       if (Number.isFinite(target) && target >= 0 && target <= view.state.doc.content.size) {
-        view.dispatch(view.state.tr.setSelection(selectionNear(view.state.doc, target + 1, 1)).scrollIntoView());
+        view.dispatch(view.state.tr.setSelection(selectionNear(view.state.doc, target + 1, 1)));
+        scrollBlockToMiddle(target);
         view.focus();
       }
       break;
@@ -2013,6 +2014,26 @@ window.addEventListener('blur', () => {
 installContextMenu(view, { confirm: askConfirm });
 blankClickToCaret();
 
+/* 点到某块（大纲跳转）时，把它放到视口中间偏上一点。
+   首节 / 末尾节天然会被浏览器夹到顶端 / 底端 —— 那正是应有的表现，不用特判。 */
+function scrollBlockToMiddle(pos, ratio) {
+  const size = view.state.doc.content.size;
+  const p = Math.max(0, Math.min(pos + 1, size));
+  let c = null;
+  try { c = view.coordsAtPos(p); } catch { }
+  if (!c) return;
+  const h = Math.max(0, c.bottom - c.top);
+  const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+  const desiredTop = vh * (ratio == null ? 0.42 : ratio) - h / 2;
+  const delta = c.top - desiredTop;
+  if (Math.abs(delta) < 2) return;
+  try {
+    window.scrollBy({ top: delta, behavior: 'smooth' });
+  } catch {
+    window.scrollBy(0, delta);
+  }
+}
+
 /* ---------------- 大纲跟随滚动 ----------------
    滚动时算出"当前在屏幕顶部的那一节"（viewport 里 top <= 60 的最后一个标题），
    变了才发一次 {type:'outlineActive', pos} —— 宿主据此高亮侧栏大纲。
@@ -2107,6 +2128,7 @@ window.MW = {
   // 排查用：暴露 prosemirror-tables 的几个定位工具
   tables: { findTable, TableMap, isInTable, goToNextCell },
   outlineProbe: () => ({ current: currentHeadingPos(), last: outlineActivePos }),
+  gotoBlock: (pos) => { scrollBlockToMiddle(Number(pos)); },
   debugQuoteBackspace: () => quoteBackspace(view.state, view.dispatch),
   debugArrows: (k) => tableArrows(view, { key: k }),
   debugExit: (d) => exitTable(view, d),

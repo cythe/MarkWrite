@@ -25321,7 +25321,8 @@
           target = found2 == null ? NaN : found2;
         }
         if (Number.isFinite(target) && target >= 0 && target <= view.state.doc.content.size) {
-          view.dispatch(view.state.tr.setSelection(selectionNear(view.state.doc, target + 1, 1)).scrollIntoView());
+          view.dispatch(view.state.tr.setSelection(selectionNear(view.state.doc, target + 1, 1)));
+          scrollBlockToMiddle(target);
           view.focus();
         }
         break;
@@ -25673,6 +25674,26 @@
   });
   installContextMenu(view, { confirm: askConfirm });
   blankClickToCaret();
+  function scrollBlockToMiddle(pos, ratio) {
+    const size = view.state.doc.content.size;
+    const p = Math.max(0, Math.min(pos + 1, size));
+    let c = null;
+    try {
+      c = view.coordsAtPos(p);
+    } catch {
+    }
+    if (!c) return;
+    const h = Math.max(0, c.bottom - c.top);
+    const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+    const desiredTop = vh * (ratio == null ? 0.42 : ratio) - h / 2;
+    const delta = c.top - desiredTop;
+    if (Math.abs(delta) < 2) return;
+    try {
+      window.scrollBy({ top: delta, behavior: "smooth" });
+    } catch {
+      window.scrollBy(0, delta);
+    }
+  }
   var outlineActivePos = null;
   var outlineTimer = null;
   function currentHeadingPos() {
@@ -25754,6 +25775,9 @@
     // 排查用：暴露 prosemirror-tables 的几个定位工具
     tables: { findTable, TableMap, isInTable, goToNextCell },
     outlineProbe: () => ({ current: currentHeadingPos(), last: outlineActivePos }),
+    gotoBlock: (pos) => {
+      scrollBlockToMiddle(Number(pos));
+    },
     debugQuoteBackspace: () => quoteBackspace(view.state, view.dispatch),
     debugArrows: (k) => tableArrows(view, { key: k }),
     debugExit: (d) => exitTable(view, d),
