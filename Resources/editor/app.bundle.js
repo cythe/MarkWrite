@@ -25052,6 +25052,12 @@
         post3({ type: "change", md: md2, dirty: true });
       }
       post3({ type: "stats", stats: statsOf(view.state.doc) });
+      const ol = outlineOf(view.state.doc);
+      const sig = JSON.stringify(ol);
+      if (sig !== S.lastOutlineSig) {
+        S.lastOutlineSig = sig;
+        post3({ type: "outlineNow", outline: ol });
+      }
     }, 120);
   }
   function currentMarkdown() {
@@ -25079,6 +25085,7 @@
     S.lastSent = view.state.doc.childCount ? currentMarkdown() : "";
     post3({ type: "stats", stats: statsOf(doc3) });
     post3({ type: "outlineNow", outline: outlineOf(doc3) });
+    S.lastOutlineSig = JSON.stringify(outlineOf(doc3));
     outlineActivePos = null;
     scheduleOutlineActive();
     requestAnimationFrame(() => view.focus());

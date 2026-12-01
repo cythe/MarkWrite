@@ -1304,6 +1304,15 @@ function scheduleSync() {
       post({ type: 'change', md, dirty: true });
     }
     post({ type: 'stats', stats: statsOf(view.state.doc) });
+
+    // 大纲：新写了标题（或改了标题文字）要立刻反映到侧栏。
+    // 只在大纲内容真的变了才发 —— 纯打字不该让宿主重建面板。
+    const ol = outlineOf(view.state.doc);
+    const sig = JSON.stringify(ol);
+    if (sig !== S.lastOutlineSig) {
+      S.lastOutlineSig = sig;
+      post({ type: 'outlineNow', outline: ol });
+    }
   }, 120);
 }
 
@@ -1340,6 +1349,7 @@ function setDoc(md) {
   S.lastSent = view.state.doc.childCount ? currentMarkdown() : '';
   post({ type: 'stats', stats: statsOf(doc) });
   post({ type: 'outlineNow', outline: outlineOf(doc) });
+  S.lastOutlineSig = JSON.stringify(outlineOf(doc));
   outlineActivePos = null;          // 换文档后重新算，别沿用上一篇的小节
   scheduleOutlineActive();
   requestAnimationFrame(() => view.focus());
