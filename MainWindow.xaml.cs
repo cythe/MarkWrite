@@ -34,6 +34,9 @@ public partial class MainWindow : Window
     // 侧栏里当前高亮的文件节点（换文件时清掉上一个的 IsActive）
     private FileNode? _activeNode;
     private List<OutlineItem> _outline = new();
+    // 大纲项 id → 那个可点的高亮块；滚正文时据此标出当前小节
+    private readonly Dictionary<string, Border> _outlineBorders = new();
+    private string? _outlineActiveId;
     private TaskCompletionSource<string>? _contentTcs;
     private TaskCompletionSource<string>? _exportTcs;
     private bool _forceClose;
@@ -715,6 +718,11 @@ public partial class MainWindow : Window
                     Send(new { cmd = "confirmAnswer", seq, index = answer });
                     break;
                 }
+
+                case "outlineActive":
+                    if (root.TryGetProperty("pos", out var oaEl) && oaEl.TryGetInt32(out var oaPos))
+                        ApplyOutlineActive(oaPos.ToString());
+                    break;
 
                 case "splitRatio":
                     if (root.TryGetProperty("ratio", out var ratioEl) && ratioEl.TryGetDouble(out var splitRatio))
@@ -1965,6 +1973,7 @@ public partial class MainWindow : Window
     private void BuildOutlinePanel()
     {
         OutlineList.Items.Clear();
+        _outlineBorders.Clear();
         if (_outline.Count == 0)
         {
             OutlineList.Items.Add(new TextBlock
@@ -1981,6 +1990,7 @@ public partial class MainWindow : Window
         {
             var tb = new TextBlock
             {
+                Tag = item.Level >= 3 ? "muted" : null,
                 Text = item.Text,
                 FontSize = item.Level == 1 ? 13.5 : (item.Level == 2 ? 13 : 12.5),
                 FontWeight = item.Level <= 2 ? FontWeights.SemiBold : FontWeights.Normal,
@@ -2003,9 +2013,30 @@ public partial class MainWindow : Window
                 if (!string.IsNullOrEmpty(id)) Send(new { cmd = "gotoBlock", id = id });
             };
             bd.MouseEnter += (_, _) => bd.Background = (Brush)FindResource("HoverBg");
-            bd.MouseLeave += (_, _) => bd.Background = Brushes.Transparent;
+            bd.MouseLeave += (_, _) => bd.Background = id == _outlineActiveId
+                ? (Brush)FindResource("AccentSoft") : Brushes.Transparent;
+            _outlineBorders[id] = bd;
+            if (id == _outlineActiveId) bd.Background = (Brush)FindResource("AccentSoft");
             OutlineList.Items.Add(bd);
         }
+    }
+
+    /// <summary>滚正文时高亮当前小节（页面按 viewport 顶部算出来发过来）</summary>
+    private void ApplyOutlineActive(string id)
+    {
+        if (id == _outlineActiveId) return;
+        _outlineActiveId = id;
+        foreach (var kv in _outlineBorders)
+        {
+            var on = kv.Key == id;
+            kv.Value.Background = on ? (Brush)FindResource("AccentSoft") : Brushes.Transparent;
+            var tb = kv.Value.Child as TextBlock;
+            if (tb != null)
+                tb.Foreground = on ? (Brush)FindResource("Accent")
+                                   : (Brush)FindResource(kv.Value.Tag as string == "muted" ? "FgMuted" : "Fg");
+        }
+        if (id != null && _outlineBorders.TryGetValue(id, out var active))
+            active.BringIntoView();
     }
 
     private void OpenFolder_Click(object sender, RoutedEventArgs e)

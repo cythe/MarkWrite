@@ -25079,6 +25079,8 @@
     S.lastSent = view.state.doc.childCount ? currentMarkdown() : "";
     post3({ type: "stats", stats: statsOf(doc3) });
     post3({ type: "outlineNow", outline: outlineOf(doc3) });
+    outlineActivePos = null;
+    scheduleOutlineActive();
     requestAnimationFrame(() => view.focus());
   }
   function applyPrefs(m) {
@@ -25671,6 +25673,37 @@
   });
   installContextMenu(view, { confirm: askConfirm });
   blankClickToCaret();
+  var outlineActivePos = null;
+  var outlineTimer = null;
+  function currentHeadingPos() {
+    let best = null;
+    let first = null;
+    view.state.doc.descendants((node, pos) => {
+      if (node.type.name !== "heading") return true;
+      if (first == null) first = pos;
+      let top = null;
+      try {
+        const c = view.coordsAtPos(pos + 1);
+        top = c ? c.top : null;
+      } catch {
+      }
+      if (top != null && top <= 60) best = pos;
+      return true;
+    });
+    return best != null ? best : first;
+  }
+  function scheduleOutlineActive() {
+    if (outlineTimer) return;
+    outlineTimer = setTimeout(() => {
+      outlineTimer = null;
+      const pos = currentHeadingPos();
+      if (pos == null || pos === outlineActivePos) return;
+      outlineActivePos = pos;
+      post3({ type: "outlineActive", pos });
+    }, 80);
+  }
+  window.addEventListener("scroll", scheduleOutlineActive, { passive: true, capture: true });
+  window.addEventListener("resize", scheduleOutlineActive);
   function initFileDrop() {
     const block2 = (e) => {
       if (!e.dataTransfer) return false;
@@ -25720,6 +25753,7 @@
     nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
     // 排查用：暴露 prosemirror-tables 的几个定位工具
     tables: { findTable, TableMap, isInTable, goToNextCell },
+    outlineProbe: () => ({ current: currentHeadingPos(), last: outlineActivePos }),
     debugQuoteBackspace: () => quoteBackspace(view.state, view.dispatch),
     debugArrows: (k) => tableArrows(view, { key: k }),
     debugExit: (d) => exitTable(view, d),

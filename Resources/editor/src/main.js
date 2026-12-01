@@ -1340,6 +1340,8 @@ function setDoc(md) {
   S.lastSent = view.state.doc.childCount ? currentMarkdown() : '';
   post({ type: 'stats', stats: statsOf(doc) });
   post({ type: 'outlineNow', outline: outlineOf(doc) });
+  outlineActivePos = null;          // 换文档后重新算，别沿用上一篇的小节
+  scheduleOutlineActive();
   requestAnimationFrame(() => view.focus());
 }
 
@@ -2011,6 +2013,41 @@ window.addEventListener('blur', () => {
 installContextMenu(view, { confirm: askConfirm });
 blankClickToCaret();
 
+/* ---------------- 大纲跟随滚动 ----------------
+   滚动时算出"当前在屏幕顶部的那一节"（viewport 里 top <= 60 的最后一个标题），
+   变了才发一次 {type:'outlineActive', pos} —— 宿主据此高亮侧栏大纲。
+   以前只有点击大纲跳正文，反过来没有；用户滚正文时大纲一动不动。 */
+let outlineActivePos = null;
+let outlineTimer = null;
+
+function currentHeadingPos() {
+  let best = null;
+  let first = null;
+  view.state.doc.descendants((node, pos) => {
+    if (node.type.name !== 'heading') return true;
+    if (first == null) first = pos;
+    let top = null;
+    try { const c = view.coordsAtPos(pos + 1); top = c ? c.top : null; } catch { }
+    if (top != null && top <= 60) best = pos;   // 已经滚过顶部的最后一个标题
+    return true;
+  });
+  return best != null ? best : first;
+}
+
+function scheduleOutlineActive() {
+  if (outlineTimer) return;
+  outlineTimer = setTimeout(() => {
+    outlineTimer = null;
+    const pos = currentHeadingPos();
+    if (pos == null || pos === outlineActivePos) return;
+    outlineActivePos = pos;
+    post({ type: 'outlineActive', pos });
+  }, 80);
+}
+
+window.addEventListener('scroll', scheduleOutlineActive, { passive: true, capture: true });
+window.addEventListener('resize', scheduleOutlineActive);
+
 /* ---------------- 从资源管理器拖文件进来 ----------------
    编辑区被 WebView2 的 HWND 盖住，WPF 侧收不到 Drop（airspace），所以在这里接管：
    - 图片：FileReader 读成 dataURL → {type:'imagePaste'}，宿主按设置落盘再回插
@@ -2069,6 +2106,7 @@ window.MW = {
   nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
   // 排查用：暴露 prosemirror-tables 的几个定位工具
   tables: { findTable, TableMap, isInTable, goToNextCell },
+  outlineProbe: () => ({ current: currentHeadingPos(), last: outlineActivePos }),
   debugQuoteBackspace: () => quoteBackspace(view.state, view.dispatch),
   debugArrows: (k) => tableArrows(view, { key: k }),
   debugExit: (d) => exitTable(view, d),
