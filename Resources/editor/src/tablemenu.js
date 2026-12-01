@@ -82,6 +82,61 @@ function resyncAligns(view) {
   view.dispatch(state.tr.setNodeMarkup(found.start - 1, null, { ...found.node.attrs, aligns }));
 }
 
+
+/* ---------- 整行 / 整列的移动 ----------
+   GFM 表格没有「行身份」，移动就是把节点重新排一遍：重建 table 节点后整体替换。
+   第一行是表头（分隔行的对齐信息挂在 table.attrs.aligns 上），不参与移动。 */
+function moveRow(view, dir) {
+  const c = currentCell(view);
+  if (!c) return;
+  const { found, rect } = c;
+  const table = found.node;
+  const from = rect.top;
+  const to = from + dir;
+  if (from <= 0 || to <= 0 || to >= table.childCount) return;   // 表头不动、越界不动
+
+  const rows = [];
+  table.forEach((r) => rows.push(r));
+  const [moved] = rows.splice(from, 1);
+  rows.splice(to, 0, moved);
+
+  const next = table.type.create(table.attrs, rows);
+  view.dispatch(view.state.tr.replaceWith(found.start, found.start + table.nodeSize, next));
+  view.focus();
+}
+
+function moveColumn(view, dir) {
+  const c = currentCell(view);
+  if (!c) return;
+  const { found, rect } = c;
+  const table = found.node;
+  const width = c.map.width;
+  const from = rect.left;
+  const to = from + dir;
+  if (to < 0 || to >= width) return;
+
+  const rebuild = (node) => {
+    const cells = [];
+    node.forEach((cell) => cells.push(cell));
+    const [moved] = cells.splice(from, 1);
+    cells.splice(to, 0, moved);
+    return node.type.create(node.attrs, cells);
+  };
+
+  const rows = [];
+  table.forEach((row) => rows.push(rebuild(row)));
+
+  // 列对齐跟着一起挪，不然颜色/对齐串到隔壁列
+  let aligns = Array.isArray(table.attrs.aligns) ? [...table.attrs.aligns] : [];
+  while (aligns.length < width) aligns.push(null);
+  const [colAlign] = aligns.splice(from, 1);
+  aligns.splice(to, 0, colAlign);
+
+  const next = table.type.create({ ...table.attrs, aligns }, rows);
+  view.dispatch(view.state.tr.replaceWith(found.start, found.start + table.nodeSize, next));
+  view.focus();
+}
+
 export function buildTableMenu(view, closeAll, place) {
   const box = document.createElement('div');
   box.className = 'cm';
@@ -110,6 +165,19 @@ export function buildTableMenu(view, closeAll, place) {
     mkBtn('删表', '删除整个表格', run(deleteTable)),
   );
   box.appendChild(row2);
+
+  const row3 = document.createElement('div');
+  row3.className = 'cm-row';
+  const inFirstRow = currentCell(view)?.rect.top === 0;
+  const canMoveRow = !inFirstRow;
+  row3.append(
+    mkBtn('行↑', '把这一行往上挪', () => { closeAll(); moveRow(view, -1); }),
+    mkBtn('行↓', '把这一行往下挪', () => { closeAll(); moveRow(view, 1); }),
+    mkBtn('列←', '把这一列往左挪', () => { closeAll(); moveColumn(view, -1); }),
+    mkBtn('列→', '把这一列往右挪', () => { closeAll(); moveColumn(view, 1); }),
+  );
+  if (!canMoveRow) row3.firstChild.disabled = true;
+  box.appendChild(row3);
 
   const alignRow = document.createElement('div');
   alignRow.className = 'cm-row cm-align-row';

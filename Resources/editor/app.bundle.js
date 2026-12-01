@@ -12934,6 +12934,244 @@
     let { inside, pos } = mousePos;
     return inside >= 0 && cellAround(view2.state.doc.resolve(inside)) || cellAround(view2.state.doc.resolve(pos));
   }
+  function updateColumnsOnResize(node, colgroup, table2, defaultCellMinWidth, overrideCol, overrideValue) {
+    let totalWidth = 0;
+    let fixedWidth = true;
+    let nextDOM = colgroup.firstChild;
+    const row = node.firstChild;
+    if (!row) return;
+    for (let i = 0, col = 0; i < row.childCount; i++) {
+      const { colspan, colwidth } = row.child(i).attrs;
+      for (let j = 0; j < colspan; j++, col++) {
+        const hasWidth = overrideCol == col ? overrideValue : colwidth && colwidth[j];
+        const cssWidth = hasWidth ? hasWidth + "px" : "";
+        totalWidth += hasWidth || defaultCellMinWidth;
+        if (!hasWidth) fixedWidth = false;
+        if (!nextDOM) {
+          const col$1 = document.createElement("col");
+          col$1.style.width = cssWidth;
+          colgroup.appendChild(col$1);
+        } else {
+          if (nextDOM.style.width != cssWidth) nextDOM.style.width = cssWidth;
+          nextDOM = nextDOM.nextSibling;
+        }
+      }
+    }
+    while (nextDOM) {
+      var _nextDOM$parentNode;
+      const after = nextDOM.nextSibling;
+      (_nextDOM$parentNode = nextDOM.parentNode) === null || _nextDOM$parentNode === void 0 || _nextDOM$parentNode.removeChild(nextDOM);
+      nextDOM = after;
+    }
+    if (fixedWidth) {
+      table2.style.width = totalWidth + "px";
+      table2.style.minWidth = "";
+    } else {
+      table2.style.width = "";
+      table2.style.minWidth = totalWidth + "px";
+    }
+  }
+  function columnResizing({ handleWidth = 5, cellMinWidth = 25, defaultCellMinWidth = 100, View = TableView, lastColumnResizable = true } = {}) {
+    const plugin = new Plugin({
+      key: columnResizingPluginKey,
+      state: {
+        init(_, state) {
+          var _plugin$spec;
+          const nodeViews = (_plugin$spec = plugin.spec) === null || _plugin$spec === void 0 || (_plugin$spec = _plugin$spec.props) === null || _plugin$spec === void 0 ? void 0 : _plugin$spec.nodeViews;
+          const tableName = tableNodeTypes(state.schema).table.name;
+          if (View && nodeViews) nodeViews[tableName] = (node, view2) => {
+            return new View(node, defaultCellMinWidth, view2);
+          };
+          return new ResizeState(-1, false);
+        },
+        apply(tr, prev) {
+          return prev.apply(tr);
+        }
+      },
+      props: {
+        attributes: (state) => {
+          const pluginState = columnResizingPluginKey.getState(state);
+          return pluginState && pluginState.activeHandle > -1 ? { class: "resize-cursor" } : {};
+        },
+        handleDOMEvents: {
+          mousemove: (view2, event) => {
+            handleMouseMove(view2, event, handleWidth, lastColumnResizable);
+          },
+          mouseleave: (view2) => {
+            handleMouseLeave(view2);
+          },
+          mousedown: (view2, event) => {
+            handleMouseDown(view2, event, cellMinWidth, defaultCellMinWidth);
+          }
+        },
+        decorations: (state) => {
+          const pluginState = columnResizingPluginKey.getState(state);
+          if (pluginState && pluginState.activeHandle > -1) return handleDecorations(state, pluginState.activeHandle);
+        },
+        nodeViews: {}
+      }
+    });
+    return plugin;
+  }
+  function handleMouseMove(view2, event, handleWidth, lastColumnResizable) {
+    if (!view2.editable) return;
+    const pluginState = columnResizingPluginKey.getState(view2.state);
+    if (!pluginState) return;
+    if (!pluginState.dragging) {
+      const target = domCellAround(event.target);
+      let cell = -1;
+      if (target) {
+        const { left, right } = target.getBoundingClientRect();
+        if (event.clientX - left <= handleWidth) cell = edgeCell(view2, event, "left", handleWidth);
+        else if (right - event.clientX <= handleWidth) cell = edgeCell(view2, event, "right", handleWidth);
+      }
+      if (cell != pluginState.activeHandle) {
+        if (!lastColumnResizable && cell !== -1) {
+          const $cell = view2.state.doc.resolve(cell);
+          const table2 = $cell.node(-1);
+          const map3 = TableMap.get(table2);
+          const tableStart = $cell.start(-1);
+          if (map3.colCount($cell.pos - tableStart) + $cell.nodeAfter.attrs.colspan - 1 == map3.width - 1) return;
+        }
+        updateHandle(view2, cell);
+      }
+    }
+  }
+  function handleMouseLeave(view2) {
+    if (!view2.editable) return;
+    const pluginState = columnResizingPluginKey.getState(view2.state);
+    if (pluginState && pluginState.activeHandle > -1 && !pluginState.dragging) updateHandle(view2, -1);
+  }
+  function handleMouseDown(view2, event, cellMinWidth, defaultCellMinWidth) {
+    var _view$dom$ownerDocume;
+    if (!view2.editable) return false;
+    const win = (_view$dom$ownerDocume = view2.dom.ownerDocument.defaultView) !== null && _view$dom$ownerDocume !== void 0 ? _view$dom$ownerDocume : window;
+    const pluginState = columnResizingPluginKey.getState(view2.state);
+    if (!pluginState || pluginState.activeHandle == -1 || pluginState.dragging) return false;
+    const cell = view2.state.doc.nodeAt(pluginState.activeHandle);
+    const width = currentColWidth(view2, pluginState.activeHandle, cell.attrs);
+    view2.dispatch(view2.state.tr.setMeta(columnResizingPluginKey, { setDragging: {
+      startX: event.clientX,
+      startWidth: width
+    } }));
+    function finish(event$1) {
+      win.removeEventListener("mouseup", finish);
+      win.removeEventListener("mousemove", move);
+      const pluginState$1 = columnResizingPluginKey.getState(view2.state);
+      if (pluginState$1 === null || pluginState$1 === void 0 ? void 0 : pluginState$1.dragging) {
+        updateColumnWidth(view2, pluginState$1.activeHandle, draggedWidth(pluginState$1.dragging, event$1, cellMinWidth));
+        view2.dispatch(view2.state.tr.setMeta(columnResizingPluginKey, { setDragging: null }));
+      }
+    }
+    function move(event$1) {
+      if (!event$1.which) return finish(event$1);
+      const pluginState$1 = columnResizingPluginKey.getState(view2.state);
+      if (!pluginState$1) return;
+      if (pluginState$1.dragging) {
+        const dragged = draggedWidth(pluginState$1.dragging, event$1, cellMinWidth);
+        displayColumnWidth(view2, pluginState$1.activeHandle, dragged, defaultCellMinWidth);
+      }
+    }
+    displayColumnWidth(view2, pluginState.activeHandle, width, defaultCellMinWidth);
+    win.addEventListener("mouseup", finish);
+    win.addEventListener("mousemove", move);
+    event.preventDefault();
+    return true;
+  }
+  function currentColWidth(view2, cellPos, { colspan, colwidth }) {
+    const width = colwidth && colwidth[colwidth.length - 1];
+    if (width) return width;
+    const dom = view2.domAtPos(cellPos);
+    let domWidth = dom.node.childNodes[dom.offset].offsetWidth, parts = colspan;
+    if (colwidth) {
+      for (let i = 0; i < colspan; i++) if (colwidth[i]) {
+        domWidth -= colwidth[i];
+        parts--;
+      }
+    }
+    return domWidth / parts;
+  }
+  function domCellAround(target) {
+    while (target && target.nodeName != "TD" && target.nodeName != "TH") target = target.classList && target.classList.contains("ProseMirror") ? null : target.parentNode;
+    return target;
+  }
+  function edgeCell(view2, event, side, handleWidth) {
+    const offset = side == "right" ? -handleWidth : handleWidth;
+    const found2 = view2.posAtCoords({
+      left: event.clientX + offset,
+      top: event.clientY
+    });
+    if (!found2) return -1;
+    const { pos } = found2;
+    const $cell = cellAround(view2.state.doc.resolve(pos));
+    if (!$cell) return -1;
+    if (side == "right") return $cell.pos;
+    const map3 = TableMap.get($cell.node(-1)), start = $cell.start(-1);
+    const index = map3.map.indexOf($cell.pos - start);
+    return index % map3.width == 0 ? -1 : start + map3.map[index - 1];
+  }
+  function draggedWidth(dragging, event, resizeMinWidth) {
+    const offset = event.clientX - dragging.startX;
+    return Math.max(resizeMinWidth, dragging.startWidth + offset);
+  }
+  function updateHandle(view2, value) {
+    view2.dispatch(view2.state.tr.setMeta(columnResizingPluginKey, { setHandle: value }));
+  }
+  function updateColumnWidth(view2, cell, width) {
+    const $cell = view2.state.doc.resolve(cell);
+    const table2 = $cell.node(-1), map3 = TableMap.get(table2), start = $cell.start(-1);
+    const col = map3.colCount($cell.pos - start) + $cell.nodeAfter.attrs.colspan - 1;
+    const tr = view2.state.tr;
+    for (let row = 0; row < map3.height; row++) {
+      const mapIndex = row * map3.width + col;
+      if (row && map3.map[mapIndex] == map3.map[mapIndex - map3.width]) continue;
+      const pos = map3.map[mapIndex];
+      const attrs2 = table2.nodeAt(pos).attrs;
+      const index = attrs2.colspan == 1 ? 0 : col - map3.colCount(pos);
+      if (attrs2.colwidth && attrs2.colwidth[index] == width) continue;
+      const colwidth = attrs2.colwidth ? attrs2.colwidth.slice() : zeroes(attrs2.colspan);
+      colwidth[index] = width;
+      tr.setNodeMarkup(start + pos, null, {
+        ...attrs2,
+        colwidth
+      });
+    }
+    if (tr.docChanged) view2.dispatch(tr);
+  }
+  function displayColumnWidth(view2, cell, width, defaultCellMinWidth) {
+    const $cell = view2.state.doc.resolve(cell);
+    const table2 = $cell.node(-1), start = $cell.start(-1);
+    const col = TableMap.get(table2).colCount($cell.pos - start) + $cell.nodeAfter.attrs.colspan - 1;
+    let dom = view2.domAtPos($cell.start(-1)).node;
+    while (dom && dom.nodeName != "TABLE") dom = dom.parentNode;
+    if (!dom) return;
+    updateColumnsOnResize(table2, dom.firstChild, dom, defaultCellMinWidth, col, width);
+  }
+  function zeroes(n) {
+    return Array(n).fill(0);
+  }
+  function handleDecorations(state, cell) {
+    const decorations = [];
+    const $cell = state.doc.resolve(cell);
+    const table2 = $cell.node(-1);
+    if (!table2) return DecorationSet.empty;
+    const map3 = TableMap.get(table2);
+    const start = $cell.start(-1);
+    const col = map3.colCount($cell.pos - start) + $cell.nodeAfter.attrs.colspan - 1;
+    for (let row = 0; row < map3.height; row++) {
+      const index = col + row * map3.width;
+      if ((col == map3.width - 1 || map3.map[index] != map3.map[index + 1]) && (row == 0 || map3.map[index] != map3.map[index - map3.width])) {
+        var _columnResizingPlugin;
+        const cellPos = map3.map[index];
+        const pos = start + cellPos + table2.nodeAt(cellPos).nodeSize - 1;
+        const dom = document.createElement("div");
+        dom.className = "column-resize-handle";
+        if ((_columnResizingPlugin = columnResizingPluginKey.getState(state)) === null || _columnResizingPlugin === void 0 ? void 0 : _columnResizingPlugin.dragging) decorations.push(Decoration.node(start + cellPos, start + cellPos + table2.nodeAt(cellPos).nodeSize, { class: "column-resize-dragging" }));
+        decorations.push(Decoration.widget(pos, dom));
+      }
+    }
+    return DecorationSet.create(state.doc, decorations);
+  }
   function tableEditing({ allowTableNodeSelection = false } = {}) {
     return new Plugin({
       key: tableEditingKey,
@@ -12964,7 +13202,7 @@
       }
     });
   }
-  var readFromCache, addToCache, TableMap, tableEditingKey, CellSelection, CellBookmark, fixTablesKey, toggleHeaderRow, toggleHeaderColumn, toggleHeaderCell, handleKeyDown, columnResizingPluginKey;
+  var readFromCache, addToCache, TableMap, tableEditingKey, CellSelection, CellBookmark, fixTablesKey, toggleHeaderRow, toggleHeaderColumn, toggleHeaderCell, handleKeyDown, TableView, columnResizingPluginKey, ResizeState;
   var init_dist7 = __esm({
     "node_modules/prosemirror-tables/dist/index.js"() {
       init_dist4();
@@ -13268,7 +13506,47 @@
         Delete: deleteCellSelection,
         "Mod-Delete": deleteCellSelection
       });
+      TableView = class {
+        constructor(node, defaultCellMinWidth) {
+          this.node = node;
+          this.defaultCellMinWidth = defaultCellMinWidth;
+          this.dom = document.createElement("div");
+          this.dom.className = "tableWrapper";
+          this.table = this.dom.appendChild(document.createElement("table"));
+          this.table.style.setProperty("--default-cell-min-width", `${defaultCellMinWidth}px`);
+          this.colgroup = this.table.appendChild(document.createElement("colgroup"));
+          updateColumnsOnResize(node, this.colgroup, this.table, defaultCellMinWidth);
+          this.contentDOM = this.table.appendChild(document.createElement("tbody"));
+        }
+        update(node) {
+          if (node.type != this.node.type) return false;
+          this.node = node;
+          updateColumnsOnResize(node, this.colgroup, this.table, this.defaultCellMinWidth);
+          return true;
+        }
+        ignoreMutation(record) {
+          return record.type == "attributes" && (record.target == this.table || this.colgroup.contains(record.target));
+        }
+      };
       columnResizingPluginKey = new PluginKey("tableColumnResizing");
+      ResizeState = class ResizeState2 {
+        constructor(activeHandle, dragging) {
+          this.activeHandle = activeHandle;
+          this.dragging = dragging;
+        }
+        apply(tr) {
+          const state = this;
+          const action = tr.getMeta(columnResizingPluginKey);
+          if (action && action.setHandle != null) return new ResizeState2(action.setHandle, false);
+          if (action && action.setDragging !== void 0) return new ResizeState2(state.activeHandle, action.setDragging);
+          if (state.activeHandle > -1 && tr.docChanged) {
+            let handle = tr.mapping.map(state.activeHandle, -1);
+            if (!pointsAtCell(tr.doc.resolve(handle))) handle = -1;
+            return new ResizeState2(handle, state.dragging);
+          }
+          return state;
+        }
+      };
     }
   });
 
@@ -22329,6 +22607,48 @@
     if (JSON.stringify(aligns) === JSON.stringify(cur)) return;
     view2.dispatch(state.tr.setNodeMarkup(found2.start - 1, null, { ...found2.node.attrs, aligns }));
   }
+  function moveRow(view2, dir) {
+    const c = currentCell(view2);
+    if (!c) return;
+    const { found: found2, rect } = c;
+    const table2 = found2.node;
+    const from2 = rect.top;
+    const to = from2 + dir;
+    if (from2 <= 0 || to <= 0 || to >= table2.childCount) return;
+    const rows2 = [];
+    table2.forEach((r) => rows2.push(r));
+    const [moved] = rows2.splice(from2, 1);
+    rows2.splice(to, 0, moved);
+    const next = table2.type.create(table2.attrs, rows2);
+    view2.dispatch(view2.state.tr.replaceWith(found2.start, found2.start + table2.nodeSize, next));
+    view2.focus();
+  }
+  function moveColumn(view2, dir) {
+    const c = currentCell(view2);
+    if (!c) return;
+    const { found: found2, rect } = c;
+    const table2 = found2.node;
+    const width = c.map.width;
+    const from2 = rect.left;
+    const to = from2 + dir;
+    if (to < 0 || to >= width) return;
+    const rebuild = (node) => {
+      const cells = [];
+      node.forEach((cell) => cells.push(cell));
+      const [moved] = cells.splice(from2, 1);
+      cells.splice(to, 0, moved);
+      return node.type.create(node.attrs, cells);
+    };
+    const rows2 = [];
+    table2.forEach((row) => rows2.push(rebuild(row)));
+    let aligns = Array.isArray(table2.attrs.aligns) ? [...table2.attrs.aligns] : [];
+    while (aligns.length < width) aligns.push(null);
+    const [colAlign] = aligns.splice(from2, 1);
+    aligns.splice(to, 0, colAlign);
+    const next = table2.type.create({ ...table2.attrs, aligns }, rows2);
+    view2.dispatch(view2.state.tr.replaceWith(found2.start, found2.start + table2.nodeSize, next));
+    view2.focus();
+  }
   function buildTableMenu(view2, closeAll, place2) {
     const box = document.createElement("div");
     box.className = "cm";
@@ -22358,6 +22678,30 @@
       mkBtn("\u5220\u8868", "\u5220\u9664\u6574\u4E2A\u8868\u683C", run2(deleteTable))
     );
     box.appendChild(row2);
+    const row3 = document.createElement("div");
+    row3.className = "cm-row";
+    const inFirstRow = currentCell(view2)?.rect.top === 0;
+    const canMoveRow = !inFirstRow;
+    row3.append(
+      mkBtn("\u884C\u2191", "\u628A\u8FD9\u4E00\u884C\u5F80\u4E0A\u632A", () => {
+        closeAll();
+        moveRow(view2, -1);
+      }),
+      mkBtn("\u884C\u2193", "\u628A\u8FD9\u4E00\u884C\u5F80\u4E0B\u632A", () => {
+        closeAll();
+        moveRow(view2, 1);
+      }),
+      mkBtn("\u5217\u2190", "\u628A\u8FD9\u4E00\u5217\u5F80\u5DE6\u632A", () => {
+        closeAll();
+        moveColumn(view2, -1);
+      }),
+      mkBtn("\u5217\u2192", "\u628A\u8FD9\u4E00\u5217\u5F80\u53F3\u632A", () => {
+        closeAll();
+        moveColumn(view2, 1);
+      })
+    );
+    if (!canMoveRow) row3.firstChild.disabled = true;
+    box.appendChild(row3);
     const alignRow = document.createElement("div");
     alignRow.className = "cm-row cm-align-row";
     const label = document.createElement("span");
@@ -23794,6 +24138,7 @@
       markSrcPlugin(),
       findDecoPlugin,
       tableArrowsPlugin,
+      columnResizing({ handleWidth: 6, cellMinWidth: 56 }),
       tableEditing()
     ];
   }

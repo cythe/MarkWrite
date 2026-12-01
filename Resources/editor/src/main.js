@@ -9,7 +9,7 @@
 import { EditorState, Plugin, TextSelection, AllSelection, NodeSelection, Selection as PMSelection } from 'prosemirror-state';
 import { Slice, Fragment } from 'prosemirror-model';
 import { Decoration, DecorationSet } from 'prosemirror-view';
-import { tableEditing, goToNextCell, isInTable, findTable, TableMap, addRowAfter, addColumnAfter, deleteTable } from 'prosemirror-tables';
+import { tableEditing, columnResizing, goToNextCell, isInTable, findTable, TableMap, addRowAfter, addColumnAfter, deleteTable } from 'prosemirror-tables';
 import { EditorView } from 'prosemirror-view';
 import { keymap } from 'prosemirror-keymap';
 import {
@@ -394,7 +394,7 @@ function buildPlugins() {
   // installWikiAutocomplete 必须在最前面：候选面板打开时 Enter/Tab 要先被它吃掉，
   // 排在 keymap 后面的话回车会先被"拆块"处理，双链插不进去
   return [multiCursorPlugin(), installWikiAutocomplete(), rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge, markSrcPlugin(), findDecoPlugin,
-    tableArrowsPlugin, tableEditing()];
+    tableArrowsPlugin, columnResizing({ handleWidth: 6, cellMinWidth: 56 }), tableEditing()];
 }
 
 /* ---------------- [[双链]] ----------------

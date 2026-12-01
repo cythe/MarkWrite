@@ -803,6 +803,23 @@ html[data-theme="night"] { color-scheme: dark; }
 
 .wiki-prev-body.muted { color: var(--fg-muted); }
 
+
+/* 表格列宽拖拽（prosemirror-tables 的 columnResizing） */
+.pm-doc td, .pm-doc th { position: relative; }
+
+.pm-doc .column-resize-handle {
+  position: absolute;
+  right: -2px;
+  top: 0;
+  bottom: -2px;
+  width: 4px;
+  background: var(--accent);
+  pointer-events: none;
+  opacity: .85;
+}
+
+.pm-doc.resize-cursor { cursor: col-resize; }
+
 /* ---------- 分屏 ---------- */
 body.split #page {
   max-width: none;
