@@ -199,6 +199,13 @@ public partial class MainWindow
                 return;
             }
 
+            void SyncDeleteBtn()
+            {
+                var picked = checks.Count(c => c.Info.Orphan && c.Box.IsChecked == true);
+                deleteBtn.Content = picked > 0 ? "删除无引用的 " + picked + " 张" : "删除无引用的";
+                deleteBtn.IsEnabled = picked > 0;
+            }
+
             foreach (var it in items)
             {
                 var row = new Grid { Margin = new Thickness(10, 5, 10, 5) };
@@ -207,9 +214,17 @@ public partial class MainWindow
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-                var cb = new CheckBox { IsChecked = !it.Compressed && !it.Orphan, IsEnabled = !it.Orphan, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+                // 无引用的也能勾：默认全勾，「删除无引用的」只删勾上的，留一张当备份也做得到
+                var cb = new CheckBox
+                {
+                    IsChecked = it.Orphan || !it.Compressed,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 8, 0),
+                };
                 row.Children.Add(cb);
                 checks.Add((cb, it));
+                cb.Checked += (_, _) => SyncDeleteBtn();
+                cb.Unchecked += (_, _) => SyncDeleteBtn();
 
                 var name = new StackPanel();
                 var title = new TextBlock
@@ -232,6 +247,7 @@ public partial class MainWindow
 
                 listHost.Children.Add(row);
             }
+            SyncDeleteBtn();
         }
 
         Rebuild();
@@ -281,7 +297,7 @@ public partial class MainWindow
 
         deleteBtn.Click += (_, _) =>
         {
-            var orphans = checks.Where(c => c.Info.Orphan).Select(c => c.Info.Path).ToList();
+            var orphans = checks.Where(c => c.Info.Orphan && c.Box.IsChecked == true).Select(c => c.Info.Path).ToList();
             if (orphans.Count == 0) return;
             var pick = AskDialog("删除无引用的图片",
                 "这 " + orphans.Count + " 张图片没有任何笔记引用（" + FmtSize(orphans.Sum(p => new FileInfo(p).Length)) + "）：" + Environment.NewLine + Environment.NewLine +
