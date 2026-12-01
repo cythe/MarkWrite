@@ -111,6 +111,7 @@ public partial class MainWindow : Window
 
         // 首次运行的图片位置选择：等编辑器就绪、启动文档也加载完再弹，别把它挡在门外
         if (!_settings.FirstRunDone) _ = ShowFirstRunAfterReadyAsync();
+
     }
 
     /// <summary>首次运行的图片位置选择：等页面 ready（启动文档加载完）再弹模态框</summary>
@@ -2979,8 +2980,19 @@ public partial class MainWindow : Window
         try
         {
             var body = await GetRenderedHtmlAsync();
+
+            // 大于 2MB 的图片先问一句要不要压缩（压缩只影响导出的 HTML，不动磁盘原图）
+            var imgPaths = System.Text.RegularExpressions.Regex
+                .Matches(body, @"mw-img://local/([^""'\s>]+)")
+                .Select(m => Uri.UnescapeDataString(m.Groups[1].Value))
+                .Where(File.Exists)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var overrides = await AskCompressLargeImagesAsync(imgPaths);
+            if (overrides == null) { Toast("已取消导出"); return; }
+
             var html = Exporter.BuildHtmlDocument(body, _settings.Theme, _settings.FontSize, _settings.PageWidth, EditorDir,
-                dlg.FileName);
+                dlg.FileName, overrides);
             await File.WriteAllTextAsync(dlg.FileName, html, new UTF8Encoding(false));
             Toast("已导出 " + Path.GetFileName(dlg.FileName));
         }

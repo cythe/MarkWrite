@@ -10,7 +10,7 @@ namespace MarkWrite.Services;
 public static class Exporter
 {
     public static string BuildHtmlDocument(string bodyHtml, string theme, double fontSize, int pageWidth, string editorDir,
-        string? destHtmlPath = null)
+        string? destHtmlPath = null, IReadOnlyDictionary<string, string>? imageOverrides = null)
     {
         var body0 = bodyHtml ?? "";
         var hasMath = body0.Contains("class=\"katex", StringComparison.Ordinal);
@@ -47,6 +47,9 @@ img { max-width: 100%; }
         body = Regex.Replace(body, @"mw-img://local/([^""'\s>]+)", m =>
         {
             var abs = Uri.UnescapeDataString(m.Groups[1].Value);
+            // 用户在大图压缩对话框里确认过的图，直接用压好的 data URI
+            if (imageOverrides != null && imageOverrides.TryGetValue(abs, out var pre))
+                return pre;
             return DataUri(abs) ?? ToFileUri(abs);
         });
         // 去掉残留的编辑态标记
