@@ -2738,6 +2738,7 @@ public partial class MainWindow : Window
             Cmd("file.reload"),
             Cmd("file.history"),
             Cmd("file.trash"),
+            Cmd("file.images"),
             Cmd("file.todo"),
             Cmd("file.openExternal"),
             new Separator(),
