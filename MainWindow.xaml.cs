@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -191,23 +192,24 @@ public partial class MainWindow : Window
         Toast($"已恢复 {candidates.Count} 个未保存的文档");
     }
 
-    /// <summary>恢复确认框（自绘，跟主题一致）</summary>
+    /// <summary>恢复确认框（自绘，跟主题一致）：左边选文档，右边看「未保存版本 vs 磁盘」的逐行对比</summary>
     private bool ShowRecoveryDialog(List<RecoveryEntry> entries)
     {
         var panelBrush = (Brush)FindResource("PanelBg");
         var lineBrush = (Brush)FindResource("Line");
         var fgBrush = (Brush)FindResource("Fg");
         var mutedBrush = (Brush)FindResource("FgMuted");
+        var subBrush = (Brush)FindResource("SubBg");
 
         var win = new Window
         {
             Title = "恢复未保存的文档",
             Owner = this,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Width = 560,
-            Height = 420,
-            MinWidth = 400,
-            MinHeight = 260,
+            Width = 940,
+            Height = 620,
+            MinWidth = 680,
+            MinHeight = 420,
             ShowInTaskbar = false,
             WindowStyle = WindowStyle.None,
             ResizeMode = ResizeMode.CanResize,
@@ -229,6 +231,7 @@ public partial class MainWindow : Window
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
+        // ---- 标题栏 ----
         var header = new Grid();
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -257,25 +260,34 @@ public partial class MainWindow : Window
         Grid.SetRow(header, 0);
         root.Children.Add(header);
 
-        var hint = new TextBlock
+        // ---- 主体：左列表 + 右 diff ----
+        var body = new Grid { Margin = new Thickness(14, 0, 14, 10) };
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(250) });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var left = new StackPanel();
+        left.Children.Add(new TextBlock
         {
-            Text = "上次退出时这些文档还有未保存的修改。恢复后会作为「未保存」的标签打开，不会动磁盘上的文件。",
+            Text = "这些文档有未保存的修改",
             Foreground = mutedBrush,
             FontSize = 11.5,
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(14, 2, 14, 8),
-        };
+            Margin = new Thickness(0, 0, 0, 6),
+        });
 
+        var ordered = entries.OrderByDescending(x => x.SavedAt).ToList();
         var list = new ListBox
         {
-            Margin = new Thickness(14, 0, 14, 10),
-            Style = (Style)FindResource("PickerList"),   // 它是 ListBox 样式，兼带条目模板
+            Style = (Style)FindResource("PickerList"),
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            BorderBrush = lineBrush,
+            BorderThickness = new Thickness(1),
+            Background = subBrush,
         };
         // PickerList 自带的 ItemTemplate 是 {Binding}，会把我们塞进去的 StackPanel 显示成
         // "System.Windows.Controls.StackPanel" —— 清掉本地覆盖，让条目内容原样显示
         list.ItemTemplate = null;
-        foreach (var e in entries.OrderByDescending(x => x.SavedAt))
+        foreach (var e in ordered)
         {
             var row = new StackPanel { Margin = new Thickness(2, 3, 2, 3) };
             row.Children.Add(new TextBlock
@@ -295,23 +307,152 @@ public partial class MainWindow : Window
             });
             list.Items.Add(row);
         }
+        left.Children.Add(list);
+        Grid.SetColumn(left, 0);
+        body.Children.Add(left);
 
-        var body = new Grid();
-        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        Grid.SetRow(hint, 0);
-        body.Children.Add(hint);
-        Grid.SetRow(list, 1);
-        body.Children.Add(list);
+        // 右侧对比区
+        var right = new Grid();
+        right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        right.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+        var diffHead = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+        diffHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        diffHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var diffTitle = new TextBlock
+        {
+            Text = "选择左边的一项，这里显示它和磁盘文件的差异",
+            Foreground = mutedBrush,
+            FontSize = 11.5,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        var diffSummary = new TextBlock
+        {
+            FontSize = 11.5,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 0, 0),
+        };
+        Grid.SetColumn(diffSummary, 1);
+        diffHead.Children.Add(diffTitle);
+        diffHead.Children.Add(diffSummary);
+        Grid.SetRow(diffHead, 0);
+        right.Children.Add(diffHead);
+
+        var diffScroll = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            BorderBrush = lineBrush,
+            BorderThickness = new Thickness(1),
+            Background = subBrush,
+            Padding = new Thickness(0),
+        };
+        var diffHost = new StackPanel { Margin = new Thickness(0, 4, 0, 8) };
+        diffScroll.Content = diffHost;
+        Grid.SetRow(diffScroll, 1);
+        right.Children.Add(diffScroll);
+
+        Grid.SetColumn(right, 2);
+        body.Children.Add(right);
         Grid.SetRow(body, 1);
         root.Children.Add(body);
 
-        var footer = new StackPanel
+        var mono = new FontFamily("Cascadia Mono, Consolas, Microsoft YaHei UI");
+        var addBrush = new SolidColorBrush(Color.FromRgb(0x2E, 0xA0, 0x43));
+        var delBrush = new SolidColorBrush(Color.FromRgb(0xD9, 0x53, 0x4F));
+        var addBg = new SolidColorBrush(Color.FromArgb(0x22, 0x2E, 0xA0, 0x43));
+        var delBg = new SolidColorBrush(Color.FromArgb(0x22, 0xD9, 0x53, 0x4F));
+        addBrush.Freeze(); delBrush.Freeze(); addBg.Freeze(); delBg.Freeze();
+
+        void RenderDiff(RecoveryEntry? e)
         {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0, 0, 14, 12),
-        };
+            diffHost.Children.Clear();
+            if (e == null) return;
+
+            var disk = "";
+            var hasFile = !string.IsNullOrEmpty(e.FilePath) && File.Exists(e.FilePath!);
+            if (hasFile)
+            {
+                try { disk = File.ReadAllText(e.FilePath!, Encoding.UTF8); }
+                catch { hasFile = false; }
+            }
+
+            diffTitle.Text = hasFile
+                ? Path.GetFileName(e.FilePath!) + "  ·  红 = 磁盘上的，绿 = 未保存的"
+                : "（还没保存成文件，整篇都是未保存内容）";
+
+            var lines = LineDiff.Compute(disk, e.Content);
+            // 末尾那个空行是换行符造成的，别让它占一行
+            if (lines.Count > 1 && lines[^1].Kind == DiffKind.Same && lines[^1].Text.Length == 0)
+                lines.RemoveAt(lines.Count - 1);
+
+            var sum = LineDiff.Summary(lines);
+            diffSummary.Text = "+" + sum.Added + " 行   −" + sum.Removed + " 行";
+            diffSummary.Foreground = sum.Added == 0 && sum.Removed == 0 ? mutedBrush : fgBrush;
+
+            const int MaxRender = 1200;
+            var shown = 0;
+            foreach (var l in lines)
+            {
+                if (shown++ >= MaxRender)
+                {
+                    diffHost.Children.Add(new TextBlock
+                    {
+                        Text = "…… 还有 " + (lines.Count - MaxRender) + " 行未展开（恢复之后在编辑器里看）",
+                        Foreground = mutedBrush,
+                        FontSize = 11.5,
+                        FontFamily = mono,
+                        Margin = new Thickness(10, 4, 0, 0),
+                    });
+                    break;
+                }
+
+                var lineText = new TextBlock
+                {
+                    FontFamily = mono,
+                    FontSize = 12,
+                    TextWrapping = TextWrapping.NoWrap,
+                    Padding = new Thickness(6, 0, 6, 0),
+                };
+                var prefix = l.Kind == DiffKind.Add ? "+ " : (l.Kind == DiffKind.Remove ? "− " : "  ");
+                lineText.Inlines.Add(new Run(prefix)
+                {
+                    Foreground = l.Kind == DiffKind.Add ? addBrush : (l.Kind == DiffKind.Remove ? delBrush : mutedBrush),
+                });
+                var no = l.Kind == DiffKind.Remove ? l.OldNo : l.NewNo;
+                lineText.Inlines.Add(new Run(no.ToString().PadLeft(4) + " ")
+                {
+                    Foreground = mutedBrush,
+                    FontSize = 11,
+                });
+                lineText.Inlines.Add(new Run(l.Text)
+                {
+                    Foreground = l.Kind == DiffKind.Add ? addBrush : (l.Kind == DiffKind.Remove ? delBrush : fgBrush),
+                });
+                if (l.Kind == DiffKind.Add) lineText.Background = addBg;
+                else if (l.Kind == DiffKind.Remove) lineText.Background = delBg;
+                diffHost.Children.Add(lineText);
+            }
+        }
+
+        list.SelectionChanged += (_, _) =>
+            RenderDiff(list.SelectedIndex >= 0 && list.SelectedIndex < ordered.Count ? ordered[list.SelectedIndex] : null);
+        if (ordered.Count > 0) list.SelectedIndex = 0;
+
+        // ---- 底栏 ----
+        var footer = new Grid { Margin = new Thickness(14, 0, 14, 12) };
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        footer.Children.Add(new TextBlock
+        {
+            Text = "恢复 = 作为「未保存」标签打开，不动磁盘文件；丢弃 = 清空这些快照。",
+            Foreground = mutedBrush,
+            FontSize = 11.5,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+        });
+        var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         var tabStyle = (Style)FindResource("SideTab");
         var discard = new Button
         {
@@ -319,7 +460,7 @@ public partial class MainWindow : Window
             Width = 76,
             Height = 28,
             IsCancel = true,
-            Margin = new Thickness(0, 0, 8, 0),
+            Margin = new Thickness(8, 0, 0, 0),
             Style = tabStyle,
         };
         var restore = new Button
@@ -328,12 +469,15 @@ public partial class MainWindow : Window
             Width = 76,
             Height = 28,
             IsDefault = true,
+            Margin = new Thickness(8, 0, 0, 0),
             Style = tabStyle,
             Foreground = (Brush)FindResource("Accent"),
             FontWeight = FontWeights.SemiBold,
         };
-        footer.Children.Add(discard);
-        footer.Children.Add(restore);
+        btns.Children.Add(discard);
+        btns.Children.Add(restore);
+        Grid.SetColumn(btns, 1);
+        footer.Children.Add(btns);
         Grid.SetRow(footer, 2);
         root.Children.Add(footer);
 
