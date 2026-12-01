@@ -705,7 +705,12 @@ html[data-theme="night"] { color-scheme: dark; }
   cursor: default;
 }
 
-.cm-btn.cm-danger {
+/* 危险动作：只包住文字，不铺满整行 */
+.cm-row > .cm-btn.cm-danger {
+  flex: 0 0 auto;
+  align-self: center;
+  min-width: 0;
+  padding: 3px 10px;
   color: #d9534f;
   font-weight: 500;
   background: transparent;
