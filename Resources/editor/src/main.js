@@ -2014,7 +2014,7 @@ window.addEventListener('blur', () => {
 installContextMenu(view, { confirm: askConfirm });
 blankClickToCaret();
 
-/* 点到某块（大纲跳转）时，把它放到视口中间偏上一点。
+/* 点到某块（大纲跳转）时，把它放到视口 25% 处（略高于 1/4，读起来不头重脚轻）。
    首节 / 末尾节天然会被浏览器夹到顶端 / 底端 —— 那正是应有的表现，不用特判。 */
 function scrollBlockToMiddle(pos, ratio) {
   const size = view.state.doc.content.size;
@@ -2024,7 +2024,7 @@ function scrollBlockToMiddle(pos, ratio) {
   if (!c) return;
   const h = Math.max(0, c.bottom - c.top);
   const vh = window.innerHeight || document.documentElement.clientHeight || 0;
-  const desiredTop = vh * (ratio == null ? 0.42 : ratio) - h / 2;
+  const desiredTop = vh * (ratio == null ? 0.25 : ratio) - h / 2;
   const delta = c.top - desiredTop;
   if (Math.abs(delta) < 2) return;
   try {

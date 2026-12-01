@@ -25685,7 +25685,7 @@
     if (!c) return;
     const h = Math.max(0, c.bottom - c.top);
     const vh = window.innerHeight || document.documentElement.clientHeight || 0;
-    const desiredTop = vh * (ratio == null ? 0.42 : ratio) - h / 2;
+    const desiredTop = vh * (ratio == null ? 0.25 : ratio) - h / 2;
     const delta = c.top - desiredTop;
     if (Math.abs(delta) < 2) return;
     try {
