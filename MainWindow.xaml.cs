@@ -3005,8 +3005,19 @@ public partial class MainWindow : Window
         try
         {
             Send(new { cmd = "printMode", on = true });
-            await Task.Delay(150);
-            var ok = await Web.CoreWebView2.PrintToPdfAsync(dlg.FileName, null);
+            await Task.Delay(250);                 // 等页面把编辑态样式摘掉再打印
+
+            // 打印设置：留出页边距、打印背景色（代码块/引用底色和主题才会跟屏幕一致）
+            var ps = Web.CoreWebView2.Environment.CreatePrintSettings();
+            ps.MarginTop = 0.6;      // 单位：英寸，约 15mm
+            ps.MarginBottom = 0.55;
+            ps.MarginLeft = 0.5;
+            ps.MarginRight = 0.5;
+            ps.ShouldPrintBackgrounds = true;
+            ps.ShouldPrintHeaderAndFooter = false;   // 页眉页脚交给 CSS 的 @page，系统那套字太丑
+            ps.ScaleFactor = 1.0;
+
+            var ok = await Web.CoreWebView2.PrintToPdfAsync(dlg.FileName, ps);
             Send(new { cmd = "printMode", on = false });
             Toast(ok ? "已导出 " + Path.GetFileName(dlg.FileName) : "PDF 导出失败");
         }
@@ -3030,7 +3041,8 @@ public partial class MainWindow : Window
         try
         {
             var md = await GetContentAsync();
-            DocxExporter.Export(md, dlg.FileName);
+            var baseDir = _current?.FilePath != null ? Path.GetDirectoryName(_current.FilePath) : _folderRoot;
+            DocxExporter.Export(md, dlg.FileName, baseDir);
             Toast("已导出 " + Path.GetFileName(dlg.FileName));
         }
         catch (Exception ex)

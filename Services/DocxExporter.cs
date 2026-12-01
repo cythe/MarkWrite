@@ -18,17 +18,44 @@ public static class DocxExporter
         public List<string> Lines = new();
         public int Level;
         public List<string[]> Rows = new();
+        public string ImagePath = "";
+        public string ImageAlt = "";
     }
 
-    public static void Export(string markdown, string outputPath)
+    public static void Export(string markdown, string outputPath, string? baseDir = null)
     {
         var blocks = Parse(markdown ?? "");
+
+        // 图片：先把要嵌的图片读进来（本地路径 → media 文件名 + rId）
+        var media = new List<(string Name, byte[] Bytes, string Ext)>();
+        var rels = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var ridToName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var b in blocks)
+        {
+            if (b.Type != "img") continue;
+            var path = ResolveImage(b.ImagePath, baseDir);
+            if (path == null) continue;
+            if (rels.ContainsKey(path)) continue;
+            try
+            {
+                var ext = Path.GetExtension(path).ToLowerInvariant();
+                if (ext is not (".png" or ".jpg" or ".jpeg" or ".gif")) continue;   // Word 只认这几种
+                var bytes = File.ReadAllBytes(path);
+                if (bytes.Length > 20 * 1024 * 1024) continue;
+                var name = "image" + (media.Count + 1) + (ext == ".jpeg" ? ".jpg" : ext);
+                media.Add((name, bytes, ext));
+                rels[path] = "rId" + (media.Count + 1);      // rId1 留给 styles
+                ridToName[rels[path]] = name;
+            }
+            catch { }
+        }
+
         var body = new StringBuilder();
-        foreach (var b in blocks) body.Append(RenderBlock(b));
+        foreach (var b in blocks) body.Append(RenderBlock(b, rels, baseDir));
 
         var doc = $"""
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
 <w:body>
 {body}
 <w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="851" w:footer="992" w:gutter="0"/></w:sectPr>
@@ -44,6 +71,10 @@ public static class DocxExporter
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
 <Default Extension="xml" ContentType="application/xml"/>
+<Default Extension="png" ContentType="image/png"/>
+<Default Extension="jpg" ContentType="image/jpeg"/>
+<Default Extension="jpeg" ContentType="image/jpeg"/>
+<Default Extension="gif" ContentType="image/gif"/>
 <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
 <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
 <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
@@ -58,12 +89,27 @@ public static class DocxExporter
 </Relationships>
 """);
 
-        Add(zip, "word/_rels/document.xml.rels", """
+        var relsXml = new StringBuilder();
+        relsXml.Append("""
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
 <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
-</Relationships>
 """);
+        foreach (var kv in rels)
+        {
+            var fname = ridToName.TryGetValue(kv.Value, out var fn) ? fn : "";
+            relsXml.Append($"<Relationship Id=\"{kv.Value}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/{fname}\"/>")
+                    .Append(Environment.NewLine);
+        }
+        relsXml.Append("</Relationships>");
+        Add(zip, "word/_rels/document.xml.rels", relsXml.ToString());
+
+        foreach (var m in media)
+        {
+            var entry = zip.CreateEntry("word/media/" + m.Name, CompressionLevel.NoCompression);
+            using var ms = entry.Open();
+            ms.Write(m.Bytes, 0, m.Bytes.Length);
+        }
 
         Add(zip, "word/document.xml", doc);
         Add(zip, "word/styles.xml", Styles());
@@ -185,6 +231,15 @@ public static class DocxExporter
                 continue;
             }
 
+            // 独立成行的图片
+            var im = Regex.Match(line, @"^\s{0,3}!\[([^\]]*)\]\(([^)\s]+)(?:\s+""[^""]*"")?\)\s*$");
+            if (im.Success)
+            {
+                result.Add(new Block { Type = "img", ImageAlt = im.Groups[1].Value, ImagePath = im.Groups[2].Value });
+                i++;
+                continue;
+            }
+
             // 标题
             var hm = Regex.Match(line, @"^\s{0,3}(#{1,6})\s+(.*)$");
             if (hm.Success)
@@ -247,10 +302,28 @@ public static class DocxExporter
 
     /* ---------------- 渲染 ---------------- */
 
-    private static string RenderBlock(Block b)
+    private static string RenderBlock(Block b, Dictionary<string, string> rels, string? baseDir)
     {
         switch (b.Type)
         {
+            case "img":
+            {
+                var path = ResolveImage(b.ImagePath, baseDir);
+                if (path == null || !rels.TryGetValue(path, out var rid))
+                    return Para(Inline("[" + (string.IsNullOrEmpty(b.ImageAlt) ? "图片" : b.ImageAlt) + "]"), "");
+                var (px, py) = ImageSize(path);
+                // 96dpi → EMU；宽度超过版心（约 6.7 英寸）就等比缩
+                const double EmuPerPx = 9525.0;
+                const double MaxEmu = 6_100_000.0;
+                var cx = px * EmuPerPx;
+                var cy = py * EmuPerPx;
+                if (cx > MaxEmu) { cy = cy * MaxEmu / cx; cx = MaxEmu; }
+                var id = Math.Abs(path.GetHashCode() % 100000) + 1;
+                return $"""
+<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="80" w:after="160"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{(long)cx}" cy="{(long)cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="{id}" name="Picture {id}" descr="{Esc(b.ImageAlt)}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="{id}" name="{Esc(Path.GetFileName(path))}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{(long)cx}" cy="{(long)cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>
+""";
+            }
+
             case "h":
                 return Para(Inline(b.Text), $"<w:pStyle w:val=\"Heading{b.Level}\"/>");
 
@@ -336,6 +409,57 @@ public static class DocxExporter
     }
 
     private static string StripMarks(string s) => Regex.Replace(Regex.Replace(s, @"[*_`~=]", ""), @"\[([^\]]*)\]\([^)]*\)", "$1");
+
+    /// <summary>把 markdown 里的图片路径解析成磁盘绝对路径（相对路径按文档所在目录算）</summary>
+    private static string? ResolveImage(string src, string? baseDir)
+    {
+        if (string.IsNullOrWhiteSpace(src)) return null;
+        try
+        {
+            if (Uri.IsWellFormedUriString(src, UriKind.Absolute) &&
+                (src.StartsWith("http", StringComparison.OrdinalIgnoreCase) || src.StartsWith("data:", StringComparison.OrdinalIgnoreCase)))
+                return null;                                  // 网络图不嵌（离线导出拿不到）
+            var p = src.Replace("mw-img://local/", "").Replace("%20", " ");
+            p = Uri.UnescapeDataString(p);
+            if (!Path.IsPathRooted(p))
+            {
+                if (string.IsNullOrEmpty(baseDir)) return null;
+                p = Path.Combine(baseDir!, p.Replace('/', Path.DirectorySeparatorChar));
+            }
+            p = Path.GetFullPath(p);
+            return File.Exists(p) ? p : null;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>读图片像素尺寸：PNG / JPEG / GIF 头里就有</summary>
+    private static (double W, double H) ImageSize(string path)
+    {
+        try
+        {
+            var b = File.ReadAllBytes(path);
+            if (b.Length > 24 && b[0] == 0x89 && b[1] == 0x50)          // PNG
+                return ((b[16] << 24) | (b[17] << 16) | (b[18] << 8) | b[19],
+                        (b[20] << 24) | (b[21] << 16) | (b[22] << 8) | b[23]);
+            if (b.Length > 10 && b[0] == 'G' && b[1] == 'I' && b[2] == 'F')   // GIF
+                return (b[6] | (b[7] << 8), b[8] | (b[9] << 8));
+            if (b.Length > 4 && b[0] == 0xFF && b[1] == 0xD8)           // JPEG：扫 SOF
+            {
+                var i = 2;
+                while (i + 9 < b.Length)
+                {
+                    if (b[i] != 0xFF) { i++; continue; }
+                    var marker = b[i + 1];
+                    var len = (b[i + 2] << 8) | b[i + 3];
+                    if (marker is >= 0xC0 and <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC)
+                        return ((b[i + 7] << 8) | b[i + 8], (b[i + 5] << 8) | b[i + 6]);
+                    i += 2 + len;
+                }
+            }
+        }
+        catch { }
+        return (480, 320);
+    }
 
     private static string Para(string runs, string pPr)
     {

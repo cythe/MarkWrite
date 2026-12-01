@@ -15,7 +15,6 @@ public static class Exporter
         var body0 = bodyHtml ?? "";
         var hasMath = body0.Contains("class=\"katex", StringComparison.Ordinal);
         var hasCode = body0.Contains("hljs", StringComparison.Ordinal);
-        var assetRoot = destHtmlPath == null ? null : AssetDir(destHtmlPath);
 
         var css = new StringBuilder();
         css.AppendLine(ReadText(Path.Combine(editorDir, "editor.css")));
@@ -24,23 +23,9 @@ public static class Exporter
             css.AppendLine(ReadText(Path.Combine(editorDir, "vendor",
                 string.Equals(theme, "night", StringComparison.OrdinalIgnoreCase) ? "hljs-dark.css" : "hljs-light.css")));
 
-        // KaTeX 字体：能导出到文件夹时把字体一起搬过去用相对路径（换机器/换盘也能看），
-        // 否则退回本地绝对 URI。文档里没有公式就整段跳过，不把 1MB 字体拷出去。
-        if (!hasMath) { /* 没公式：不引 katex 样式，也就没有字体路径要改 */ }
-        else if (assetRoot != null && hasMath)
-        {
-            var fontsSrc = Path.Combine(editorDir, "vendor", "katex", "fonts");
-            var fontsDst = Path.Combine(assetRoot!, "katex", "fonts");
-            CopyDir(fontsSrc, fontsDst);
-            var rel = Uri.EscapeDataString(Path.GetFileName(assetRoot!)) + "/katex/fonts/";
-            css = new StringBuilder(css.ToString().Replace("url(fonts/", "url(" + rel));
-        }
-        else
-        {
-            // KaTeX 字体路径改成本地绝对 URI（导出的 HTML 用 file:// 打开时仍能显示公式）
-            var fontDir = new Uri(Path.Combine(editorDir, "vendor", "katex", "fonts")).AbsoluteUri.TrimEnd('/') + "/";
-            css = new StringBuilder(css.ToString().Replace("url(fonts/", "url(" + fontDir));
-        }
+        // 公式字体：只留 woff2 一条并内联成 data URI（woff/ttf 那两条删掉，否则体积翻三倍）
+        if (hasMath)
+            css = new StringBuilder(InlineKatexFonts(css.ToString(), Path.Combine(editorDir, "vendor", "katex", "fonts")));
 
         // 导出视图用静态排版，去掉编辑器里的滚动容器与源码态样式
         css.AppendLine(@"
@@ -49,20 +34,20 @@ html, body { overflow: auto !important; height: auto !important; }
 #page { padding: 48px 0 80px 0 !important; margin: 0 auto !important; }
 #editor { min-height: 0 !important; }
 .blk { cursor: default; }
-.findbar, .dropmask { display: none !important; }
-@page { margin: 18mm 16mm; }
+.findbar, .dropmask, .wiki-pop, .cm { display: none !important; }
+@page { margin: 16mm 14mm; }
+/* 分页：代码块、表格、图片、引用整块不劈开；标题别落在页底 */
+pre, table, blockquote, figure, .md-image { break-inside: avoid; page-break-inside: avoid; }
+h1, h2, h3, h4 { break-after: avoid; page-break-after: avoid; }
+img { max-width: 100%; }
 ");
 
-        var body = bodyHtml ?? "";
-        // 编辑器内部图片用 mw-img 协议。导出到文件时把图片复制到 <名字>_files/ 并改相对路径，
-        // 这样整个文件夹拷给别人也能看（以前写的是 file:/// 绝对路径，换机器就裂）
-        var imgNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var body = body0;
+        // 图片转 data URI：导出的 HTML 拷到任何机器都能看，不依赖旁边的文件夹
         body = Regex.Replace(body, @"mw-img://local/([^""'\s>]+)", m =>
         {
             var abs = Uri.UnescapeDataString(m.Groups[1].Value);
-            if (assetRoot == null || !File.Exists(abs)) return ToFileUri(abs);
-            var rel = CopyImage(abs, assetRoot, imgNames);
-            return rel ?? ToFileUri(abs);
+            return DataUri(abs) ?? ToFileUri(abs);
         });
         // 去掉残留的编辑态标记
         body = body.Replace(" data-state=\"source\"", " data-state=\"rendered\"")
@@ -89,56 +74,48 @@ html, body { overflow: auto !important; height: auto !important; }
         return head;
     }
 
-    private static string AssetDir(string htmlPath)
+    /// <summary>把 KaTeX 的 @font-face 只留 woff2 一条，并内联成 data URI</summary>
+    private static string InlineKatexFonts(string css, string fontsDir)
     {
-        try
+        // src:url(fonts/X.woff2) format("woff2"),url(fonts/X.woff) format("woff"),url(fonts/X.ttf) format("truetype")
+        var pattern = new Regex(
+            @"url\(fonts/(?<f>[^)]+?\.woff2)\)\s*format\([""']woff2[""']\)" +
+            @"(\s*,\s*url\(fonts/[^)]+?\)\s*format\([""'](?:woff|truetype)[""']\))+",
+            RegexOptions.IgnoreCase);
+
+        return pattern.Replace(css, m =>
         {
-            var dir = Path.GetDirectoryName(Path.GetFullPath(htmlPath)) ?? ".";
-            var name = Path.GetFileNameWithoutExtension(htmlPath) + "_files";
-            var full = Path.Combine(dir, name);
-            Directory.CreateDirectory(full);
-            return full;
-        }
-        catch { return null!; }
+            var file = m.Groups["f"].Value;
+            var uri = DataUri(Path.Combine(fontsDir, file), "font/woff2");
+            return uri == null ? m.Value : "url(" + uri + ") format(\"woff2\")";
+        });
     }
 
-    private static string? CopyImage(string srcPath, string assetRoot, Dictionary<string, string> seen)
+    private static string? DataUri(string path, string? mime = null)
     {
         try
         {
-            if (seen.TryGetValue(srcPath, out var cached)) return cached;
-            var name = Path.GetFileName(srcPath);
-            if (string.IsNullOrWhiteSpace(name)) name = "image";
-            var target = Path.Combine(assetRoot, name);
-            var n = 2;
-            while (File.Exists(target) && !string.Equals(Path.GetFullPath(target), Path.GetFullPath(srcPath), StringComparison.OrdinalIgnoreCase))
-            {
-                var stem = Path.GetFileNameWithoutExtension(name);
-                var ext = Path.GetExtension(name);
-                target = Path.Combine(assetRoot, stem + "-" + (n++) + ext);
-            }
-            if (!File.Exists(target)) File.Copy(srcPath, target, true);
-            var rel = Uri.EscapeDataString(Path.GetFileName(assetRoot)) + "/" + Uri.EscapeDataString(Path.GetFileName(target));
-            seen[srcPath] = rel;
-            return rel;
+            if (!File.Exists(path)) return null;
+            var bytes = File.ReadAllBytes(path);
+            // 单张图超过 12MB 就不内联了（base64 还要再涨 33%）
+            if (bytes.Length > 12 * 1024 * 1024) return null;
+            mime ??= MimeOf(path);
+            return "data:" + mime + ";base64," + Convert.ToBase64String(bytes);
         }
         catch { return null; }
     }
 
-    private static void CopyDir(string src, string dst)
+    private static string MimeOf(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
-        try
-        {
-            if (!Directory.Exists(src)) return;
-            Directory.CreateDirectory(dst);
-            foreach (var f in Directory.EnumerateFiles(src))
-            {
-                var t = Path.Combine(dst, Path.GetFileName(f));
-                if (!File.Exists(t)) File.Copy(f, t);
-            }
-        }
-        catch { }
-    }
+        ".png" => "image/png",
+        ".jpg" or ".jpeg" => "image/jpeg",
+        ".gif" => "image/gif",
+        ".webp" => "image/webp",
+        ".bmp" => "image/bmp",
+        ".svg" => "image/svg+xml",
+        ".ico" => "image/x-icon",
+        _ => "application/octet-stream",
+    };
 
     private static string ToFileUri(string path)
     {
