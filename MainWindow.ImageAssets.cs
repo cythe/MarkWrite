@@ -7,13 +7,17 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using MarkWrite.Services;
 
 namespace MarkWrite;
 
 public partial class MainWindow
 {
-    /// <summary>整理图片：列表 + 压缩选中 + 删除无引用。压缩生成 &lt;名字&gt;-min.&lt;ext&gt;。</summary>
+    /// <summary>
+    /// 整理图片：左边列表，右边「压缩设置」面板（预览 + 画质 + 宽高 + 锁比例）。
+    /// 压缩生成 &lt;名字&gt;-min.&lt;ext&gt;，写完把所有引用改过去。
+    /// </summary>
     private async Task<bool> ShowImageAssetsAsync()
     {
         if (_current == null) { Toast("没有打开的文档"); return false; }
@@ -29,16 +33,19 @@ public partial class MainWindow
         var fgBrush = (Brush)FindResource("Fg");
         var mutedBrush = (Brush)FindResource("FgMuted");
         var subBrush = (Brush)FindResource("SubBg");
+        var accentBrush = (Brush)FindResource("Accent");
+        var tabStyle = (Style)FindResource("SideTab");
+        var flatStyle = (Style)FindResource("FlatBtn");
 
         var win = new Window
         {
             Title = "整理图片",
             Owner = this,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Width = 880,
-            Height = 600,
-            MinWidth = 640,
-            MinHeight = 420,
+            Width = 1060,
+            Height = 660,
+            MinWidth = 820,
+            MinHeight = 480,
             ShowInTaskbar = false,
             WindowStyle = WindowStyle.None,
             ResizeMode = ResizeMode.CanResize,
@@ -61,6 +68,7 @@ public partial class MainWindow
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
+        /* ---------- 标题栏 ---------- */
         var header = new Grid();
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -78,7 +86,7 @@ public partial class MainWindow
             Width = 38,
             Height = 28,
             Margin = new Thickness(0, 0, 8, 0),
-            Style = (Style)FindResource("FlatBtn"),
+            Style = flatStyle,
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Right,
         };
@@ -88,6 +96,7 @@ public partial class MainWindow
         Grid.SetRow(header, 0);
         root.Children.Add(header);
 
+        /* ---------- 概况一行 ---------- */
         var infoText = new TextBlock
         {
             Foreground = mutedBrush,
@@ -98,6 +107,11 @@ public partial class MainWindow
         Grid.SetRow(infoText, 1);
         root.Children.Add(infoText);
 
+        /* ---------- 主体：左列表 / 右设置 ---------- */
+        var main = new Grid { Margin = new Thickness(14, 0, 14, 10) };
+        main.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        main.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(372) });
+
         var listHost = new StackPanel();
         var scroll = new ScrollViewer
         {
@@ -105,90 +119,148 @@ public partial class MainWindow
             BorderBrush = lineBrush,
             BorderThickness = new Thickness(1),
             Background = subBrush,
-            Margin = new Thickness(14, 0, 14, 10),
             Content = listHost,
+            Margin = new Thickness(0, 0, 10, 0),
         };
-        Grid.SetRow(scroll, 2);
-        root.Children.Add(scroll);
+        Grid.SetColumn(scroll, 0);
+        main.Children.Add(scroll);
 
-        var footer = new StackPanel { Margin = new Thickness(14, 0, 14, 12) };
-
-        // ---- 压缩参数：画质 + 长边 ----
-        var optRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
-        var segStyle = (Style)FindResource("SideTab");
-        Brush AccentBrush() => (Brush)FindResource("Accent");
-
-        var qualityBtns = new List<(Button Btn, int Quality)>();
-        var edgeBtns = new List<(Button Btn, int Edge)>();
-
-        void PaintSegments()
+        // ---- 右侧面板 ----
+        var side = new StackPanel();
+        var previewBorder = new Border
         {
-            foreach (var (b, q) in qualityBtns)
-            {
-                var on = _settings.ImageQuality == q;
-                b.Foreground = on ? AccentBrush() : mutedBrush;
-                b.FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
-                b.Opacity = on ? 1 : 0.85;
-            }
-            foreach (var (b, e) in edgeBtns)
-            {
-                var on = _settings.ImageMaxEdge == e;
-                b.Foreground = on ? AccentBrush() : mutedBrush;
-                b.FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
-                b.Opacity = on ? 1 : 0.85;
-            }
-        }
-
-        Button Seg(string text, Action onClick)
+            Height = 190,
+            Background = subBrush,
+            BorderBrush = lineBrush,
+            BorderThickness = new Thickness(1),
+            Margin = new Thickness(0, 0, 0, 8),
+            ClipToBounds = true,
+        };
+        var previewGrid = new Grid();
+        var previewImg = new Image { Stretch = Stretch.Uniform, Margin = new Thickness(6) };
+        var previewHint = new TextBlock
         {
-            var b = new Button
-            {
-                Content = text,
-                Height = 24,
-                Padding = new Thickness(8, 0, 8, 0),
-                Margin = new Thickness(0, 0, 2, 0),
-                Style = segStyle,
-                FontSize = 11.5,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            b.Click += (_, _) => { onClick(); PaintSegments(); _settings.Save(); };
-            return b;
-        }
-
-        optRow.Children.Add(new TextBlock
-        {
-            Text = "画质",
+            Text = "选一张图片看效果",
             Foreground = mutedBrush,
             FontSize = 11.5,
+            HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 6, 0),
-        });
-        foreach (var (label, q) in new[] { ("标准 82", 82), ("高 92", 92), ("更小 72", 72) })
-        {
-            var btn = Seg(label, () => _settings.ImageQuality = q);
-            qualityBtns.Add((btn, q));
-            optRow.Children.Add(btn);
-        }
-        optRow.Children.Add(new TextBlock
-        {
-            Text = "   长边",
-            Foreground = mutedBrush,
-            FontSize = 11.5,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 6, 0),
-        });
-        foreach (var (label, e) in new[] { ("不缩放", 0), ("1600", 1600), ("2200", 2200), ("3000", 3000) })
-        {
-            var btn = Seg(label, () => _settings.ImageMaxEdge = e);
-            edgeBtns.Add((btn, e));
-            optRow.Children.Add(btn);
-        }
-        PaintSegments();
-        footer.Children.Add(optRow);
+        };
+        previewGrid.Children.Add(previewImg);
+        previewGrid.Children.Add(previewHint);
+        previewBorder.Child = previewGrid;
+        side.Children.Add(previewBorder);
 
-        var barRow = new Grid();
-        barRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        barRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var origLine = new TextBlock { Foreground = mutedBrush, FontSize = 11.5, Margin = new Thickness(0, 0, 0, 2) };
+        var newLine = new TextBlock { Foreground = accentBrush, FontSize = 11.5, Margin = new Thickness(0, 0, 0, 10) };
+        side.Children.Add(origLine);
+        side.Children.Add(newLine);
+
+        // 画质
+        var qRow = new Grid { Margin = new Thickness(0, 0, 0, 4) };
+        qRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        qRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        qRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46) });
+        qRow.Children.Add(new TextBlock { Text = "画质", FontSize = 11.5, Foreground = mutedBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+        var qSlider = new Slider
+        {
+            Minimum = 40,
+            Maximum = 95,
+            Value = Math.Clamp(_settings.ImageQuality, 40, 95),
+            TickFrequency = 5,
+            IsSnapToTickEnabled = true,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(qSlider, 1);
+        qRow.Children.Add(qSlider);
+        var qValue = new TextBlock
+        {
+            Text = ((int)qSlider.Value).ToString(),
+            FontSize = 11.5,
+            Foreground = fgBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+        Grid.SetColumn(qValue, 2);
+        qRow.Children.Add(qValue);
+        side.Children.Add(qRow);
+
+        var qHint = new TextBlock
+        {
+            Text = "PNG（带透明通道）不吃画质，只按尺寸压",
+            FontSize = 10.5,
+            Foreground = mutedBrush,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 10),
+            Visibility = Visibility.Collapsed,
+        };
+        side.Children.Add(qHint);
+
+        // 尺寸：宽 × 高 + 锁定比例
+        var sizeRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
+        sizeRow.Children.Add(new TextBlock { Text = "宽", FontSize = 11.5, Foreground = mutedBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
+        var wBox = new TextBox { Width = 62, Height = 24, FontSize = 11.5, VerticalContentAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center };
+        sizeRow.Children.Add(wBox);
+        sizeRow.Children.Add(new TextBlock { Text = "×", FontSize = 11.5, Foreground = mutedBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 6, 0) });
+        var hBox = new TextBox { Width = 62, Height = 24, FontSize = 11.5, VerticalContentAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center };
+        sizeRow.Children.Add(hBox);
+        var lockBtn = new System.Windows.Controls.Primitives.ToggleButton
+        {
+            Content = "🔗",
+            IsChecked = true,
+            Height = 24,
+            Width = 30,
+            Margin = new Thickness(8, 0, 0, 0),
+            ToolTip = "锁定比例：改一边另一边跟着算（和图片软件里的锁一样）",
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        sizeRow.Children.Add(lockBtn);
+        side.Children.Add(sizeRow);
+
+        var sizeHint = new TextBlock
+        {
+            Text = "锁定比例时改任意一边，另一边按原图比例算；解锁后可填不同宽高（不等比拉伸）。",
+            FontSize = 10.5,
+            Foreground = mutedBrush,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 10),
+        };
+        side.Children.Add(sizeHint);
+
+        var applyRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 0) };
+        var compressOne = new Button
+        {
+            Content = "压缩这张", Height = 28, Padding = new Thickness(12, 0, 12, 0), Style = tabStyle,
+            Foreground = accentBrush, FontWeight = FontWeights.SemiBold,
+        };
+        var compressMany = new Button
+        {
+            Content = "应用到选中的", Height = 28, Padding = new Thickness(12, 0, 12, 0),
+            Margin = new Thickness(8, 0, 0, 0), Style = tabStyle, Foreground = mutedBrush,
+        };
+        applyRow.Children.Add(compressOne);
+        applyRow.Children.Add(compressMany);
+        side.Children.Add(applyRow);
+
+        var sideHost = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = side,
+            BorderBrush = lineBrush,
+            BorderThickness = new Thickness(1),
+            Background = panelBrush,
+            Padding = new Thickness(12),
+        };
+        Grid.SetColumn(sideHost, 1);
+        main.Children.Add(sideHost);
+
+        Grid.SetRow(main, 2);
+        root.Children.Add(main);
+
+        /* ---------- 底部 ---------- */
+        var footer = new Grid { Margin = new Thickness(14, 0, 14, 12) };
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var bar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left };
         var keepOriginal = new CheckBox
         {
@@ -198,35 +270,29 @@ public partial class MainWindow
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 12, 0),
         };
-        bar.Children.Add(keepOriginal);
-
-        // 删掉的图都在系统回收站里，给个直达入口比写一行提示有用
         var recycleBtn = new Button
         {
             Content = "打开回收站",
             Height = 24,
             Padding = new Thickness(8, 0, 8, 0),
-            Style = (Style)FindResource("FlatBtn"),
+            Style = flatStyle,
             Foreground = mutedBrush,
             FontSize = 11.5,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(4, 0, 0, 0),
         };
         recycleBtn.Click += (_, _) => ShellRecycle.OpenRecycleBin();
+        bar.Children.Add(keepOriginal);
         bar.Children.Add(recycleBtn);
-        barRow.Children.Add(bar);
+        footer.Children.Add(bar);
 
         var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        var tabStyle = (Style)FindResource("SideTab");
-        var compressBtn = new Button { Content = "压缩选中的", Height = 28, Padding = new Thickness(12, 0, 12, 0), Style = tabStyle };
-        var deleteBtn = new Button { Content = "删除无引用的", Height = 28, Padding = new Thickness(12, 0, 12, 0), Margin = new Thickness(8, 0, 0, 0), Style = tabStyle };
-        var done = new Button { Content = "完成", Width = 76, Height = 28, Margin = new Thickness(8, 0, 0, 0), IsDefault = true, Style = tabStyle, Foreground = (Brush)FindResource("Accent"), FontWeight = FontWeights.SemiBold };
-        btns.Children.Add(compressBtn);
+        var deleteBtn = new Button { Content = "删除无引用的", Height = 28, Padding = new Thickness(12, 0, 12, 0), Style = tabStyle };
+        var done = new Button { Content = "完成", Width = 76, Height = 28, Margin = new Thickness(8, 0, 0, 0), IsDefault = true, Style = tabStyle, Foreground = accentBrush, FontWeight = FontWeights.SemiBold };
         btns.Children.Add(deleteBtn);
         btns.Children.Add(done);
         Grid.SetColumn(btns, 1);
-        barRow.Children.Add(btns);
-        footer.Children.Add(barRow);
+        footer.Children.Add(btns);
         Grid.SetRow(footer, 3);
         root.Children.Add(footer);
 
@@ -238,71 +304,86 @@ public partial class MainWindow
             Child = root,
         };
 
-        var checks = new List<(CheckBox Box, AssetInfo Info)>();
+        /* ================= 状态 ================= */
+        var rows = new List<(Border El, CheckBox Box, AssetInfo Info)>();
         var scan = default(ImageAssets.ScanResult);
+        AssetInfo? selected = null;
+        var previewGen = 0;
+        var suppressSync = false;
+
+        var lockAspect = _settings.ImageLockAspect;
+        qSlider.Value = Math.Clamp(_settings.ImageQuality, 40, 95);
+        qValue.Text = ((int)qSlider.Value).ToString();
+        lockBtn.IsChecked = lockAspect;
+
+        bool TryNum(TextBox box, out int value) => int.TryParse(box.Text.Trim(), out value) && value > 0;
+
+        void SyncSizeFrom(int srcW, int srcH, bool widthChanged)
+        {
+            if (lockAspect && srcW > 0 && srcH > 0)
+            {
+                suppressSync = true;
+                try
+                {
+                    if (widthChanged && TryNum(wBox, out var w))
+                        hBox.Text = Math.Max(1, (int)Math.Round((double)w * srcH / srcW)).ToString();
+                    else if (!widthChanged && TryNum(hBox, out var h))
+                        wBox.Text = Math.Max(1, (int)Math.Round((double)h * srcW / srcH)).ToString();
+                }
+                finally { suppressSync = false; }
+            }
+        }
 
         void Rebuild()
         {
             listHost.Children.Clear();
-            checks.Clear();
+            rows.Clear();
             scan = ImageAssets.Scan(docPath, _folderRoot, _settings.ImageStoreMode);
             var items = scan.Items;
 
             var orphans = items.Count(i => i.Orphan);
             var totalSize = items.Sum(i => i.Size);
-            var compressed = items.Count(i => i.Compressed);
             infoText.Text =
                 (scan.Shared
                     ? "图片目录 " + Path.GetFileName(scan.AssetDir) + "/（本目录 " + scan.ScannedFiles + " 篇笔记共用）"
                     : "图片目录 " + Path.GetFileName(scan.AssetDir) + "/（只属于这篇）")
                 + "　共 " + items.Count + " 张 · " + FmtSize(totalSize)
-                + (orphans > 0 ? "　无引用 " + orphans + " 张" : "")
-                + (compressed > 0 ? "　已压缩 " + compressed + " 张" : "");
-
-            deleteBtn.Content = orphans > 0 ? "删除无引用的 " + orphans + " 张" : "删除无引用的";
-            deleteBtn.IsEnabled = orphans > 0;
-            compressBtn.IsEnabled = items.Any(i => !i.Compressed && !i.Orphan);
+                + (orphans > 0 ? "　无引用 " + orphans + " 张" : "");
 
             if (items.Count == 0)
             {
                 listHost.Children.Add(new TextBlock
                 {
-                    Text = scan.AssetDir != "" && Directory.Exists(scan.AssetDir) ? "这个图片目录里没有图片" : "这篇笔记还没有图片目录",
+                    Text = Directory.Exists(scan.AssetDir) ? "这个图片目录里没有图片" : "这篇笔记还没有图片目录",
                     Foreground = mutedBrush,
                     FontSize = 12,
                     Margin = new Thickness(12, 14, 12, 14),
                 });
+                SyncDeleteBtn();
                 return;
-            }
-
-            void SyncDeleteBtn()
-            {
-                var picked = checks.Count(c => c.Info.Orphan && c.Box.IsChecked == true);
-                deleteBtn.Content = picked > 0 ? "删除无引用的 " + picked + " 张" : "删除无引用的";
-                deleteBtn.IsEnabled = picked > 0;
             }
 
             foreach (var it in items)
             {
-                var row = new Grid { Margin = new Thickness(10, 5, 10, 5) };
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var row = new Border
+                {
+                    Padding = new Thickness(8, 5, 8, 5),
+                    Background = Brushes.Transparent,
+                    Cursor = Cursors.Hand,
+                };
+                var g = new Grid();
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-                // 无引用的也能勾：默认全勾，「删除无引用的」只删勾上的，留一张当备份也做得到
                 var cb = new CheckBox
                 {
                     IsChecked = it.Orphan || !it.Compressed,
                     VerticalAlignment = VerticalAlignment.Center,
                     Margin = new Thickness(0, 0, 8, 0),
                 };
-                row.Children.Add(cb);
-                checks.Add((cb, it));
-                cb.Checked += (_, _) => SyncDeleteBtn();
-                cb.Unchecked += (_, _) => SyncDeleteBtn();
+                g.Children.Add(cb);
 
-                var name = new StackPanel();
+                var stack = new StackPanel();
                 var title = new TextBlock
                 {
                     Text = Path.GetFileName(it.Path),
@@ -319,46 +400,126 @@ public partial class MainWindow
                     FontSize = 11,
                     Foreground = mutedBrush,
                 };
-                name.Children.Add(title);
-                name.Children.Add(sub);
-                Grid.SetColumn(name, 1);
-                row.Children.Add(name);
+                stack.Children.Add(title);
+                stack.Children.Add(sub);
+                Grid.SetColumn(stack, 1);
+                g.Children.Add(stack);
+                row.Child = g;
+
+                row.MouseLeftButtonDown += (_, e) =>
+                {
+                    selected = it;
+                    foreach (var r in rows) r.El.Background = r.Info == it ? (Brush)FindResource("HoverBg") : Brushes.Transparent;
+                    FillPanel(it);
+                    e.Handled = false;
+                };
+                cb.Checked += (_, _) => SyncDeleteBtn();
+                cb.Unchecked += (_, _) => SyncDeleteBtn();
 
                 listHost.Children.Add(row);
+                rows.Add((row, cb, it));
             }
             SyncDeleteBtn();
         }
 
-        Rebuild();
-
-        closeBtn.Click += (_, _) => win.Close();
-        done.Click += (_, _) => win.Close();
-
-        compressBtn.Click += async (_, _) =>
+        void SyncDeleteBtn()
         {
-            var targets = checks.Where(c => c.Box.IsChecked == true && !c.Info.Compressed && !c.Info.Orphan).Select(c => c.Info).ToList();
-            if (targets.Count == 0) { Toast("没有勾选要压缩的图片"); return; }
+            var picked = rows.Count(r => r.Info.Orphan && r.Box.IsChecked == true);
+            deleteBtn.Content = picked > 0 ? "删除无引用的 " + picked + " 张" : "删除无引用的";
+            deleteBtn.IsEnabled = picked > 0;
+            var batch = rows.Count(r => r.Box.IsChecked == true && !r.Info.Compressed);
+            compressMany.Content = batch > 0 ? "应用到选中的 " + batch + " 张" : "应用到选中的";
+            compressMany.IsEnabled = batch > 0;
+        }
+
+        void FillPanel(AssetInfo it)
+        {
+            previewHint.Visibility = it.Width > 0 ? Visibility.Collapsed : Visibility.Visible;
+            origLine.Text = "原图　" + it.Width + "×" + it.Height + "　" + FmtSize(it.Size) + "　" + Path.GetFileName(it.Path);
+            wBox.Text = it.Width > 0 ? it.Width.ToString() : "";
+            hBox.Text = it.Height > 0 ? it.Height.ToString() : "";
+            qHint.Visibility = Visibility.Collapsed;   // 等预览编出来知道是不是 PNG 再决定
+            SchedulePreview();
+        }
+
+        /* ---- 预览（改参数后 250ms 编一次，只看结果不落盘） ---- */
+        void SchedulePreview()
+        {
+            var it = selected;
+            if (it == null) { previewImg.Source = null; newLine.Text = ""; return; }
+            if (it.Compressed)
+            {
+                previewImg.Source = LoadPreview(it.Path, 520);
+                newLine.Text = "这张已经压缩过（-min）；要重新压就先取消勾选「压缩后保留原图」再处理原图。";
+                return;
+            }
+            var gen = ++previewGen;
+            var w = TryNum(wBox, out var ww) ? ww : 0;
+            var h = TryNum(hBox, out var hh) ? hh : 0;
+            var q = (int)qSlider.Value;
+            var path = it.Path;
+            var origSize = it.Size;
+
+            _ = Task.Delay(250).ContinueWith(_ => Dispatcher.BeginInvoke(new Action(async () =>
+            {
+                if (gen != previewGen) return;
+                newLine.Text = "正在算压缩结果…";
+                var res = await Task.Run(() => ImageAssets.Preview(path, w, h, q));
+                if (gen != previewGen) return;
+                if (res == null) { newLine.Text = "这张图压不动（解码失败？）"; return; }
+                qHint.Visibility = res.Ext == ".png" ? Visibility.Visible : Visibility.Collapsed;
+                var ratio = origSize > 0 ? (double)res.Bytes.Length / origSize : 1;
+                newLine.Text = "压缩后　" + res.Width + "×" + res.Height + "　" + FmtSize(res.Bytes.Length)
+                    + "　（" + (ratio <= 1 ? "省 " + (int)Math.Round((1 - ratio) * 100) + "%" : "反而大 " + (int)Math.Round((ratio - 1) * 100) + "%") + "）";
+                try
+                {
+                    var bmp = new BitmapImage();
+                    bmp.BeginInit();
+                    bmp.StreamSource = new MemoryStream(res.Bytes);
+                    bmp.CacheOption = BitmapCacheOption.OnLoad;
+                    bmp.EndInit();
+                    bmp.Freeze();
+                    previewImg.Source = bmp;
+                }
+                catch { }
+            })));
+        }
+
+        /* ---- 压缩 ---- */
+        async Task CompressAsync(List<AssetInfo> targets, bool batch)
+        {
+            if (targets.Count == 0) return;
             var keep = keepOriginal.IsChecked == true;
-            var quality = _settings.ImageQuality;
-            var edge = _settings.ImageMaxEdge;
-            compressBtn.IsEnabled = false;
-            var savedBefore = targets.Sum(t => t.Size);
-            var savedAfter = 0L;
+            var q = (int)qSlider.Value;
+            var w = TryNum(wBox, out var ww) ? ww : 0;
+            var h = TryNum(hBox, out var hh) ? hh : 0;
+            var batchEdge = Math.Max(w, h);
+            var renames = new List<(string Old, string New)>();
+
+            var before = targets.Sum(t => t.Size);
+            var after = 0L;
+            var done = 0;
+            var skipped = 0;
             var changedFiles = 0;
             var mdFiles = ImageAssets.MarkdownFilesFor(scan.AssetDir, scan.Shared, docPath);
-            var doneCount = 0;
-            var skippedCount = 0;
-            var renames = new List<(string Old, string New)>();
 
             await Task.Run(() =>
             {
                 foreach (var t in targets)
                 {
-                    var (newPath, skipped) = ImageAssets.Compress(t.Path, keep, quality, edge);
-                    if (skipped) { skippedCount++; continue; }
+                    var tw = w;
+                    var th = h;
+                    if (batch && batchEdge > 0 && t.Width > 0 && t.Height > 0)
+                    {
+                        // 批量时按「长边」等比缩，各自保持自己的比例
+                        if (t.Width >= t.Height) { tw = batchEdge; th = Math.Max(1, (int)Math.Round((double)batchEdge * t.Height / t.Width)); }
+                        else { th = batchEdge; tw = Math.Max(1, (int)Math.Round((double)batchEdge * t.Width / t.Height)); }
+                    }
+                    var (newPath, skip) = ImageAssets.Compress(t.Path, keep, q, tw, th);
+                    if (skip) { skipped++; continue; }
                     if (newPath == null) continue;
-                    doneCount++;
-                    try { savedAfter += new FileInfo(newPath).Length; } catch { }
+                    done++;
+                    try { after += new FileInfo(newPath).Length; } catch { }
                     var oldRel = t.Rel.Replace('\\', '/');
                     var newRel = Path.GetRelativePath(Path.GetDirectoryName(docPath!)!, newPath).Replace('\\', '/');
                     changedFiles += ImageAssets.RewriteReferences(mdFiles, oldRel, newRel);
@@ -366,19 +527,71 @@ public partial class MainWindow
                 }
             });
 
-            // 打开着的标签也要跟着改内存里的内容：否则它们下次保存会把磁盘上刚改好的引用覆盖回旧路径
             if (renames.Count > 0) ApplyImageRenamesToTabs(renames);
-
             Rebuild();
-            compressBtn.IsEnabled = true;
-            Toast("压缩 " + doneCount + " 张：省 " + FmtSize(Math.Max(0, savedBefore - savedAfter))
-                  + (skippedCount > 0 ? "；" + skippedCount + " 张已经够小，跳过" : "")
+            if (selected != null)
+            {
+                var still = scan.Items.FirstOrDefault(i => i.Rel == selected!.Rel || i.Path == selected!.Path);
+                if (still != null) FillPanel(still);
+            }
+            Toast("压缩 " + done + " 张：省 " + FmtSize(Math.Max(0, before - after))
+                  + (skipped > 0 ? "；" + skipped + " 张已经够小，跳过" : "")
                   + (changedFiles > 0 ? "，改了 " + changedFiles + " 篇笔记的引用" : ""));
+        }
+
+        /* ================= 事件 ================= */
+        closeBtn.Click += (_, _) => win.Close();
+        done.Click += (_, _) => win.Close();
+
+        qSlider.ValueChanged += (_, _) =>
+        {
+            var quality = (int)qSlider.Value;
+            qValue.Text = quality.ToString();
+            _settings.ImageQuality = quality;
+            _settings.Save();
+            SchedulePreview();
+        };
+
+        lockBtn.Click += (_, _) =>
+        {
+            lockAspect = lockBtn.IsChecked == true;
+            _settings.ImageLockAspect = lockAspect;
+            _settings.Save();
+            if (lockAspect && selected is { Width: > 0, Height: > 0 } s2)
+                SyncSizeFrom(s2.Width, s2.Height, true);
+            SchedulePreview();
+        };
+
+        wBox.TextChanged += (_, _) =>
+        {
+            if (suppressSync) return;
+            if (selected is { Width: > 0, Height: > 0 } s3) SyncSizeFrom(s3.Width, s3.Height, true);
+            SchedulePreview();
+        };
+        hBox.TextChanged += (_, _) =>
+        {
+            if (suppressSync) return;
+            if (selected is { Width: > 0, Height: > 0 } s3) SyncSizeFrom(s3.Width, s3.Height, false);
+            SchedulePreview();
+        };
+
+        compressOne.Click += async (_, _) =>
+        {
+            if (selected == null) { Toast("先在左边选一张图"); return; }
+            if (selected.Compressed) { Toast("这张已经压过了"); return; }
+            await CompressAsync(new List<AssetInfo> { selected }, false);
+        };
+
+        compressMany.Click += async (_, _) =>
+        {
+            var targets = rows.Where(r => r.Box.IsChecked == true && !r.Info.Compressed).Select(r => r.Info).ToList();
+            if (targets.Count == 0) { Toast("没有勾选要压缩的图片"); return; }
+            await CompressAsync(targets, true);
         };
 
         deleteBtn.Click += (_, _) =>
         {
-            var orphans = checks.Where(c => c.Info.Orphan && c.Box.IsChecked == true).Select(c => c.Info.Path).ToList();
+            var orphans = rows.Where(r => r.Info.Orphan && r.Box.IsChecked == true).Select(r => r.Info.Path).ToList();
             if (orphans.Count == 0) return;
             var pick = AskDialog("删除无引用的图片",
                 "这 " + orphans.Count + " 张图片没有任何笔记引用（" + FmtSize(orphans.Sum(p => new FileInfo(p).Length)) + "）：" + Environment.NewLine + Environment.NewLine +
@@ -392,9 +605,35 @@ public partial class MainWindow
             Toast("已删除 " + n + " 张，都在系统回收站里，可以还原");
         };
 
+        Rebuild();
+        var first = scan.Items.FirstOrDefault(i => !i.Compressed) ?? scan.Items.FirstOrDefault();
+        if (first != null)
+        {
+            selected = first;
+            foreach (var r in rows) r.El.Background = r.Info == first ? (Brush)FindResource("HoverBg") : Brushes.Transparent;
+            FillPanel(first);
+        }
+
         win.ShowDialog();
         await Task.CompletedTask;
         return true;
+    }
+
+    /// <summary>读一张图做界面预览（限宽解码，别把 9MB 的原图整个解码进内存）</summary>
+    private static ImageSource? LoadPreview(string path, int decodeWidth)
+    {
+        try
+        {
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.UriSource = new Uri(Path.GetFullPath(path));
+            bmp.DecodePixelWidth = decodeWidth;
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.EndInit();
+            bmp.Freeze();
+            return bmp;
+        }
+        catch { return null; }
     }
 
     /// <summary>

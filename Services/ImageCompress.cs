@@ -75,6 +75,37 @@ public static class ImageCompress
         catch { return null; }
     }
 
+    /// <summary>
+    /// 指定像素尺寸编码一张图（宽高可不等比，就是拉伸；0 表示按原尺寸）。
+    /// 「整理图片」的预览和压缩都走这里 —— 用户在界面上直接填宽高。
+    /// </summary>
+    public static Result? Encode(string path, int targetW, int targetH, int quality = 82)
+    {
+        try
+        {
+            var src = Load(path);
+            if (src == null) return null;
+            var alpha = HasAlpha(src);
+            var ext = alpha ? ".png" : ".jpg";
+            var w = targetW > 0 ? targetW : src.PixelWidth;
+            var h = targetH > 0 ? targetH : src.PixelHeight;
+            if (w < 1 || h < 1) return null;
+
+            BitmapSource bmp = src;
+            if (w != src.PixelWidth || h != src.PixelHeight)
+            {
+                var tb = new TransformedBitmap(src,
+                    new ScaleTransform((double)w / src.PixelWidth, (double)h / src.PixelHeight));
+                tb.Freeze();
+                bmp = tb;
+            }
+
+            var bytes = Encode(bmp, ext, quality);
+            return bytes == null ? null : new Result(bytes, ext, w, h);
+        }
+        catch { return null; }
+    }
+
     private static BitmapSource? Load(string path)
     {
         try

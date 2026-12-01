@@ -107,7 +107,11 @@ public static class ImageAssets
     /// 压缩一张图到 &lt;stem&gt;-min.ext（同名覆盖），keepOriginal=false 时删掉原图。
     /// 返回新的相对路径；失败返回 null。
     /// </summary>
-    public static (string? Path, bool Skipped) Compress(string assetPath, bool keepOriginal, int quality = 82, int maxEdge = 2200)
+    /// <summary>预览：按给定宽高/画质编一遍，只算字节不落盘</summary>
+    public static ImageCompress.Result? Preview(string assetPath, int width, int height, int quality)
+        => ImageCompress.Encode(assetPath, width, height, quality);
+
+    public static (string? Path, bool Skipped) Compress(string assetPath, bool keepOriginal, int quality = 82, int width = 0, int height = 0)
     {
         try
         {
@@ -116,7 +120,7 @@ public static class ImageAssets
             if (stem.EndsWith("-min", StringComparison.OrdinalIgnoreCase)) return (null, false);   // 已经压过
 
             var before = new FileInfo(assetPath).Length;
-            var res = ImageCompress.Compress(assetPath, 1_500_000, quality, maxEdge <= 0 ? int.MaxValue : maxEdge);
+            var res = ImageCompress.Encode(assetPath, width, height, quality);
             if (res == null) return (null, false);
 
             // 小图（图标之类）重新编码反而更大，压了不如不压

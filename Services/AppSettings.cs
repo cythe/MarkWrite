@@ -49,6 +49,9 @@ public class AppSettings
     /// <summary>整理图片时的长边上限；0 = 不缩放，只重编码</summary>
     public int ImageMaxEdge { get; set; } = 2200;
 
+    /// <summary>整理图片的尺寸是否锁定比例（改一边另一边跟着算）</summary>
+    public bool ImageLockAspect { get; set; } = true;
+
     /// <summary>上次退出时开着哪些文件（按标签顺序），启动时恢复</summary>
     public List<string> LastOpenFiles { get; set; } = new();
     /// <summary>上次退出时激活的是第几个标签</summary>

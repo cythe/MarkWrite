@@ -111,6 +111,7 @@ public partial class MainWindow : Window
 
         // 首次运行的图片位置选择：等编辑器就绪、启动文档也加载完再弹，别把它挡在门外
         if (!_settings.FirstRunDone) _ = ShowFirstRunAfterReadyAsync();
+
         if (Environment.GetEnvironmentVariable("MW_TEST_UI") == "images")
             _ = Task.Delay(5000).ContinueWith(_ => Dispatcher.BeginInvoke(new Action(() => _ = ShowImageAssetsAsync())));
 
