@@ -57,7 +57,9 @@ public partial class MainWindow : Window
         StateChanged += (_, _) => UpdateMaxButton();
         SideSplitter.DragCompleted += (_, _) =>
         {
-            _settings.SidebarWidth = SideCol.ActualWidth;
+            // 拖完夹一下：太窄读不了文件树，太宽正文就没地方了
+            _settings.SidebarWidth = Math.Clamp(SideCol.ActualWidth, 160, 520);
+            SideCol.Width = new GridLength(_settings.SidebarWidth);
             _settings.Save();
         };
     }
@@ -662,6 +664,14 @@ public partial class MainWindow : Window
 
                 case "pickImage":
                     _ = PickImageAsync();
+                    break;
+
+                case "splitRatio":
+                    if (root.TryGetProperty("ratio", out var ratioEl) && ratioEl.TryGetDouble(out var splitRatio))
+                    {
+                        _settings.SplitRatio = Math.Clamp(splitRatio, 0.2, 0.8);
+                        _settings.Save();
+                    }
                     break;
 
                 case "imagePaste":

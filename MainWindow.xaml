@@ -540,8 +540,20 @@
           </Grid>
         </Border>
 
-        <GridSplitter Grid.Column="1" x:Name="SideSplitter" Width="4" HorizontalAlignment="Stretch"
-                      Background="Transparent" ResizeBehavior="PreviousAndNext" />
+        <!-- 侧栏宽度可拖：平时透明，悬停才露出强调色（别让它平时当一条灰线杵在那） -->
+        <GridSplitter Grid.Column="1" x:Name="SideSplitter" Width="5" HorizontalAlignment="Stretch"
+                      ResizeBehavior="PreviousAndNext" Focusable="False">
+          <GridSplitter.Style>
+            <Style TargetType="GridSplitter">
+              <Setter Property="Background" Value="Transparent" />
+              <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                  <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
+                </Trigger>
+              </Style.Triggers>
+            </Style>
+          </GridSplitter.Style>
+        </GridSplitter>
 
         <Grid Grid.Column="2" Background="{DynamicResource AppBg}">
           <wv2:WebView2 x:Name="Web" AllowDrop="False" />

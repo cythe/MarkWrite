@@ -24813,7 +24813,7 @@
         break;
       }
       case "split":
-        setSplit(m.mode || "same", m.md, m.title);
+        setSplit(m.mode || "same", m.md, m.title, m.ratio);
         break;
       case "replaceInDoc": {
         const n = replaceInDoc(String(m.find || ""), String(m.replace == null ? "" : m.replace));
@@ -24924,6 +24924,42 @@
   var sidePane = null;
   var splitMode = "off";
   var splitSyncTimer = null;
+  var splitRatio = 0.5;
+  function applySplitRatio(r) {
+    if (typeof r === "number" && isFinite(r)) splitRatio = Math.min(0.8, Math.max(0.2, r));
+    const side = document.getElementById("side");
+    const page = document.getElementById("page");
+    const gutter = document.getElementById("side-gutter");
+    if (!document.body.classList.contains("split")) return;
+    if (side) side.style.width = splitRatio * 100 + "%";
+    if (page) page.style.width = (1 - splitRatio) * 100 + "%";
+    if (gutter) gutter.style.right = "calc(" + splitRatio * 100 + "% - 3px)";
+  }
+  function startGutterDrag(e) {
+    e.preventDefault();
+    const gutter = e.currentTarget;
+    gutter.setPointerCapture(e.pointerId);
+    document.body.classList.add("split-drag");
+    const move = (ev) => {
+      const w = window.innerWidth || 1;
+      applySplitRatio((w - ev.clientX) / w);
+    };
+    const up = (ev) => {
+      document.body.classList.remove("split-drag");
+      try {
+        gutter.releasePointerCapture(ev.pointerId);
+      } catch {
+      }
+      gutter.removeEventListener("pointermove", move);
+      gutter.removeEventListener("pointerup", up);
+      gutter.removeEventListener("pointercancel", up);
+      post3({ type: "splitRatio", ratio: splitRatio });
+    };
+    gutter.addEventListener("pointermove", move);
+    gutter.addEventListener("pointerup", up);
+    gutter.addEventListener("pointercancel", up);
+  }
+  window.addEventListener("resize", () => applySplitRatio());
   function ensureSidePane() {
     if (sidePane) return sidePane;
     sidePane = document.createElement("div");
@@ -24948,6 +24984,16 @@
     sidePane.appendChild(head);
     sidePane.appendChild(page);
     document.body.appendChild(sidePane);
+    const gutter = document.createElement("div");
+    gutter.id = "side-gutter";
+    gutter.title = "\u62D6\u52A8\u8C03\u6574\u5206\u5C4F\u6BD4\u4F8B\uFF08\u53CC\u51FB\u6062\u590D\u4E00\u534A\uFF09";
+    gutter.addEventListener("pointerdown", startGutterDrag);
+    gutter.addEventListener("dblclick", () => {
+      applySplitRatio(0.5);
+      post3({ type: "splitRatio", ratio: 0.5 });
+    });
+    document.body.appendChild(gutter);
+    applySplitRatio();
     return sidePane;
   }
   function renderSide(md2, title) {
@@ -24974,7 +25020,7 @@
     sidePane = null;
     post3({ type: "splitState", mode: "off" });
   }
-  function setSplit(mode, md2, title) {
+  function setSplit(mode, md2, title, ratio) {
     if (mode === "off") {
       splitOff();
       return;
@@ -24994,6 +25040,7 @@
       mode === "same" ? currentMarkdown() : md2 || "",
       title || (mode === "same" ? "\u540C\u4E00\u6587\u6863" : "")
     );
+    applySplitRatio(typeof ratio === "number" ? ratio : splitRatio);
     post3({ type: "splitState", mode });
   }
   (function initSplitScrollSync() {

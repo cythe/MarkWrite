@@ -1496,7 +1496,7 @@ function onHost(msg) {
     }
 
     case 'split':
-      setSplit(m.mode || 'same', m.md, m.title);
+      setSplit(m.mode || 'same', m.md, m.title, m.ratio);
       break;
 
     case 'replaceInDoc': {
@@ -1626,6 +1626,46 @@ let sidePane = null;
 let splitMode = 'off';
 let splitSyncTimer = null;
 
+/* 分屏比例：右侧栏宽度占窗口的百分比，拖动中间的竖条改它。
+   0.2–0.8 之间夹住，太窄两边都没法读。比例由宿主存进设置，下次开分屏沿用。 */
+let splitRatio = 0.5;
+
+function applySplitRatio(r) {
+  if (typeof r === 'number' && isFinite(r)) splitRatio = Math.min(0.8, Math.max(0.2, r));
+  const side = document.getElementById('side');
+  const page = document.getElementById('page');
+  const gutter = document.getElementById('side-gutter');
+  if (!document.body.classList.contains('split')) return;
+  if (side) side.style.width = (splitRatio * 100) + '%';
+  if (page) page.style.width = ((1 - splitRatio) * 100) + '%';
+  if (gutter) gutter.style.right = 'calc(' + (splitRatio * 100) + '% - 3px)';
+}
+
+function startGutterDrag(e) {
+  e.preventDefault();
+  const gutter = e.currentTarget;
+  gutter.setPointerCapture(e.pointerId);
+  document.body.classList.add('split-drag');
+
+  const move = (ev) => {
+    const w = window.innerWidth || 1;
+    applySplitRatio((w - ev.clientX) / w);
+  };
+  const up = (ev) => {
+    document.body.classList.remove('split-drag');
+    try { gutter.releasePointerCapture(ev.pointerId); } catch { }
+    gutter.removeEventListener('pointermove', move);
+    gutter.removeEventListener('pointerup', up);
+    gutter.removeEventListener('pointercancel', up);
+    post({ type: 'splitRatio', ratio: splitRatio });
+  };
+  gutter.addEventListener('pointermove', move);
+  gutter.addEventListener('pointerup', up);
+  gutter.addEventListener('pointercancel', up);
+}
+
+window.addEventListener('resize', () => applySplitRatio());
+
 function ensureSidePane() {
   if (sidePane) return sidePane;
   sidePane = document.createElement('div');
@@ -1653,6 +1693,15 @@ function ensureSidePane() {
   sidePane.appendChild(head);
   sidePane.appendChild(page);
   document.body.appendChild(sidePane);
+
+  const gutter = document.createElement('div');
+  gutter.id = 'side-gutter';
+  gutter.title = '拖动调整分屏比例（双击恢复一半）';
+  gutter.addEventListener('pointerdown', startGutterDrag);
+  gutter.addEventListener('dblclick', () => { applySplitRatio(0.5); post({ type: 'splitRatio', ratio: 0.5 }); });
+  document.body.appendChild(gutter);
+
+  applySplitRatio();
   return sidePane;
 }
 
@@ -1679,7 +1728,7 @@ function splitOff() {
   post({ type: 'splitState', mode: 'off' });
 }
 
-function setSplit(mode, md, title) {
+function setSplit(mode, md, title, ratio) {
   if (mode === 'off') { splitOff(); return; }
   splitMode = mode;
   document.body.classList.add('split');
@@ -1689,6 +1738,7 @@ function setSplit(mode, md, title) {
   if (sidePane) { sidePane.remove(); sidePane = null; }
   renderSide(mode === 'same' ? currentMarkdown() : (md || ''),
              title || (mode === 'same' ? '同一文档' : ''));
+  applySplitRatio(typeof ratio === 'number' ? ratio : splitRatio);
   post({ type: 'splitState', mode });
 }
 

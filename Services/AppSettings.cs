@@ -38,6 +38,9 @@ public class AppSettings
     public bool FirstRunDone { get; set; } = false;
 
     /// <summary>图片存放方式：assets（默认）/ doc-assets（文件名.assets）/ fixed（固定目录）</summary>
+    /// <summary>分屏右侧占窗口宽度的比例（0.2–0.8），拖动中间竖条改它</summary>
+    public double SplitRatio { get; set; } = 0.5;
+
     public string ImageStoreMode { get; set; } = "assets";
 
     /// <summary>上次退出时开着哪些文件（按标签顺序），启动时恢复</summary>

@@ -15,7 +15,7 @@ public partial class MainWindow
     {
         _splitMode = "same";
         _splitOtherPath = null;
-        Send(new { cmd = "split", mode = "same", title = "同一文档（只读对照）" });
+        Send(new { cmd = "split", mode = "same", title = "同一文档（只读对照）", ratio = _settings.SplitRatio });
         Toast("左右对照：右边是只读镜像");
     }
 
@@ -41,6 +41,7 @@ public partial class MainWindow
                 mode = "other",
                 md = text,
                 title = Path.GetFileName(dlg.FileName),
+                ratio = _settings.SplitRatio,
             });
         }
         catch (Exception ex)
@@ -60,7 +61,7 @@ public partial class MainWindow
     private void ReapplySplit()
     {
         if (_splitMode == "same")
-            Send(new { cmd = "split", mode = "same", title = "同一文档（只读对照）" });
+            Send(new { cmd = "split", mode = "same", title = "同一文档（只读对照）", ratio = _settings.SplitRatio });
         else if (_splitMode == "other" && !string.IsNullOrEmpty(_splitOtherPath))
         {
             try
@@ -71,6 +72,7 @@ public partial class MainWindow
                     mode = "other",
                     md = File.ReadAllText(_splitOtherPath!),
                     title = Path.GetFileName(_splitOtherPath!),
+                    ratio = _settings.SplitRatio,
                 });
             }
             catch { }
