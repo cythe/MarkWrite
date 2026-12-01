@@ -24,7 +24,7 @@ public partial class MainWindow
     /// 导出前处理大图：列出所有超过 2MB 的图片，给个质量滑杆和实时预览，
     /// 用户确认后返回「路径 → data URI」；返回 null 表示取消导出。
     /// </summary>
-    private async Task<Dictionary<string, string>?> AskCompressLargeImagesAsync(List<string> paths)
+    private async Task<Dictionary<string, ImageCompress.Result>?> AskCompressLargeImagesAsync(List<string> paths)
     {
         var items = new List<(string Path, long Size, int W, int H)>();
         foreach (var p in paths.Distinct(StringComparer.OrdinalIgnoreCase))
@@ -39,7 +39,7 @@ public partial class MainWindow
             }
             catch { }
         }
-        if (items.Count == 0) return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (items.Count == 0) return new Dictionary<string, ImageCompress.Result>(StringComparer.OrdinalIgnoreCase);
 
         var panelBrush = (Brush)FindResource("PanelBg");
         var lineBrush = (Brush)FindResource("Line");
@@ -232,7 +232,7 @@ public partial class MainWindow
             Child = root,
         };
 
-        Dictionary<string, string>? result = null;
+        Dictionary<string, ImageCompress.Result>? result = null;
         var previewing = 0;
 
         async Task PreviewAsync()
@@ -271,16 +271,16 @@ public partial class MainWindow
 
         closeBtn.Click += (_, _) => win.Close();
         cancel.Click += (_, _) => win.Close();
-        keep.Click += (_, _) => { result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); win.Close(); };
+        keep.Click += (_, _) => { result = new Dictionary<string, ImageCompress.Result>(StringComparer.OrdinalIgnoreCase); win.Close(); };
         accept.Click += async (_, _) =>
         {
             var q = (int)slider.Value;
-            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var map = new Dictionary<string, ImageCompress.Result>(StringComparer.OrdinalIgnoreCase);
             foreach (var it in items)
             {
                 var res = await Task.Run(() => ImageCompress.Compress(it.Path, 1_500_000, q));
                 if (res == null) continue;
-                map[it.Path] = "data:" + res.Mime + ";base64," + Convert.ToBase64String(res.Bytes);
+                map[it.Path] = res;
             }
             result = map;
             win.Close();

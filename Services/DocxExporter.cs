@@ -22,7 +22,8 @@ public static class DocxExporter
         public string ImageAlt = "";
     }
 
-    public static void Export(string markdown, string outputPath, string? baseDir = null)
+    public static void Export(string markdown, string outputPath, string? baseDir = null,
+        IReadOnlyDictionary<string, ImageCompress.Result>? imageOverrides = null)
     {
         var blocks = Parse(markdown ?? "");
 
@@ -30,6 +31,7 @@ public static class DocxExporter
         var media = new List<(string Name, byte[] Bytes, string Ext)>();
         var rels = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var ridToName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var imgInfo = new Dictionary<string, (string Rid, int W, int H)>(StringComparer.OrdinalIgnoreCase);
         foreach (var b in blocks)
         {
             if (b.Type != "img") continue;
@@ -38,20 +40,36 @@ public static class DocxExporter
             if (rels.ContainsKey(path)) continue;
             try
             {
-                var ext = Path.GetExtension(path).ToLowerInvariant();
-                if (ext is not (".png" or ".jpg" or ".jpeg" or ".gif")) continue;   // Word 只认这几种
-                var bytes = File.ReadAllBytes(path);
-                if (bytes.Length > 20 * 1024 * 1024) continue;
+                byte[] bytes;
+                string ext;
+                int w, h;
+                if (imageOverrides != null && imageOverrides.TryGetValue(path, out var ov))
+                {
+                    bytes = ov.Bytes;
+                    ext = ov.Ext;
+                    w = ov.Width;
+                    h = ov.Height;
+                }
+                else
+                {
+                    ext = Path.GetExtension(path).ToLowerInvariant();
+                    if (ext is not (".png" or ".jpg" or ".jpeg" or ".gif")) continue;   // Word 只认这几种
+                    bytes = File.ReadAllBytes(path);
+                    if (bytes.Length > 20 * 1024 * 1024) continue;
+                    var sz = ImageSize(bytes);
+                    w = (int)sz.W; h = (int)sz.H;
+                }
                 var name = "image" + (media.Count + 1) + (ext == ".jpeg" ? ".jpg" : ext);
                 media.Add((name, bytes, ext));
                 rels[path] = "rId" + (media.Count + 1);      // rId1 留给 styles
                 ridToName[rels[path]] = name;
+                imgInfo[path] = (rels[path], w, h);
             }
             catch { }
         }
 
         var body = new StringBuilder();
-        foreach (var b in blocks) body.Append(RenderBlock(b, rels, baseDir));
+        foreach (var b in blocks) body.Append(RenderBlock(b, imgInfo, baseDir));
 
         var doc = $"""
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -302,16 +320,17 @@ public static class DocxExporter
 
     /* ---------------- 渲染 ---------------- */
 
-    private static string RenderBlock(Block b, Dictionary<string, string> rels, string? baseDir)
+    private static string RenderBlock(Block b, Dictionary<string, (string Rid, int W, int H)> imgInfo, string? baseDir)
     {
         switch (b.Type)
         {
             case "img":
             {
                 var path = ResolveImage(b.ImagePath, baseDir);
-                if (path == null || !rels.TryGetValue(path, out var rid))
+                if (path == null || !imgInfo.TryGetValue(path, out var info))
                     return Para(Inline("[" + (string.IsNullOrEmpty(b.ImageAlt) ? "图片" : b.ImageAlt) + "]"), "");
-                var (px, py) = ImageSize(path);
+                var rid = info.Rid;
+                var (px, py) = (info.W, info.H);
                 // 96dpi → EMU；宽度超过版心（约 6.7 英寸）就等比缩
                 const double EmuPerPx = 9525.0;
                 const double MaxEmu = 6_100_000.0;
@@ -433,11 +452,13 @@ public static class DocxExporter
     }
 
     /// <summary>读图片像素尺寸：PNG / JPEG / GIF 头里就有</summary>
-    private static (double W, double H) ImageSize(string path)
+    /// <summary>给 UI 用：把 markdown 里的图片路径解析成磁盘绝对路径</summary>
+    public static string? ResolveImageForUi(string src, string? baseDir) => ResolveImage(src, baseDir);
+
+    private static (double W, double H) ImageSize(byte[] b)
     {
         try
         {
-            var b = File.ReadAllBytes(path);
             if (b.Length > 24 && b[0] == 0x89 && b[1] == 0x50)          // PNG
                 return ((b[16] << 24) | (b[17] << 16) | (b[18] << 8) | b[19],
                         (b[20] << 24) | (b[21] << 16) | (b[22] << 8) | b[23]);

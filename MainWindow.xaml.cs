@@ -2988,8 +2988,12 @@ public partial class MainWindow : Window
                 .Where(File.Exists)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
-            var overrides = await AskCompressLargeImagesAsync(imgPaths);
-            if (overrides == null) { Toast("已取消导出"); return; }
+            var compressed = await AskCompressLargeImagesAsync(imgPaths);
+            if (compressed == null) { Toast("已取消导出"); return; }
+            var overrides = compressed.ToDictionary(
+                kv => kv.Key,
+                kv => "data:" + kv.Value.Mime + ";base64," + Convert.ToBase64String(kv.Value.Bytes),
+                StringComparer.OrdinalIgnoreCase);
 
             var html = Exporter.BuildHtmlDocument(body, _settings.Theme, _settings.FontSize, _settings.PageWidth, EditorDir,
                 dlg.FileName, overrides);
@@ -3054,7 +3058,19 @@ public partial class MainWindow : Window
         {
             var md = await GetContentAsync();
             var baseDir = _current?.FilePath != null ? Path.GetDirectoryName(_current.FilePath) : _folderRoot;
-            DocxExporter.Export(md, dlg.FileName, baseDir);
+
+            // 和 HTML 一样：超过 2MB 的图先问要不要压缩（docx 里塞原图会大到没法发）
+            var docPaths = System.Text.RegularExpressions.Regex
+                .Matches(md, @"!\[[^\]]*\]\(([^)\s]+)")
+                .Select(m => DocxExporter.ResolveImageForUi(m.Groups[1].Value, baseDir))
+                .Where(p => p != null && File.Exists(p))
+                .Select(p => p!)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var compressed = await AskCompressLargeImagesAsync(docPaths);
+            if (compressed == null) { Toast("已取消导出"); return; }
+
+            DocxExporter.Export(md, dlg.FileName, baseDir, compressed);
             Toast("已导出 " + Path.GetFileName(dlg.FileName));
         }
         catch (Exception ex)
