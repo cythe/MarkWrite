@@ -686,6 +686,14 @@ public partial class MainWindow : Window
                 e.Response = Web.CoreWebView2!.Environment.CreateWebResourceResponse(null, 404, "Not Found", "");
                 return;
             }
+            // 只允许当前文档目录 / 笔记根 / data 目录里的图片：页面（也就是任何 .md 内容）
+            // 不能靠 mw-img://local/<绝对路径> 去加载磁盘上任意位置的文件
+            if (!IsImagePathAllowed(path))
+            {
+                MWLOG("IMG 拒绝 " + path);
+                e.Response = Web.CoreWebView2!.Environment.CreateWebResourceResponse(null, 403, "Forbidden", "");
+                return;
+            }
             var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             e.Response = Web.CoreWebView2!.Environment.CreateWebResourceResponse(
                 stream, 200, "OK", "Content-Type: " + MimeOf(path));
@@ -694,6 +702,31 @@ public partial class MainWindow : Window
         {
             try { e.Response = Web.CoreWebView2!.Environment.CreateWebResourceResponse(null, 500, "Error", ""); } catch { }
         }
+    }
+
+    /// <summary>页面能读的图片范围：当前文档目录、笔记根、data、以及文档目录的 ../media</summary>
+    private bool IsImagePathAllowed(string path)
+    {
+        string full;
+        try { full = Path.GetFullPath(path); } catch { return false; }
+
+        var roots = new List<string>();
+        if (_current?.FilePath is string cur && Path.GetDirectoryName(cur) is string d) roots.Add(d);
+        if (!string.IsNullOrEmpty(_folderRoot)) roots.Add(_folderRoot!);
+        roots.Add(AppPaths.Root);
+        if (_current?.FilePath is string cur2 && Path.GetDirectoryName(cur2) is string d2)
+            roots.Add(Path.Combine(Path.GetDirectoryName(d2) ?? d2, "media"));
+
+        foreach (var r in roots)
+        {
+            if (string.IsNullOrEmpty(r)) continue;
+            string rf;
+            try { rf = Path.GetFullPath(r).TrimEnd(Path.DirectorySeparatorChar, '/'); } catch { continue; }
+            if (full.Equals(rf, StringComparison.OrdinalIgnoreCase)) return true;
+            if (full.StartsWith(rf + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return true;
+            if (full.StartsWith(rf + '/', StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
     }
 
     private static string MimeOf(string path)
@@ -1443,6 +1476,8 @@ public partial class MainWindow : Window
                 try
                 {
                     var p = Path.GetFullPath(Path.Combine(b, n));
+                    // 只认 base 目录里面的文件：[[../../../secret]] 这类不该被解析出去
+                    if (!IsInsideDir(p, b)) continue;
                     if (File.Exists(p)) return p;
                 }
                 catch { /* 路径非法 */ }
@@ -1524,6 +1559,20 @@ public partial class MainWindow : Window
         // 新文件不在原来的树里：重建一次再选中，否则侧栏看不到它
         if (_folderRoot != null) { LoadFolder(_folderRoot); SyncSidebarToFile(path); }
         Toast("已新建 " + name + ".md");
+    }
+
+    /// <summary>path 是否在 dir 之内（按目录分隔符判断，避免 C:\a 匹配到 C:\ab）</summary>
+    private static bool IsInsideDir(string path, string dir)
+    {
+        try
+        {
+            var p = Path.GetFullPath(path);
+            var d = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, '/');
+            return p.Equals(d, StringComparison.OrdinalIgnoreCase)
+                || p.StartsWith(d + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                || p.StartsWith(d + '/', StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
     }
 
     /// <summary>当前文档里所有 [[...]] 目标（正向链接），给宿主做统计用</summary>
