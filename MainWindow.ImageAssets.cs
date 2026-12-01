@@ -229,6 +229,12 @@ public partial class MainWindow
         sizeRow.Children.Add(new TextBlock { Text = "高", FontSize = 11.5, Foreground = mutedBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
         var hBox = new TextBox { Width = 64, Height = 24, FontSize = 11.5, VerticalContentAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center };
         sizeRow.Children.Add(hBox);
+
+        // 比例：在 100% 预览里看中 90%，回来在这填 90 就完事（宽高自动按 90% 算）
+        sizeRow.Children.Add(new TextBlock { Text = "比例", FontSize = 11.5, Foreground = mutedBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 6, 0) });
+        var pctBox = new TextBox { Width = 46, Height = 24, FontSize = 11.5, VerticalContentAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center, ToolTip = "输入 90 回车 = 按原图 90% 缩放" };
+        sizeRow.Children.Add(pctBox);
+        sizeRow.Children.Add(new TextBlock { Text = "%", FontSize = 11.5, Foreground = mutedBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(3, 0, 0, 0) });
         side.Children.Add(sizeRow);
 
         var sizeHint = new TextBlock
@@ -341,9 +347,37 @@ public partial class MainWindow
             Foreground = fgBrush,
             FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(14, 0, 0, 0),
+            Margin = new Thickness(14, 0, 10, 0),
         };
-        fullBar.Children.Add(fullInfo);
+        // 缩放比例做成可编辑的小框：输入 90 回车，视图就按 90% 显示，先看个大概
+        var zoomBox = new TextBox
+        {
+            Text = "100",
+            Width = 46,
+            Height = 22,
+            FontSize = 12,
+            TextAlignment = TextAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Background = Brushes.Transparent,
+            BorderBrush = lineBrush,
+            BorderThickness = new Thickness(1),
+            Foreground = fgBrush,
+            Cursor = Cursors.IBeam,
+        };
+        var zoomPct = new TextBlock
+        {
+            Text = "%",
+            Foreground = mutedBrush,
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(3, 0, 0, 0),
+        };
+        var infoRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        infoRow.Children.Add(fullInfo);
+        infoRow.Children.Add(zoomBox);
+        infoRow.Children.Add(zoomPct);
+        Grid.SetColumn(infoRow, 0);
+        fullBar.Children.Add(infoRow);
         var fullClose = new Button
         {
             Content = "✕",
@@ -413,6 +447,7 @@ public partial class MainWindow
         var previewGen = 0;
         byte[]? lastBytes = null;      // 最近一次预览编码结果，供 100% 查看
         var fullZoom = 1.0;
+        var curPct = 100.0;      // 尺寸比例的「真值」，切图时保留
         int lastW = 0, lastH = 0;
         var lastInfo = "";
         var suppressSync = false;
@@ -542,8 +577,14 @@ public partial class MainWindow
         {
             previewHint.Visibility = it.Width > 0 ? Visibility.Collapsed : Visibility.Visible;
             origLine.Text = "原图　" + it.Width + "×" + it.Height + "　" + FmtSize(it.Size) + "　" + Path.GetFileName(it.Path);
-            wBox.Text = it.Width > 0 ? it.Width.ToString() : "";
-            hBox.Text = it.Height > 0 ? it.Height.ToString() : "";
+            pctBox.Text = ((int)Math.Round(curPct)).ToString();
+            suppressSync = true;
+            try
+            {
+                wBox.Text = it.Width > 0 ? Math.Max(1, (int)Math.Round(it.Width * curPct / 100.0)).ToString() : "";
+                hBox.Text = it.Height > 0 ? Math.Max(1, (int)Math.Round(it.Height * curPct / 100.0)).ToString() : "";
+            }
+            finally { suppressSync = false; }
             qHint.Visibility = Visibility.Collapsed;   // 等预览编出来知道是不是 PNG 再决定
             SchedulePreview();
         }
@@ -699,7 +740,9 @@ public partial class MainWindow
             fullImg.Width = Math.Max(1, src.PixelWidth * fullZoom);
             fullImg.Height = Math.Max(1, src.PixelHeight * fullZoom);
             PlaceImage();
-            fullInfo.Text = lastInfo + "　·　" + (int)Math.Round(fullZoom * 100) + "%";
+            fullInfo.Text = lastInfo;
+            if (!zoomBox.IsKeyboardFocusWithin)
+                zoomBox.Text = ((int)Math.Round(fullZoom * 100)).ToString();
         }
 
         fullCanvas.SizeChanged += (_, _) =>
@@ -758,11 +801,43 @@ public partial class MainWindow
         };
         fullCanvas.MouseLeave += (_, _) => { if (!panning) fullCanvas.Cursor = Cursors.Hand; };
 
+        // 输入比例回车（或失焦）→ 以画布中心为锚点应用缩放
+        void ApplyZoomFromBox()
+        {
+            var txt = (zoomBox.Text ?? "").Trim().TrimEnd('%', ' ');
+            if (!double.TryParse(txt, out var pct) || pct <= 0) { zoomBox.Text = ((int)Math.Round(fullZoom * 100)).ToString(); return; }
+            pct = Math.Clamp(pct, 5, 800);
+            var cw = fullCanvas.ActualWidth > 0 ? fullCanvas.ActualWidth : 900;
+            var ch = fullCanvas.ActualHeight > 0 ? fullCanvas.ActualHeight : 500;
+            var cx = (cw / 2 - imgPan.X) / fullZoom;   // 视口中心对应的图内坐标
+            var cy = (ch / 2 - imgPan.Y) / fullZoom;
+            fullZoom = pct / 100.0;
+            ApplyFullZoom();
+            imgPan.X = cw / 2 - cx * fullZoom;
+            imgPan.Y = ch / 2 - cy * fullZoom;
+            PlaceImage();
+        }
+
+        zoomBox.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Enter) return;
+            ApplyZoomFromBox();
+            fullCanvas.Focus();
+            e.Handled = true;
+        };
+        zoomBox.LostKeyboardFocus += (_, _) => ApplyZoomFromBox();
+
         previewBorder.MouseLeftButtonUp += (_, _) => ShowFull();
         fullClose.Click += (_, _) => fullOverlay.Visibility = Visibility.Collapsed;
         fullOverlay.MouseLeftButtonDown += (_, e) => { if (e.OriginalSource == fullOverlay) fullOverlay.Visibility = Visibility.Collapsed; };
         win.PreviewKeyDown += (_, e) =>
         {
+            // 遮罩开着时回车归缩放框/画布，别触发「完成」把窗口关掉
+            if (e.Key == Key.Enter && fullOverlay.Visibility == Visibility.Visible && !zoomBox.IsKeyboardFocusWithin)
+            {
+                e.Handled = true;
+                return;
+            }
             if (e.Key == Key.Escape && fullOverlay.Visibility == Visibility.Visible)
             {
                 fullOverlay.Visibility = Visibility.Collapsed;
@@ -797,6 +872,11 @@ public partial class MainWindow
         {
             if (suppressSync) return;
             if (selected is { Width: > 0, Height: > 0 } s3) SyncSizeFrom(s3.Width, s3.Height, true);
+            if (selected is { Width: > 0 } and var sw && TryNum(wBox, out var curW))
+            {
+                curPct = Math.Max(1, Math.Round(curW * 100.0 / sw.Width));
+                pctBox.Text = ((int)curPct).ToString();
+            }
             SchedulePreview();
         };
         hBox.TextChanged += (_, _) =>
@@ -805,6 +885,35 @@ public partial class MainWindow
             if (selected is { Width: > 0, Height: > 0 } s3) SyncSizeFrom(s3.Width, s3.Height, false);
             SchedulePreview();
         };
+
+        void ApplyPercent()
+        {
+            var txt = (pctBox.Text ?? "").Trim().TrimEnd('%', ' ');
+            if (!double.TryParse(txt, out var pct) || pct <= 0 || pct > 1000)
+            {
+                pctBox.Text = "100";
+                return;
+            }
+            if (selected is not { Width: > 0, Height: > 0 } s4) return;
+            curPct = pct;
+            suppressSync = true;
+            try
+            {
+                wBox.Text = Math.Max(1, (int)Math.Round(s4.Width * pct / 100.0)).ToString();
+                hBox.Text = Math.Max(1, (int)Math.Round(s4.Height * pct / 100.0)).ToString();
+            }
+            finally { suppressSync = false; }
+            SchedulePreview();
+        }
+
+        pctBox.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Enter) return;
+            ApplyPercent();
+            wBox.Focus();
+            e.Handled = true;
+        };
+        pctBox.LostKeyboardFocus += (_, _) => ApplyPercent();
 
         compressOne.Click += async (_, _) =>
         {
