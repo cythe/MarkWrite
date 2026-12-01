@@ -250,6 +250,7 @@ public partial class MainWindow
             var changedFiles = 0;
             var mdFiles = ImageAssets.MarkdownFilesFor(scan.AssetDir, scan.Shared, docPath);
             var doneCount = 0;
+            var renames = new List<(string Old, string New)>();
 
             await Task.Run(() =>
             {
@@ -262,14 +263,17 @@ public partial class MainWindow
                     var oldRel = t.Rel.Replace('\\', '/');
                     var newRel = Path.GetRelativePath(Path.GetDirectoryName(docPath!)!, newPath).Replace('\\', '/');
                     changedFiles += ImageAssets.RewriteReferences(mdFiles, oldRel, newRel);
+                    renames.Add((oldRel, newRel));
                 }
             });
+
+            // 打开着的标签也要跟着改内存里的内容：否则它们下次保存会把磁盘上刚改好的引用覆盖回旧路径
+            if (renames.Count > 0) ApplyImageRenamesToTabs(renames);
 
             Rebuild();
             compressBtn.IsEnabled = true;
             Toast("压缩 " + doneCount + " 张：省 " + FmtSize(Math.Max(0, savedBefore - savedAfter))
                   + (changedFiles > 0 ? "，改了 " + changedFiles + " 篇笔记的引用" : ""));
-            if (changedFiles > 0) await ReloadCurrentAfterImageChangeAsync();
         };
 
         deleteBtn.Click += (_, _) =>
@@ -293,25 +297,29 @@ public partial class MainWindow
         return true;
     }
 
-    /// <summary>压缩改了磁盘上的引用后，当前标签要重载一次（有未保存修改就先问）</summary>
-    private async Task ReloadCurrentAfterImageChangeAsync()
+    /// <summary>
+    /// 图片改名后同步所有打开标签的内存内容（磁盘已经改过）。
+    /// 只改内存不重载 —— 不会丢未保存的修改，下次保存写出去的也是新路径。
+    /// </summary>
+    private void ApplyImageRenamesToTabs(List<(string Old, string New)> renames)
     {
-        if (_current == null || string.IsNullOrEmpty(_current.FilePath)) return;
-        if (_current.Dirty)
+        if (renames.Count == 0) return;
+        var touchedCurrent = false;
+        foreach (var tab in _tabs)
         {
-            var pick = AskDialog("这篇笔记有未保存的修改",
-                "图片引用已经在磁盘上改好了，编辑器里还是旧内容。" + Environment.NewLine +
-                "重新载入会丢掉你刚才没保存的修改。",
-                new[] { "先不重载", "重新载入" }, 0, 0);
-            if (pick != 1) return;
+            if (string.IsNullOrEmpty(tab.Content)) continue;
+            var text = tab.Content;
+            var next = text;
+            foreach (var (oldRel, newRel) in renames)
+            {
+                next = next.Replace(oldRel, newRel);
+                next = next.Replace(oldRel.Replace("/", "\\"), newRel);
+            }
+            if (next == text) continue;
+            tab.Content = next;
+            if (tab == _current) touchedCurrent = true;
         }
-        try
-        {
-            var text = await File.ReadAllTextAsync(_current.FilePath, System.Text.Encoding.UTF8);
-            _current.Content = text;
-            _current.Dirty = false;
-            await ReloadCurrentAsync();
-        }
-        catch { }
+        if (touchedCurrent && _current != null && ReferenceEquals(_editorTab, _current))
+            LoadTabIntoEditor(_current);
     }
 }
