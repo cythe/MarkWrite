@@ -170,7 +170,8 @@ function applyLink(view, href) {
 
 /* ---------- 菜单本体 ---------- */
 
-export function installContextMenu(view) {
+export function installContextMenu(view, helpers) {
+  const confirmFn = (helpers && helpers.confirm) || null;
   let menu = null;
   let submenu = null;
   let linkInput = null;
@@ -384,7 +385,7 @@ export function installContextMenu(view) {
     // 光标在表格里：换成表格专用菜单（插行/插列/删/对齐）
     if (isInTable(view.state)) {
       // 表格菜单要挂到 menu 上，close() 才收得掉（否则每右键一次就多一个残留在 DOM 里）
-      menu = openTableMenu(view, e.clientX, e.clientY, close, place);
+      menu = openTableMenu(view, e.clientX, e.clientY, close, place, confirmFn);
       return;
     }
     open(e.clientX, e.clientY);

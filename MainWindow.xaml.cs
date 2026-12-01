@@ -691,6 +691,22 @@ public partial class MainWindow : Window
                     Toast("这个版本的 WebView2 不支持拖入文件，请用「插入图片…」或 Ctrl+V");
                     break;
 
+                case "confirm": {
+                    // 页面里发起的确认（比如删表格）：用宿主的主题化 AskDialog，回答按 seq 回传
+                    var seq = root.GetProperty("seq").GetInt32();
+                    var msg = root.TryGetProperty("message", out var msgEl) ? (msgEl.GetString() ?? "") : "";
+                    var btns = new[] { "取消", "确定" };
+                    if (root.TryGetProperty("buttons", out var btnEl) && btnEl.ValueKind == System.Text.Json.JsonValueKind.Array)
+                    {
+                        var list = btnEl.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x.Length > 0).ToArray();
+                        if (list.Length > 0) btns = list;
+                    }
+                    var def = root.TryGetProperty("defaultIndex", out var defEl) && defEl.TryGetInt32(out var di) ? di : 0;
+                    var answer = AskDialog("请确认", msg, btns, Math.Clamp(def, 0, btns.Length - 1), 0);
+                    Send(new { cmd = "confirmAnswer", seq, index = answer });
+                    break;
+                }
+
                 case "splitRatio":
                     if (root.TryGetProperty("ratio", out var ratioEl) && ratioEl.TryGetDouble(out var splitRatio))
                     {

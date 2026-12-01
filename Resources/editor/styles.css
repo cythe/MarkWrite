@@ -671,6 +671,49 @@ html[data-theme="night"] { color-scheme: dark; }
 }
 
 /* ---------- 表格右键菜单 ---------- */
+
+/* 表格菜单：动词在左、行列两列（cm-matrix-row） */
+.cm-matrix-row { align-items: center; gap: 6px; }
+
+.cm-row-label {
+  flex: 0 0 30px;
+  font-size: 12px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+
+.cm-group { display: flex; gap: 4px; flex: 1 1 0; }
+
+/* 矩阵行里的按钮不跟着拉伸：删除行只有两个按钮，拉满会显得比上面几行胖一圈 */
+.cm-matrix-row .cm-group .cm-btn { flex: 0 0 auto; min-width: 62px; }
+
+.cm-divider {
+  flex: 0 0 1px;
+  align-self: stretch;
+  background: var(--line);
+  margin: 2px 2px;
+}
+
+.cm-sep {
+  height: 1px;
+  background: var(--line);
+  margin: 6px 2px;
+}
+
+.cm-btn:disabled {
+  opacity: .38;
+  cursor: default;
+}
+
+.cm-btn.cm-danger {
+  color: #d9534f;
+  font-weight: 500;
+  background: transparent;
+  border-color: transparent;
+  justify-content: center;
+}
+
+.cm-btn.cm-danger:hover { background: rgba(217, 83, 79, .12); }
 .cm-align-row { align-items: center; }
 .cm-align-label {
   font-size: 12px;

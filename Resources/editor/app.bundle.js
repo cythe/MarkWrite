@@ -22649,7 +22649,7 @@
     view2.dispatch(view2.state.tr.replaceWith(found2.start, found2.start + table2.nodeSize, next));
     view2.focus();
   }
-  function buildTableMenu(view2, closeAll, place2) {
+  function buildTableMenu(view2, closeAll, place2, confirmFn) {
     const box = document.createElement("div");
     box.className = "cm";
     box.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -22660,54 +22660,84 @@
       resyncAligns(view2);
       view2.focus();
     };
-    const row1 = document.createElement("div");
-    row1.className = "cm-row";
-    const inHeaderRow = currentCell(view2)?.rect.top === 0;
-    if (!inHeaderRow) row1.appendChild(mkBtn("\u2191\u884C", "\u5728\u4E0A\u9762\u63D2\u5165\u4E00\u884C", run2(addRowBefore)));
-    row1.append(
-      mkBtn("\u2193\u884C", "\u5728\u4E0B\u9762\u63D2\u5165\u4E00\u884C", run2(addRowAfter)),
-      mkBtn("\u2190\u5217", "\u5728\u5DE6\u8FB9\u63D2\u5165\u4E00\u5217", run2(addColumnBefore)),
-      mkBtn("\u2192\u5217", "\u5728\u53F3\u8FB9\u63D2\u5165\u4E00\u5217", run2(addColumnAfter))
-    );
-    box.appendChild(row1);
-    const row2 = document.createElement("div");
-    row2.className = "cm-row";
-    row2.append(
-      mkBtn("\u5220\u884C", "\u5220\u9664\u5F53\u524D\u884C", run2(deleteRow)),
-      mkBtn("\u5220\u5217", "\u5220\u9664\u5F53\u524D\u5217", run2(deleteColumn)),
-      mkBtn("\u5220\u8868", "\u5220\u9664\u6574\u4E2A\u8868\u683C", run2(deleteTable))
-    );
-    box.appendChild(row2);
-    const row3 = document.createElement("div");
-    row3.className = "cm-row";
-    const inFirstRow = currentCell(view2)?.rect.top === 0;
-    const canMoveRow = !inFirstRow;
-    row3.append(
-      mkBtn("\u884C\u2191", "\u628A\u8FD9\u4E00\u884C\u5F80\u4E0A\u632A", () => {
-        closeAll();
-        moveRow(view2, -1);
-      }),
-      mkBtn("\u884C\u2193", "\u628A\u8FD9\u4E00\u884C\u5F80\u4E0B\u632A", () => {
-        closeAll();
-        moveRow(view2, 1);
-      }),
-      mkBtn("\u5217\u2190", "\u628A\u8FD9\u4E00\u5217\u5F80\u5DE6\u632A", () => {
-        closeAll();
-        moveColumn(view2, -1);
-      }),
-      mkBtn("\u5217\u2192", "\u628A\u8FD9\u4E00\u5217\u5F80\u53F3\u632A", () => {
-        closeAll();
-        moveColumn(view2, 1);
-      })
-    );
-    if (!canMoveRow) row3.firstChild.disabled = true;
-    box.appendChild(row3);
-    const alignRow = document.createElement("div");
-    alignRow.className = "cm-row cm-align-row";
-    const label = document.createElement("span");
-    label.className = "cm-align-label";
-    label.textContent = "\u5BF9\u9F50";
-    alignRow.appendChild(label);
+    const cell = currentCell(view2);
+    const inHeaderRow = cell ? cell.rect.top === 0 : false;
+    const lastRow = cell ? cell.rect.top === cell.map.height - 1 : false;
+    const onlyRow = cell ? cell.map.height === 2 : false;
+    const onlyCol = cell ? cell.map.width === 1 : false;
+    const mkRow = (labelText) => {
+      const row = document.createElement("div");
+      row.className = "cm-row cm-matrix-row";
+      const lab = document.createElement("span");
+      lab.className = "cm-row-label";
+      lab.textContent = labelText;
+      row.appendChild(lab);
+      return row;
+    };
+    const mkGroup = (row) => {
+      const g = document.createElement("div");
+      g.className = "cm-group";
+      row.appendChild(g);
+      return g;
+    };
+    const mkDivider = (row) => {
+      const d = document.createElement("span");
+      d.className = "cm-divider";
+      row.appendChild(d);
+    };
+    const put = (group, btn2) => {
+      group.appendChild(btn2);
+      return btn2;
+    };
+    const insRow = mkRow("\u63D2\u5165");
+    const insRows = mkGroup(insRow);
+    const gInsAbove = put(insRows, mkBtn("\u4E0A\u65B9\u884C", inHeaderRow ? "\u8868\u5934\u4E0A\u65B9\u4E0D\u80FD\u518D\u63D2\u884C" : "\u5728\u4E0A\u65B9\u63D2\u5165\u4E00\u884C", run2(addRowBefore)));
+    if (inHeaderRow) gInsAbove.disabled = true;
+    put(insRows, mkBtn("\u4E0B\u65B9\u884C", "\u5728\u4E0B\u65B9\u63D2\u5165\u4E00\u884C", run2(addRowAfter)));
+    mkDivider(insRow);
+    const insCols = mkGroup(insRow);
+    put(insCols, mkBtn("\u5DE6\u4FA7\u5217", "\u5728\u5DE6\u8FB9\u63D2\u5165\u4E00\u5217", run2(addColumnBefore)));
+    put(insCols, mkBtn("\u53F3\u4FA7\u5217", "\u5728\u53F3\u8FB9\u63D2\u5165\u4E00\u5217", run2(addColumnAfter)));
+    box.appendChild(insRow);
+    const mvRow = mkRow("\u79FB\u52A8");
+    const mvRows = mkGroup(mvRow);
+    const up = put(mvRows, mkBtn("\u4E0A\u79FB", inHeaderRow ? "\u8868\u5934\u884C\u4E0D\u80FD\u79FB\u52A8" : "\u8FD9\u4E00\u884C\u5F80\u4E0A\u632A\u4E00\u683C", () => {
+      closeAll();
+      moveRow(view2, -1);
+    }));
+    const down = put(mvRows, mkBtn("\u4E0B\u79FB", lastRow ? "\u5DF2\u7ECF\u662F\u6700\u540E\u4E00\u884C" : "\u8FD9\u4E00\u884C\u5F80\u4E0B\u632A\u4E00\u683C", () => {
+      closeAll();
+      moveRow(view2, 1);
+    }));
+    if (inHeaderRow || onlyRow) up.disabled = true;
+    if (lastRow) down.disabled = true;
+    mkDivider(mvRow);
+    const mvCols = mkGroup(mvRow);
+    const left = put(mvCols, mkBtn("\u5DE6\u79FB", onlyCol ? "\u53EA\u6709\u4E00\u5217" : "\u8FD9\u4E00\u5217\u5F80\u5DE6\u632A\u4E00\u683C", () => {
+      closeAll();
+      moveColumn(view2, -1);
+    }));
+    const right = put(mvCols, mkBtn("\u53F3\u79FB", onlyCol ? "\u53EA\u6709\u4E00\u5217" : "\u8FD9\u4E00\u5217\u5F80\u53F3\u632A\u4E00\u683C", () => {
+      closeAll();
+      moveColumn(view2, 1);
+    }));
+    if (onlyCol) {
+      left.disabled = true;
+      right.disabled = true;
+    }
+    box.appendChild(mvRow);
+    const delRow = mkRow("\u5220\u9664");
+    const delRows = mkGroup(delRow);
+    const delR = put(delRows, mkBtn("\u5220\u884C", inHeaderRow ? "\u8868\u5934\u884C\u4E0D\u80FD\u5220" : "\u5220\u9664\u8FD9\u4E00\u884C", run2(deleteRow)));
+    if (inHeaderRow || onlyRow) delR.disabled = true;
+    mkDivider(delRow);
+    const delCols = mkGroup(delRow);
+    const delC = put(delCols, mkBtn("\u5220\u5217", onlyCol ? "\u53EA\u6709\u4E00\u5217" : "\u5220\u9664\u8FD9\u4E00\u5217", run2(deleteColumn)));
+    if (onlyCol) delC.disabled = true;
+    box.appendChild(delRow);
+    box.appendChild(Object.assign(document.createElement("div"), { className: "cm-sep" }));
+    const alignRow = mkRow("\u5BF9\u9F50");
+    const alignGroup = mkGroup(alignRow);
     const cur = currentAlign(view2);
     const mkAlign = (text2, align, title) => {
       const b = document.createElement("button");
@@ -22727,16 +22757,37 @@
       });
       return b;
     };
-    alignRow.append(
+    alignGroup.append(
       mkAlign("\u5DE6", "left", "\u8FD9\u4E00\u5217\u5DE6\u5BF9\u9F50"),
       mkAlign("\u4E2D", "center", "\u8FD9\u4E00\u5217\u5C45\u4E2D"),
       mkAlign("\u53F3", "right", "\u8FD9\u4E00\u5217\u53F3\u5BF9\u9F50")
     );
     box.appendChild(alignRow);
+    box.appendChild(Object.assign(document.createElement("div"), { className: "cm-sep" }));
+    const tableRow = document.createElement("div");
+    tableRow.className = "cm-row";
+    const delTable = mkBtn("\u5220\u9664\u8868\u683C", "\u5220\u6389\u6574\u4E2A\u8868\u683C\uFF08\u4F1A\u5148\u786E\u8BA4\uFF09", async () => {
+      closeAll();
+      let ok = 1;
+      if (confirmFn) {
+        ok = await confirmFn(
+          "\u5220\u9664\u6574\u4E2A\u8868\u683C\uFF1F" + String.fromCharCode(10, 10) + "\u8868\u683C\u91CC " + (cell ? cell.map.height - 1 + " \u884C \xD7 " + cell.map.width + " \u5217" : "") + " \u7684\u5185\u5BB9\u90FD\u4F1A\u88AB\u5220\u6389\u3002" + String.fromCharCode(10) + "\u5220\u5B8C\u8FD8\u80FD\u6309 Ctrl+Z \u64A4\u9500\u4E00\u6B21\u3002",
+          ["\u53D6\u6D88", "\u5220\u9664"],
+          0
+        );
+      }
+      if (ok === 1) {
+        deleteTable(view2.state, view2.dispatch);
+      }
+      view2.focus();
+    });
+    delTable.className = "cm-btn cm-danger";
+    tableRow.appendChild(delTable);
+    box.appendChild(tableRow);
     return { box, isTableMenu: true, inTable: isInTable(view2.state) };
   }
-  function openTableMenu(view2, x, y, closeAll, place2) {
-    const { box } = buildTableMenu(view2, closeAll, place2);
+  function openTableMenu(view2, x, y, closeAll, place2, confirmFn) {
+    const { box } = buildTableMenu(view2, closeAll, place2, confirmFn);
     place2(box, x, y);
     return box;
   }
@@ -22889,7 +22940,8 @@
     }
     view2.focus();
   }
-  function installContextMenu(view2) {
+  function installContextMenu(view2, helpers) {
+    const confirmFn = helpers && helpers.confirm || null;
     let menu = null;
     let submenu = null;
     let linkInput = null;
@@ -23156,7 +23208,7 @@
         }
       }
       if (isInTable(view2.state)) {
-        menu = openTableMenu(view2, e.clientX, e.clientY, close2, place2);
+        menu = openTableMenu(view2, e.clientX, e.clientY, close2, place2, confirmFn);
         return;
       }
       open(e.clientX, e.clientY);
@@ -23755,6 +23807,21 @@
     theme: "light"
   };
   var host2 = window.chrome && window.chrome.webview;
+  var confirmSeq = 0;
+  var confirmWaiters = /* @__PURE__ */ new Map();
+  function askConfirm(message, buttons, defaultIndex) {
+    const seq2 = ++confirmSeq;
+    return new Promise((resolve) => {
+      confirmWaiters.set(seq2, resolve);
+      post3({
+        type: "confirm",
+        seq: seq2,
+        message,
+        buttons: buttons || ["\u53D6\u6D88", "\u5220\u9664"],
+        defaultIndex: defaultIndex == null ? 0 : defaultIndex
+      });
+    });
+  }
   function post3(msg) {
     if (!host2 || !host2.postMessage) return;
     if (S.loadSeq != null && msg && msg.loadSeq === void 0) msg.loadSeq = S.loadSeq;
@@ -25157,6 +25224,14 @@
         view.focus();
         break;
       }
+      case "confirmAnswer": {
+        const w = confirmWaiters.get(Number(m.seq));
+        if (w) {
+          confirmWaiters.delete(Number(m.seq));
+          w(Number(m.index));
+        }
+        break;
+      }
       case "split":
         setSplit(m.mode || "same", m.md, m.title, m.ratio);
         break;
@@ -25591,7 +25666,7 @@
   window.addEventListener("blur", () => {
     if (lastTextblockPos != null) normalizeMarksInBlock(lastTextblockPos);
   });
-  installContextMenu(view);
+  installContextMenu(view, { confirm: askConfirm });
   blankClickToCaret();
   function initFileDrop() {
     const block2 = (e) => {

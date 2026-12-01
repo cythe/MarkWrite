@@ -36,6 +36,25 @@ const S = {
 /* ---------------- 和宿主通信 ---------------- */
 
 const host = window.chrome && window.chrome.webview;
+/* 主题化确认框：页面问、宿主用 AskDialog 弹，回复按 seq 对号入座。
+   用在「删表格」这种不可逆动作上（Ctrl+Z 能救，但还是先问一句）。 */
+let confirmSeq = 0;
+const confirmWaiters = new Map();
+
+function askConfirm(message, buttons, defaultIndex) {
+  const seq = ++confirmSeq;
+  return new Promise((resolve) => {
+    confirmWaiters.set(seq, resolve);
+    post({
+      type: 'confirm',
+      seq,
+      message,
+      buttons: buttons || ['取消', '删除'],
+      defaultIndex: defaultIndex == null ? 0 : defaultIndex,
+    });
+  });
+}
+
 function post(msg) {
   if (!host || !host.postMessage) return;
   // 带上这次 load 的序号：宿主用它丢弃"上一个文档"迟到的消息
@@ -1495,6 +1514,11 @@ function onHost(msg) {
       break;
     }
 
+    case 'confirmAnswer': {
+      const w = confirmWaiters.get(Number(m.seq));
+      if (w) { confirmWaiters.delete(Number(m.seq)); w(Number(m.index)); }
+      break;
+    }
     case 'split':
       setSplit(m.mode || 'same', m.md, m.title, m.ratio);
       break;
@@ -1978,7 +2002,7 @@ window.addEventListener('blur', () => {
   if (lastTextblockPos != null) normalizeMarksInBlock(lastTextblockPos);
 });
 
-installContextMenu(view);
+installContextMenu(view, { confirm: askConfirm });
 blankClickToCaret();
 
 /* ---------------- 从资源管理器拖文件进来 ----------------

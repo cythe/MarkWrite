@@ -137,7 +137,7 @@ function moveColumn(view, dir) {
   view.focus();
 }
 
-export function buildTableMenu(view, closeAll, place) {
+export function buildTableMenu(view, closeAll, place, confirmFn) {
   const box = document.createElement('div');
   box.className = 'cm';
   box.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -145,46 +145,84 @@ export function buildTableMenu(view, closeAll, place) {
 
   const run = (cmd) => () => { closeAll(); cmd(view.state, view.dispatch); resyncAligns(view); view.focus(); };
 
-  const row1 = document.createElement('div');
-  row1.className = 'cm-row';
-  // 表头（第一行）上方不插行：插了也是一行没有表头意义的空行
-  const inHeaderRow = currentCell(view)?.rect.top === 0;
-  if (!inHeaderRow) row1.appendChild(mkBtn('↑行', '在上面插入一行', run(addRowBefore)));
-  row1.append(
-    mkBtn('↓行', '在下面插入一行', run(addRowAfter)),
-    mkBtn('←列', '在左边插入一列', run(addColumnBefore)),
-    mkBtn('→列', '在右边插入一列', run(addColumnAfter)),
-  );
-  box.appendChild(row1);
+  /* 版式：动词在左、行列固定两列
+       插入 | 上方行 下方行 ‖ 左侧列 右侧列
+       移动 | 上移   下移   ‖ 左移   右移
+       删除 | 删行          ‖ 删列
+       ────────────────────────────────
+       对齐 | 左 中 右
+       ────────────────────────────────
+       删除表格（危险动作，单独一行 + 确认） */
+  const cell = currentCell(view);
+  const inHeaderRow = cell ? cell.rect.top === 0 : false;
+  const lastRow = cell ? cell.rect.top === cell.map.height - 1 : false;
+  const onlyRow = cell ? cell.map.height === 2 : false;      // 表头 + 1 行 = 删了就没数据行
+  const onlyCol = cell ? cell.map.width === 1 : false;
 
-  const row2 = document.createElement('div');
-  row2.className = 'cm-row';
-  row2.append(
-    mkBtn('删行', '删除当前行', run(deleteRow)),
-    mkBtn('删列', '删除当前列', run(deleteColumn)),
-    mkBtn('删表', '删除整个表格', run(deleteTable)),
-  );
-  box.appendChild(row2);
+  const mkRow = (labelText) => {
+    const row = document.createElement('div');
+    row.className = 'cm-row cm-matrix-row';
+    const lab = document.createElement('span');
+    lab.className = 'cm-row-label';
+    lab.textContent = labelText;
+    row.appendChild(lab);
+    return row;
+  };
+  const mkGroup = (row) => {
+    const g = document.createElement('div');
+    g.className = 'cm-group';
+    row.appendChild(g);
+    return g;
+  };
+  const mkDivider = (row) => {
+    const d = document.createElement('span');
+    d.className = 'cm-divider';
+    row.appendChild(d);
+  };
+  const put = (group, btn) => { group.appendChild(btn); return btn; };
 
-  const row3 = document.createElement('div');
-  row3.className = 'cm-row';
-  const inFirstRow = currentCell(view)?.rect.top === 0;
-  const canMoveRow = !inFirstRow;
-  row3.append(
-    mkBtn('行↑', '把这一行往上挪', () => { closeAll(); moveRow(view, -1); }),
-    mkBtn('行↓', '把这一行往下挪', () => { closeAll(); moveRow(view, 1); }),
-    mkBtn('列←', '把这一列往左挪', () => { closeAll(); moveColumn(view, -1); }),
-    mkBtn('列→', '把这一列往右挪', () => { closeAll(); moveColumn(view, 1); }),
-  );
-  if (!canMoveRow) row3.firstChild.disabled = true;
-  box.appendChild(row3);
+  // ---- 插入 ----
+  const insRow = mkRow('插入');
+  const insRows = mkGroup(insRow);
+  const gInsAbove = put(insRows, mkBtn('上方行', inHeaderRow ? '表头上方不能再插行' : '在上方插入一行', run(addRowBefore)));
+  if (inHeaderRow) gInsAbove.disabled = true;
+  put(insRows, mkBtn('下方行', '在下方插入一行', run(addRowAfter)));
+  mkDivider(insRow);
+  const insCols = mkGroup(insRow);
+  put(insCols, mkBtn('左侧列', '在左边插入一列', run(addColumnBefore)));
+  put(insCols, mkBtn('右侧列', '在右边插入一列', run(addColumnAfter)));
+  box.appendChild(insRow);
 
-  const alignRow = document.createElement('div');
-  alignRow.className = 'cm-row cm-align-row';
-  const label = document.createElement('span');
-  label.className = 'cm-align-label';
-  label.textContent = '对齐';
-  alignRow.appendChild(label);
+  // ---- 移动 ----
+  const mvRow = mkRow('移动');
+  const mvRows = mkGroup(mvRow);
+  const up = put(mvRows, mkBtn('上移', inHeaderRow ? '表头行不能移动' : '这一行往上挪一格', () => { closeAll(); moveRow(view, -1); }));
+  const down = put(mvRows, mkBtn('下移', lastRow ? '已经是最后一行' : '这一行往下挪一格', () => { closeAll(); moveRow(view, 1); }));
+  if (inHeaderRow || onlyRow) up.disabled = true;
+  if (lastRow) down.disabled = true;
+  mkDivider(mvRow);
+  const mvCols = mkGroup(mvRow);
+  const left = put(mvCols, mkBtn('左移', onlyCol ? '只有一列' : '这一列往左挪一格', () => { closeAll(); moveColumn(view, -1); }));
+  const right = put(mvCols, mkBtn('右移', onlyCol ? '只有一列' : '这一列往右挪一格', () => { closeAll(); moveColumn(view, 1); }));
+  if (onlyCol) { left.disabled = true; right.disabled = true; }
+  box.appendChild(mvRow);
+
+  // ---- 删除行列 ----
+  const delRow = mkRow('删除');
+  const delRows = mkGroup(delRow);
+  const delR = put(delRows, mkBtn('删行', inHeaderRow ? '表头行不能删' : '删除这一行', run(deleteRow)));
+  if (inHeaderRow || onlyRow) delR.disabled = true;
+  mkDivider(delRow);
+  const delCols = mkGroup(delRow);
+  const delC = put(delCols, mkBtn('删列', onlyCol ? '只有一列' : '删除这一列', run(deleteColumn)));
+  if (onlyCol) delC.disabled = true;
+  box.appendChild(delRow);
+
+  box.appendChild(Object.assign(document.createElement('div'), { className: 'cm-sep' }));
+
+  // ---- 对齐 ----
+  const alignRow = mkRow('对齐');
+  const alignGroup = mkGroup(alignRow);
   const cur = currentAlign(view);
   const mkAlign = (text, align, title) => {
     const b = document.createElement('button');
@@ -201,19 +239,40 @@ export function buildTableMenu(view, closeAll, place) {
     });
     return b;
   };
-  alignRow.append(
+  alignGroup.append(
     mkAlign('左', 'left', '这一列左对齐'),
     mkAlign('中', 'center', '这一列居中'),
     mkAlign('右', 'right', '这一列右对齐'),
   );
   box.appendChild(alignRow);
 
+  box.appendChild(Object.assign(document.createElement('div'), { className: 'cm-sep' }));
+
+  // ---- 删整表：单独一行、危险色、先确认 ----
+  const tableRow = document.createElement('div');
+  tableRow.className = 'cm-row';
+  const delTable = mkBtn('删除表格', '删掉整个表格（会先确认）', async () => {
+    closeAll();
+    let ok = 1;
+    if (confirmFn) {
+      ok = await confirmFn('删除整个表格？' + String.fromCharCode(10, 10) +
+        '表格里 ' + (cell ? (cell.map.height - 1) + ' 行 × ' + cell.map.width + ' 列' : '') +
+        ' 的内容都会被删掉。' + String.fromCharCode(10) + '删完还能按 Ctrl+Z 撤销一次。',
+        ['取消', '删除'], 0);
+    }
+    if (ok === 1) { deleteTable(view.state, view.dispatch); }
+    view.focus();
+  });
+  delTable.className = 'cm-btn cm-danger';
+  tableRow.appendChild(delTable);
+  box.appendChild(tableRow);
+
   return { box, isTableMenu: true, inTable: isInTable(view.state) };
 }
 
 /* 让表格菜单在打开时先跟一下位置（和普通菜单同一套 place） */
-export function openTableMenu(view, x, y, closeAll, place) {
-  const { box } = buildTableMenu(view, closeAll, place);
+export function openTableMenu(view, x, y, closeAll, place, confirmFn) {
+  const { box } = buildTableMenu(view, closeAll, place, confirmFn);
   place(box, x, y);
   return box;
 }
