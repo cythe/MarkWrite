@@ -455,7 +455,9 @@
       <!-- 主体 -->
       <Grid Grid.Row="2">
         <Grid.ColumnDefinitions>
-          <ColumnDefinition x:Name="SideCol" Width="260" MinWidth="0" />
+          <!-- MinWidth 在显示时由代码设成 160、隐藏时设回 0；MaxWidth 固定 520：
+               有了这两条，拖到限位就拖不动，不会出现"松手弹回来"的橡皮筋效果 -->
+          <ColumnDefinition x:Name="SideCol" Width="260" MinWidth="0" MaxWidth="520" />
           <ColumnDefinition Width="Auto" />
           <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>

@@ -25177,11 +25177,14 @@
     const m = typeof msg === "string" ? JSON.parse(msg) : msg;
     if (!m || !m.cmd) return;
     switch (m.cmd) {
-      case "load":
-        S.loadSeq = m.loadSeq;
+      case "load": {
+        const seq2 = m.loadSeq;
+        if (seq2 != null && S.loadSeq != null && seq2 < S.loadSeq) break;
+        S.loadSeq = seq2;
         S.docDir = m.docDir || "";
         setDoc(m.md || "");
         break;
+      }
       case "wikiCandidates":
         setWikiCandidates(m.items || []);
         break;

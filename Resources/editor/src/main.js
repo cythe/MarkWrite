@@ -1465,11 +1465,16 @@ function onHost(msg) {
   const m = typeof msg === 'string' ? JSON.parse(msg) : msg;
   if (!m || !m.cmd) return;
   switch (m.cmd) {
-    case 'load':
-      S.loadSeq = m.loadSeq;
+    case 'load': {
+      // 迟到的旧 load 直接丢：连续开两个文件（拖 .md 进来、标签切得快）时，
+      // 先发的那次可能后到，把新文档的正文盖成旧内容（偶发"拖进来解析不对"）
+      const seq = m.loadSeq;
+      if (seq != null && S.loadSeq != null && seq < S.loadSeq) break;
+      S.loadSeq = seq;
       S.docDir = m.docDir || '';
       setDoc(m.md || '');
       break;
+    }
     case 'wikiCandidates':
       setWikiCandidates(m.items || []);
       break;

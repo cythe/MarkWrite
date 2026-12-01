@@ -57,9 +57,7 @@ public partial class MainWindow : Window
         StateChanged += (_, _) => UpdateMaxButton();
         SideSplitter.DragCompleted += (_, _) =>
         {
-            // 拖完夹一下：太窄读不了文件树，太宽正文就没地方了
             _settings.SidebarWidth = Math.Clamp(SideCol.ActualWidth, 160, 520);
-            SideCol.Width = new GridLength(_settings.SidebarWidth);
             _settings.Save();
         };
     }
@@ -683,7 +681,14 @@ public partial class MainWindow : Window
                         foreach (var dp in dropped)
                         {
                             if (dp == null) continue;
-                            if (IsMarkdownish(dp)) _ = OpenPathAsync(dp);
+                            if (IsMarkdownish(dp))
+                            {
+                                // 拖放偶尔会来两次（drag + drop 都冒泡上来），同一个文件别开两遍标签
+                                if (_lastDropPath == dp && (DateTime.Now - _lastDropAt).TotalMilliseconds < 800) continue;
+                                _lastDropPath = dp;
+                                _lastDropAt = DateTime.Now;
+                                _ = OpenDroppedFileAsync(dp);
+                            }
                             else if (IsImageish(dp)) _ = DropImageFileAsync(dp);
                         }
                         MWLOG("DROP " + string.Join(" | ", dropped));
@@ -829,6 +834,25 @@ public partial class MainWindow : Window
             }
         }
         catch { }
+    }
+
+    private string? _lastDropPath;
+    private DateTime _lastDropAt;
+
+    /// <summary>拖 .md 进来：开标签并把结果写进日志（偶发问题要靠日志定位）</summary>
+    private async Task OpenDroppedFileAsync(string path)
+    {
+        try
+        {
+            await OpenPathAsync(path);
+            MWLOG("DROP-OPEN " + path + " → 当前标签=" + (_current?.FilePath ?? "null") +
+                  " 长度=" + (_current?.Content?.Length ?? -1));
+        }
+        catch (Exception ex)
+        {
+            MWLOG("DROP-OPEN 失败 " + path + " " + ex.Message);
+            Toast("打开拖进来的文件失败：" + ex.Message);
+        }
     }
 
     private async Task DropImageFileAsync(string path)
@@ -1874,7 +1898,11 @@ public partial class MainWindow : Window
         _settings.SidebarVisible = visible;
         SidePanel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         SideSplitter.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-        SideCol.Width = visible ? new GridLength(Math.Max(140, _settings.SidebarWidth)) : new GridLength(0);
+        // 显示时才允许拖：范围 160–520（MaxWidth 在 XAML 里），隐藏时 MinWidth 归零好收起
+        SideCol.MinWidth = visible ? 160 : 0;
+        SideCol.Width = visible
+            ? new GridLength(Math.Clamp(_settings.SidebarWidth, 160, 520))
+            : new GridLength(0);
         SidebarToggleBtn.Foreground = visible ? (Brush)FindResource("Accent") : (Brush)FindResource("FgMuted");
     }
 
