@@ -320,9 +320,12 @@ public partial class MainWindow
         });
 
         /* ---------- 100% 看图遮罩（点预览框打开，看压缩后原尺寸够不够用） ---------- */
+        // 看图遮罩跟着主题走，不用纯黑（和窗口其它地方不搭）
         var fullOverlay = new Border
         {
-            Background = new SolidColorBrush(Color.FromRgb(0x12, 0x12, 0x12)),
+            Background = panelBrush,
+            BorderBrush = lineBrush,
+            BorderThickness = new Thickness(1),
             Visibility = Visibility.Collapsed,
             Focusable = true,
         };
@@ -332,9 +335,10 @@ public partial class MainWindow
         var fullBar = new Grid();
         fullBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         fullBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        fullBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var fullInfo = new TextBlock
         {
-            Foreground = Brushes.White,
+            Foreground = fgBrush,
             FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(14, 0, 0, 0),
@@ -347,20 +351,27 @@ public partial class MainWindow
             Height = 28,
             Margin = new Thickness(0, 0, 8, 0),
             Style = (Style)FindResource("FlatBtn"),
-            Foreground = Brushes.White,
+            Foreground = fgBrush,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        Grid.SetColumn(fullClose, 1);
+        Grid.SetColumn(fullClose, 2);
         fullBar.Children.Add(fullClose);
         Grid.SetRow(fullBar, 0);
+        fullGrid.Children.Add(new Border
+        {
+            Height = 1,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Background = lineBrush,
+        });
         fullGrid.Children.Add(fullBar);
 
         // 画布：图片按自身像素尺寸摆放，靠 Transform 缩放/平移 —— 不靠滚动条，
         // 这样「抓手」才是把图拖着走，而不是滚动画布
+        // 画布比面板再低一档色，图片边界看得出来；不抢图片本身的颜色判断
         var fullCanvas = new Canvas
         {
             ClipToBounds = true,
-            Background = new SolidColorBrush(Color.FromRgb(0x12, 0x12, 0x12)),
+            Background = subBrush,
         };
         var fullImg = new Image
         {
@@ -379,18 +390,17 @@ public partial class MainWindow
         Grid.SetRow(fullCanvas, 1);
         fullGrid.Children.Add(fullCanvas);
 
+        // 提示放顶部条里：压在图片上会看不清（尤其浅色主题 + 深色图）
         var fullHint = new TextBlock
         {
             Text = "滚轮缩放　·　按住左键拖动图片　·　Esc 关闭",
-            Foreground = new SolidColorBrush(Color.FromArgb(0xC0, 255, 255, 255)),
+            Foreground = mutedBrush,
             FontSize = 11,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(0, 0, 0, 8),
-            IsHitTestVisible = false,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 10, 0),
         };
-        Grid.SetRow(fullHint, 1);
-        fullGrid.Children.Add(fullHint);
+        Grid.SetColumn(fullHint, 1);
+        fullBar.Children.Add(fullHint);
 
         fullOverlay.Child = fullGrid;
         shell.Children.Add(fullOverlay);
