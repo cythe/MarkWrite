@@ -376,10 +376,9 @@ public partial class MainWindow
         // 缩放框要能点能输入，必须显式打开命中测试
         System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(zoomBox, true);
 
+        // 缩放框不放标题栏（那块是拖拽区，容易点不到），挪到主视图左上角浮着
         var infoRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         infoRow.Children.Add(fullInfo);
-        infoRow.Children.Add(zoomBox);
-        infoRow.Children.Add(zoomPct);
         Grid.SetColumn(infoRow, 0);
         fullBar.Children.Add(infoRow);
         var fullClose = new Button
@@ -419,6 +418,35 @@ public partial class MainWindow
         };
         RenderOptions.SetBitmapScalingMode(fullImg, BitmapScalingMode.NearestNeighbor);
         fullCanvas.Children.Add(fullImg);
+
+        // 缩放浮层：贴在图片区左上角，改比例不用去标题栏找
+        var zoomChip = new Border
+        {
+            Background = panelBrush,
+            BorderBrush = lineBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(10, 5, 8, 5),
+            Opacity = 0.94,
+            Cursor = Cursors.Arrow,
+        };
+        var zoomRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        zoomRow.Children.Add(new TextBlock
+        {
+            Text = "缩放",
+            FontSize = 11.5,
+            Foreground = mutedBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 6, 0),
+        });
+        zoomRow.Children.Add(zoomBox);
+        zoomRow.Children.Add(zoomPct);
+        zoomChip.Child = zoomRow;
+        Canvas.SetLeft(zoomChip, 12);
+        Canvas.SetTop(zoomChip, 12);
+        fullCanvas.Children.Add(zoomChip);
+        // 滚轮在浮层上就改比例，不要穿透去缩放画布
+        zoomChip.PreviewMouseWheel += (_, e) => e.Handled = true;
         // 用 Canvas 绝对定位 + 改 Image 尺寸来做缩放/平移，位置好算也好调
         var imgPan = new TranslateTransform(0, 0);   // 只用于记录左上角坐标
         void PlaceImage()
