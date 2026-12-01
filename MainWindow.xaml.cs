@@ -319,6 +319,7 @@ public partial class MainWindow : Window
         var diffHead = new Grid { Margin = new Thickness(0, 0, 0, 6) };
         diffHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         diffHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        diffHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var diffTitle = new TextBlock
         {
             Text = "选择左边的一项，这里显示它和磁盘文件的差异",
@@ -333,9 +334,22 @@ public partial class MainWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(8, 0, 0, 0),
         };
+        var foldToggle = new Button
+        {
+            Content = "全部展开",
+            Height = 22,
+            Padding = new Thickness(8, 0, 8, 0),
+            Margin = new Thickness(10, 0, 0, 0),
+            FontSize = 11.5,
+            Style = (Style)FindResource("FlatBtn"),
+            Foreground = mutedBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
         Grid.SetColumn(diffSummary, 1);
+        Grid.SetColumn(foldToggle, 2);
         diffHead.Children.Add(diffTitle);
         diffHead.Children.Add(diffSummary);
+        diffHead.Children.Add(foldToggle);
         Grid.SetRow(diffHead, 0);
         right.Children.Add(diffHead);
 
@@ -365,9 +379,67 @@ public partial class MainWindow : Window
         var delBg = new SolidColorBrush(Color.FromArgb(0x22, 0xD9, 0x53, 0x4F));
         addBrush.Freeze(); delBrush.Freeze(); addBg.Freeze(); delBg.Freeze();
 
+        var expandAll = false;
+        var currentLines = new List<DiffLine>();
+
+        TextBlock MakeLine(DiffLine l)
+        {
+            var lineText = new TextBlock
+            {
+                FontFamily = mono,
+                FontSize = 12,
+                TextWrapping = TextWrapping.NoWrap,
+                Padding = new Thickness(6, 0, 6, 0),
+            };
+            var prefix = l.Kind == DiffKind.Add ? "+ " : (l.Kind == DiffKind.Remove ? "− " : "  ");
+            lineText.Inlines.Add(new Run(prefix)
+            {
+                Foreground = l.Kind == DiffKind.Add ? addBrush : (l.Kind == DiffKind.Remove ? delBrush : mutedBrush),
+            });
+            var no = l.Kind == DiffKind.Remove ? l.OldNo : l.NewNo;
+            lineText.Inlines.Add(new Run(no.ToString().PadLeft(4) + " ")
+            {
+                Foreground = mutedBrush,
+                FontSize = 11,
+            });
+            lineText.Inlines.Add(new Run(l.Text)
+            {
+                Foreground = l.Kind == DiffKind.Add ? addBrush : (l.Kind == DiffKind.Remove ? delBrush : fgBrush),
+            });
+            if (l.Kind == DiffKind.Add) lineText.Background = addBg;
+            else if (l.Kind == DiffKind.Remove) lineText.Background = delBg;
+            return lineText;
+        }
+
+        // 折叠条：点一下就地展开这一段（不重算 diff）
+        TextBlock MakeFold(int count, List<DiffLine> hidden)
+        {
+            var fold = new TextBlock
+            {
+                Text = "⋯  折叠 " + count + " 行相同内容（点击展开）",
+                FontFamily = mono,
+                FontSize = 11.5,
+                Foreground = mutedBrush,
+                Background = subBrush,
+                Padding = new Thickness(6, 2, 6, 2),
+                Margin = new Thickness(0, 1, 0, 1),
+                Cursor = Cursors.Hand,
+            };
+            fold.MouseLeftButtonUp += (_, _) =>
+            {
+                var at = diffHost.Children.IndexOf(fold);
+                if (at < 0) return;
+                diffHost.Children.RemoveAt(at);
+                foreach (var l in hidden)
+                    diffHost.Children.Insert(at++, MakeLine(l));
+            };
+            return fold;
+        }
+
         void RenderDiff(RecoveryEntry? e)
         {
             diffHost.Children.Clear();
+            currentLines.Clear();
             if (e == null) return;
 
             var disk = "";
@@ -389,15 +461,22 @@ public partial class MainWindow : Window
             diffSummary.Text = "+" + sum.Added + " 行   −" + sum.Removed + " 行";
             diffSummary.Foreground = sum.Added == 0 && sum.Removed == 0 ? mutedBrush : fgBrush;
 
+            currentLines = lines;
+
+            // 改动多的时候按「上下文 3 行」折起来，只留真正变动的地方
+            var hunks = expandAll
+                ? new List<LineDiff.Hunk> { new(false, 0, lines) }
+                : LineDiff.BuildHunks(lines, 3);
+
             const int MaxRender = 1200;
             var shown = 0;
-            foreach (var l in lines)
+            foreach (var h in hunks)
             {
-                if (shown++ >= MaxRender)
+                if (shown >= MaxRender)
                 {
                     diffHost.Children.Add(new TextBlock
                     {
-                        Text = "…… 还有 " + (lines.Count - MaxRender) + " 行未展开（恢复之后在编辑器里看）",
+                        Text = "…… 还有 " + (lines.Count - shown) + " 行未展开（恢复之后在编辑器里看）",
                         Foreground = mutedBrush,
                         FontSize = 11.5,
                         FontFamily = mono,
@@ -405,37 +484,30 @@ public partial class MainWindow : Window
                     });
                     break;
                 }
-
-                var lineText = new TextBlock
+                if (h.IsFold)
                 {
-                    FontFamily = mono,
-                    FontSize = 12,
-                    TextWrapping = TextWrapping.NoWrap,
-                    Padding = new Thickness(6, 0, 6, 0),
-                };
-                var prefix = l.Kind == DiffKind.Add ? "+ " : (l.Kind == DiffKind.Remove ? "− " : "  ");
-                lineText.Inlines.Add(new Run(prefix)
+                    diffHost.Children.Add(MakeFold(h.FoldCount, h.Lines));
+                    shown += h.FoldCount;
+                    continue;
+                }
+                foreach (var l in h.Lines)
                 {
-                    Foreground = l.Kind == DiffKind.Add ? addBrush : (l.Kind == DiffKind.Remove ? delBrush : mutedBrush),
-                });
-                var no = l.Kind == DiffKind.Remove ? l.OldNo : l.NewNo;
-                lineText.Inlines.Add(new Run(no.ToString().PadLeft(4) + " ")
-                {
-                    Foreground = mutedBrush,
-                    FontSize = 11,
-                });
-                lineText.Inlines.Add(new Run(l.Text)
-                {
-                    Foreground = l.Kind == DiffKind.Add ? addBrush : (l.Kind == DiffKind.Remove ? delBrush : fgBrush),
-                });
-                if (l.Kind == DiffKind.Add) lineText.Background = addBg;
-                else if (l.Kind == DiffKind.Remove) lineText.Background = delBg;
-                diffHost.Children.Add(lineText);
+                    diffHost.Children.Add(MakeLine(l));
+                    shown++;
+                }
             }
         }
 
-        list.SelectionChanged += (_, _) =>
-            RenderDiff(list.SelectedIndex >= 0 && list.SelectedIndex < ordered.Count ? ordered[list.SelectedIndex] : null);
+        RecoveryEntry? CurrentEntry() =>
+            list.SelectedIndex >= 0 && list.SelectedIndex < ordered.Count ? ordered[list.SelectedIndex] : null;
+
+        list.SelectionChanged += (_, _) => RenderDiff(CurrentEntry());
+        foldToggle.Click += (_, _) =>
+        {
+            expandAll = !expandAll;
+            foldToggle.Content = expandAll ? "折叠相同行" : "全部展开";
+            RenderDiff(CurrentEntry());
+        };
         if (ordered.Count > 0) list.SelectedIndex = 0;
 
         // ---- 底栏 ----

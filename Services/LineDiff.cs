@@ -27,6 +27,58 @@ public static class LineDiff
         return Myers(a, b);
     }
 
+
+    /// <summary>一段显示块：要么是折叠占位（FoldCount 行相同内容），要么是若干要显示的行</summary>
+    public sealed record Hunk(bool IsFold, int FoldCount, List<DiffLine> Lines);
+
+    /// <summary>只保留改动处上下 context 行的上下文，中间的相同行折起来（GitHub 那种）。</summary>
+    public static List<Hunk> BuildHunks(List<DiffLine> lines, int context = 3)
+    {
+        var hunks = new List<Hunk>();
+        if (lines.Count == 0) return hunks;
+
+        var keep = new bool[lines.Count];
+        for (int i = 0; i < lines.Count; i++)
+        {
+            if (lines[i].Kind == DiffKind.Same) continue;
+            var from = Math.Max(0, i - context);
+            var to = Math.Min(lines.Count - 1, i + context);
+            for (int j = from; j <= to; j++) keep[j] = true;
+        }
+
+        int idx = 0;
+        while (idx < lines.Count)
+        {
+            if (keep[idx])
+            {
+                var run = new List<DiffLine>();
+                while (idx < lines.Count && keep[idx]) run.Add(lines[idx++]);
+                hunks.Add(new Hunk(false, 0, run));
+            }
+            else
+            {
+                var start = idx;
+                while (idx < lines.Count && !keep[idx]) idx++;
+                var count = idx - start;
+                // 太短的相同段不值得折（折起来反而多一行，不如直接显示）
+                if (count <= context * 2)
+                {
+                    var run = new List<DiffLine>();
+                    for (int j = start; j < idx; j++) run.Add(lines[j]);
+                    hunks.Add(new Hunk(false, 0, run));
+                }
+                else
+                {
+                    // 折叠段落也把行带上：展开时就地插入，不用重算 diff
+                    var run = new List<DiffLine>();
+                    for (int j = start; j < idx; j++) run.Add(lines[j]);
+                    hunks.Add(new Hunk(true, count, run));
+                }
+            }
+        }
+        return hunks;
+    }
+
     /// <summary>+"新增行数" / -"删除行数"</summary>
     public static (int Added, int Removed) Summary(IEnumerable<DiffLine> lines)
     {
