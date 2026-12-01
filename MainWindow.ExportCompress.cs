@@ -18,7 +18,8 @@ public partial class MainWindow
 
     private static string FmtSize(long bytes) =>
         bytes >= 1024 * 1024 ? (bytes / 1024.0 / 1024.0).ToString("0.0") + " MB"
-        : (bytes / 1024.0).ToString("0") + " KB";
+        : bytes >= 1024 ? (bytes / 1024.0).ToString("0") + " KB"
+        : bytes + " B";
 
     /// <summary>
     /// 导出前处理大图：列出所有超过 2MB 的图片，给个质量滑杆和实时预览，

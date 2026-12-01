@@ -124,6 +124,21 @@ public partial class MainWindow
             Margin = new Thickness(0, 0, 12, 0),
         };
         bar.Children.Add(keepOriginal);
+
+        // 删掉的图都在系统回收站里，给个直达入口比写一行提示有用
+        var recycleBtn = new Button
+        {
+            Content = "打开回收站",
+            Height = 24,
+            Padding = new Thickness(8, 0, 8, 0),
+            Style = (Style)FindResource("FlatBtn"),
+            Foreground = mutedBrush,
+            FontSize = 11.5,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(4, 0, 0, 0),
+        };
+        recycleBtn.Click += (_, _) => ShellRecycle.OpenRecycleBin();
+        bar.Children.Add(recycleBtn);
         footer.Children.Add(bar);
 
         var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
@@ -270,7 +285,7 @@ public partial class MainWindow
             if (pick != 1) return;
             var n = ImageAssets.DeleteOrphans(orphans);
             Rebuild();
-            Toast("已删除 " + n + " 张（在回收站里）");
+            Toast("已删除 " + n + " 张，都在系统回收站里，可以还原");
         };
 
         win.ShowDialog();
