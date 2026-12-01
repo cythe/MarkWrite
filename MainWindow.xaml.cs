@@ -46,6 +46,8 @@ public partial class MainWindow : Window
     private readonly RecoveryStore _recovery = new();
     // tabId → 上次写进快照的内容，避免同一份内容反复写盘
     private readonly Dictionary<string, string> _snapshotted = new();
+    // 上次快照时间：大文档降频用
+    private readonly Dictionary<string, DateTime> _snapshotAt = new();
 
     private string EditorDir => Path.Combine(AppContext.BaseDirectory, "Resources", "editor");
 
@@ -130,19 +132,30 @@ public partial class MainWindow : Window
             if (!t.Dirty || string.IsNullOrEmpty(t.Content))
             {
                 // 已经保存（或空文档）的标签没有恢复价值，顺手清掉旧快照
+                _snapshotAt.Remove(t.Id);
                 if (_snapshotted.Remove(t.Id)) _recovery.Remove(t.Id);
                 continue;
             }
             if (_snapshotted.TryGetValue(t.Id, out var last) && last == t.Content) continue;
-            _recovery.Save(new RecoveryEntry
+
+            // 大文档（>2MB）放宽到 30 秒一次：每次都要把整篇序列化成 JSON，太勤会把 UI 拖卡
+            var now = DateTime.Now;
+            if (t.Content.Length > 2_000_000 &&
+                _snapshotAt.TryGetValue(t.Id, out var at) &&
+                (now - at).TotalSeconds < 30) continue;
+
+            var entry = new RecoveryEntry
             {
                 TabId = t.Id,
                 FilePath = t.FilePath,
                 Title = t.SafeName,
                 Content = t.Content,
-                SavedAt = DateTime.Now,
-            });
+                SavedAt = now,
+            };
             _snapshotted[t.Id] = t.Content;
+            _snapshotAt[t.Id] = now;
+            // 序列化 + 写盘放到后台：主线程只挑一份字符串引用，卡顿不再落在输入上
+            _ = Task.Run(() => _recovery.Save(entry));
         }
     }
 
@@ -2966,7 +2979,8 @@ public partial class MainWindow : Window
         try
         {
             var body = await GetRenderedHtmlAsync();
-            var html = Exporter.BuildHtmlDocument(body, _settings.Theme, _settings.FontSize, _settings.PageWidth, EditorDir);
+            var html = Exporter.BuildHtmlDocument(body, _settings.Theme, _settings.FontSize, _settings.PageWidth, EditorDir,
+                dlg.FileName);
             await File.WriteAllTextAsync(dlg.FileName, html, new UTF8Encoding(false));
             Toast("已导出 " + Path.GetFileName(dlg.FileName));
         }
