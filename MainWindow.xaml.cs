@@ -378,9 +378,7 @@ public partial class MainWindow : Window
                 catch { hasFile = false; }
             }
 
-            diffTitle.Text = hasFile
-                ? Path.GetFileName(e.FilePath!) + "  ·  红 = 磁盘上的，绿 = 未保存的"
-                : "（还没保存成文件，整篇都是未保存内容）";
+            diffTitle.Text = hasFile ? Path.GetFileName(e.FilePath!) : "（尚未保存为文件）";
 
             var lines = LineDiff.Compute(disk, e.Content);
             // 末尾那个空行是换行符造成的，别让它占一行
