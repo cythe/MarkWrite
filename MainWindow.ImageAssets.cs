@@ -355,23 +355,29 @@ public partial class MainWindow
         Grid.SetRow(fullBar, 0);
         fullGrid.Children.Add(fullBar);
 
-        var fullScroll = new ScrollViewer
+        // 画布：图片按自身像素尺寸摆放，靠 Transform 缩放/平移 —— 不靠滚动条，
+        // 这样「抓手」才是把图拖着走，而不是滚动画布
+        var fullCanvas = new Canvas
         {
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Padding = new Thickness(10),
+            ClipToBounds = true,
+            Background = new SolidColorBrush(Color.FromRgb(0x12, 0x12, 0x12)),
         };
         var fullImg = new Image
         {
-            Stretch = Stretch.None,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
+            Stretch = Stretch.Fill,
             SnapsToDevicePixels = true,
         };
         RenderOptions.SetBitmapScalingMode(fullImg, BitmapScalingMode.NearestNeighbor);
-        fullScroll.Content = fullImg;
-        Grid.SetRow(fullScroll, 1);
-        fullGrid.Children.Add(fullScroll);
+        fullCanvas.Children.Add(fullImg);
+        // 用 Canvas 绝对定位 + 改 Image 尺寸来做缩放/平移，位置好算也好调
+        var imgPan = new TranslateTransform(0, 0);   // 只用于记录左上角坐标
+        void PlaceImage()
+        {
+            Canvas.SetLeft(fullImg, imgPan.X);
+            Canvas.SetTop(fullImg, imgPan.Y);
+        }
+        Grid.SetRow(fullCanvas, 1);
+        fullGrid.Children.Add(fullCanvas);
 
         var fullHint = new TextBlock
         {
@@ -641,6 +647,16 @@ public partial class MainWindow
                   + (changedFiles > 0 ? "，改了 " + changedFiles + " 篇笔记的引用" : ""));
         }
 
+        void CenterImage()
+        {
+            if (fullImg.Source is not BitmapSource src) return;
+            var cw = fullCanvas.ActualWidth > 0 ? fullCanvas.ActualWidth : 900;
+            var ch = fullCanvas.ActualHeight > 0 ? fullCanvas.ActualHeight : 500;
+            imgPan.X = (cw - src.PixelWidth * fullZoom) / 2;
+            imgPan.Y = (ch - src.PixelHeight * fullZoom) / 2;
+            PlaceImage();
+        }
+
         void ShowFull()
         {
             if (lastBytes == null) { Toast("还没有可看的压缩结果"); return; }
@@ -653,12 +669,14 @@ public partial class MainWindow
                 bmp.EndInit();
                 bmp.Freeze();
                 fullImg.Source = bmp;
-                // 1 图素 = 1 界面单位，才是真正的 100%
+                // 图片控件按自身像素尺寸摆放，1 图素 = 1 界面单位；缩放交给 ScaleTransform
                 fullImg.Width = bmp.PixelWidth;
                 fullImg.Height = bmp.PixelHeight;
                 fullZoom = 1.0;
                 ApplyFullZoom();
                 fullOverlay.Visibility = Visibility.Visible;
+                fullOverlay.UpdateLayout();
+                CenterImage();
                 fullOverlay.Focus();
             }
             catch { Toast("这张图打不开预览"); }
@@ -667,57 +685,68 @@ public partial class MainWindow
         void ApplyFullZoom()
         {
             if (fullImg.Source is not BitmapSource src) return;
+            // 尺寸跟着缩放走（布局尺寸），平移用 TranslateTransform
             fullImg.Width = Math.Max(1, src.PixelWidth * fullZoom);
             fullImg.Height = Math.Max(1, src.PixelHeight * fullZoom);
+            PlaceImage();
             fullInfo.Text = lastInfo + "　·　" + (int)Math.Round(fullZoom * 100) + "%";
         }
 
-        // 滚轮缩放：以鼠标位置为锚点，缩放时鼠标下的那一点尽量不动
-        fullScroll.PreviewMouseWheel += (_, e) =>
+        fullCanvas.SizeChanged += (_, _) =>
         {
-            if (fullImg.Source == null) return;
+            if (fullOverlay.Visibility == Visibility.Visible && fullZoom <= 1.0001) CenterImage();
+        };
+
+        // 滚轮缩放：以鼠标位置为锚点，缩放前后鼠标下那张图的同一点不动
+        fullCanvas.PreviewMouseWheel += (_, e) =>
+        {
+            if (fullImg.Source is not BitmapSource src) return;
             var old = fullZoom;
             var next = Math.Clamp(old * (e.Delta > 0 ? 1.15 : 1 / 1.15), 0.05, 8.0);
-            if (Math.Abs(next - old) < 0.0001) return;
+            if (Math.Abs(next - old) < 0.0001) { e.Handled = true; return; }
 
-            var p = e.GetPosition(fullScroll);
-            var cx = (fullScroll.HorizontalOffset + p.X) / old;   // 鼠标处的图内坐标
-            var cy = (fullScroll.VerticalOffset + p.Y) / old;
+            var p = e.GetPosition(fullCanvas);
+            var ix = (p.X - imgPan.X) / old;      // 鼠标下的图内坐标
+            var iy = (p.Y - imgPan.Y) / old;
             fullZoom = next;
             ApplyFullZoom();
-            fullScroll.UpdateLayout();
-            fullScroll.ScrollToHorizontalOffset(cx * next - p.X);
-            fullScroll.ScrollToVerticalOffset(cy * next - p.Y);
+            imgPan.X = p.X - ix * next;
+            imgPan.Y = p.Y - iy * next;
+            PlaceImage();
             e.Handled = true;
         };
 
-        // 左键拖动 = 抓手平移
-        Point panFrom = default;
+        // 左键拖动 = 抓手：按到哪儿，图就跟着手走到哪儿
         var panning = false;
-        fullImg.Cursor = Cursors.Hand;
-        fullImg.MouseLeftButtonDown += (_, e) =>
+        var panLast = default(Point);
+        fullCanvas.Cursor = Cursors.Hand;
+        fullCanvas.MouseLeftButtonDown += (_, e) =>
         {
             panning = true;
-            panFrom = e.GetPosition(fullScroll);
-            fullImg.Cursor = Cursors.ScrollAll;
-            fullImg.CaptureMouse();
+            panLast = e.GetPosition(fullCanvas);
+            fullCanvas.Cursor = Cursors.ScrollAll;
+            fullCanvas.CaptureMouse();
             e.Handled = true;
         };
-        fullImg.MouseMove += (_, e) =>
+        fullCanvas.MouseMove += (_, e) =>
         {
             if (!panning) return;
-            var now = e.GetPosition(fullScroll);
-            fullScroll.ScrollToHorizontalOffset(fullScroll.HorizontalOffset - (now.X - panFrom.X));
-            fullScroll.ScrollToVerticalOffset(fullScroll.VerticalOffset - (now.Y - panFrom.Y));
+            var now = e.GetPosition(fullCanvas);
+            imgPan.X += now.X - panLast.X;
+            imgPan.Y += now.Y - panLast.Y;
+            PlaceImage();
+            panLast = now;
+            e.Handled = true;
         };
-        fullImg.MouseLeftButtonUp += (_, e) =>
+        fullCanvas.MouseLeftButtonUp += (_, e) =>
         {
             if (!panning) return;
             panning = false;
-            fullImg.Cursor = Cursors.Hand;
-            fullImg.ReleaseMouseCapture();
+            fullCanvas.Cursor = Cursors.Hand;
+            fullCanvas.ReleaseMouseCapture();
             e.Handled = true;
         };
+        fullCanvas.MouseLeave += (_, _) => { if (!panning) fullCanvas.Cursor = Cursors.Hand; };
 
         previewBorder.MouseLeftButtonUp += (_, _) => ShowFull();
         fullClose.Click += (_, _) => fullOverlay.Visibility = Visibility.Collapsed;
