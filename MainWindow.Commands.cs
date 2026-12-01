@@ -33,6 +33,8 @@ public partial class MainWindow
             new("file.reload", "重新载入（丢弃本地修改）", "文件", null, "zhongxin reload", "host", () => Later(ReloadCurrentAsync), true),
             new("file.history", "历史版本…", "文件", null, "lishi history banben", "host", ShowHistory, true),
             new("file.trash", "打开系统回收站", "文件", null, "huishouzhan recycle trash", "host", ShellRecycle.OpenRecycleBin, true),
+            new("file.images", "整理图片…（压缩 / 删无引用）", "文件", null, "zhengli tupian image assets organize", "host",
+                () => _ = ShowImageAssetsAsync(), true),
             new("file.todo", "待办…", "文件", null, "daiban todo renwu", "host", ShowTodos, true),
             new("file.exportHtml", "导出 HTML…", "导出", null, "daochu export html", "host", () => Later(ExportHtmlAsync), true),
             new("file.exportPdf", "导出 PDF…", "导出", null, "daochu export pdf", "host", () => Later(ExportPdfAsync), true),

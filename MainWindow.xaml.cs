@@ -112,6 +112,7 @@ public partial class MainWindow : Window
         // 首次运行的图片位置选择：等编辑器就绪、启动文档也加载完再弹，别把它挡在门外
         if (!_settings.FirstRunDone) _ = ShowFirstRunAfterReadyAsync();
 
+
     }
 
     /// <summary>首次运行的图片位置选择：等页面 ready（启动文档加载完）再弹模态框</summary>
@@ -2988,6 +2989,30 @@ public partial class MainWindow : Window
                 .Where(File.Exists)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
+            // 有没整理过的图（没有 -min 后缀且不小）就先提醒：整理过再导出体积差很多
+            var unopt = imgPaths
+                .Where(p => !Path.GetFileNameWithoutExtension(p).EndsWith("-min", StringComparison.OrdinalIgnoreCase))
+                .Where(p => { try { return new FileInfo(p).Length > 300 * 1024; } catch { return false; } })
+                .ToList();
+            if (unopt.Count > 0)
+            {
+                var pick = AskDialog("有 " + unopt.Count + " 张图片还没整理",
+                    "这些图片没压缩过，直接导出会让 HTML 变得很大。" + Environment.NewLine +
+                    "「先整理图片」可以压缩或清掉没有引用的图，改完再导出。",
+                    new[] { "直接导出", "先整理图片" }, 1, 0);
+                if (pick == 1)
+                {
+                    await ShowImageAssetsAsync();
+                    body = await GetRenderedHtmlAsync();
+                    imgPaths = System.Text.RegularExpressions.Regex
+                        .Matches(body, @"mw-img://local/([^""'\s>]+)")
+                        .Select(m => Uri.UnescapeDataString(m.Groups[1].Value))
+                        .Where(File.Exists)
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                }
+            }
+
             var compressed = await AskCompressLargeImagesAsync(imgPaths);
             if (compressed == null) { Toast("已取消导出"); return; }
             var overrides = compressed.ToDictionary(
@@ -3067,6 +3092,30 @@ public partial class MainWindow : Window
                 .Select(p => p!)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
+            var unoptDoc = docPaths
+                .Where(p => !Path.GetFileNameWithoutExtension(p).EndsWith("-min", StringComparison.OrdinalIgnoreCase))
+                .Where(p => { try { return new FileInfo(p).Length > 300 * 1024; } catch { return false; } })
+                .ToList();
+            if (unoptDoc.Count > 0)
+            {
+                var pick = AskDialog("有 " + unoptDoc.Count + " 张图片还没整理",
+                    "这些图片没压缩过，直接导出会让 docx 变得很大。" + Environment.NewLine +
+                    "「先整理图片」可以压缩或清掉没有引用的图，改完再导出。",
+                    new[] { "直接导出", "先整理图片" }, 1, 0);
+                if (pick == 1)
+                {
+                    await ShowImageAssetsAsync();
+                    md = await GetContentAsync();
+                    docPaths = System.Text.RegularExpressions.Regex
+                        .Matches(md, @"!\[[^\]]*\]\(([^)\s]+)")
+                        .Select(m => DocxExporter.ResolveImageForUi(m.Groups[1].Value, baseDir))
+                        .Where(p => p != null && File.Exists(p))
+                        .Select(p => p!)
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                }
+            }
+
             var compressed = await AskCompressLargeImagesAsync(docPaths);
             if (compressed == null) { Toast("已取消导出"); return; }
 
