@@ -372,6 +372,10 @@ public partial class MainWindow
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(3, 0, 0, 0),
         };
+        // 顶栏落在 WindowChrome 的标题栏区域（CaptionHeight=44），默认只能拖窗口；
+        // 缩放框要能点能输入，必须显式打开命中测试
+        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(zoomBox, true);
+
         var infoRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         infoRow.Children.Add(fullInfo);
         infoRow.Children.Add(zoomBox);
@@ -389,6 +393,7 @@ public partial class MainWindow
             VerticalAlignment = VerticalAlignment.Center,
         };
         Grid.SetColumn(fullClose, 2);
+        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(fullClose, true);
         fullBar.Children.Add(fullClose);
         Grid.SetRow(fullBar, 0);
         fullGrid.Children.Add(new Border
