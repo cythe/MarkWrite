@@ -135,6 +135,8 @@ public partial class MainWindow
             BorderThickness = new Thickness(1),
             Margin = new Thickness(0, 0, 0, 8),
             ClipToBounds = true,
+            Cursor = Cursors.Hand,
+            ToolTip = "点一下按 100% 查看（判断清晰度够不够）",
         };
         var previewGrid = new Grid();
         var previewImg = new Image { Stretch = Stretch.Uniform, Margin = new Thickness(6) };
@@ -197,24 +199,26 @@ public partial class MainWindow
         side.Children.Add(qHint);
 
         // 尺寸：宽 × 高 + 锁定比例
+        // 宽 [  ]  🔗  高 [  ] —— 锁就夹在两个框中间，和图片软件的手感一致
         var sizeRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
         sizeRow.Children.Add(new TextBlock { Text = "宽", FontSize = 11.5, Foreground = mutedBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
-        var wBox = new TextBox { Width = 62, Height = 24, FontSize = 11.5, VerticalContentAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center };
+        var wBox = new TextBox { Width = 64, Height = 24, FontSize = 11.5, VerticalContentAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center };
         sizeRow.Children.Add(wBox);
-        sizeRow.Children.Add(new TextBlock { Text = "×", FontSize = 11.5, Foreground = mutedBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 6, 0) });
-        var hBox = new TextBox { Width = 62, Height = 24, FontSize = 11.5, VerticalContentAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center };
-        sizeRow.Children.Add(hBox);
         var lockBtn = new System.Windows.Controls.Primitives.ToggleButton
         {
             Content = "🔗",
             IsChecked = true,
             Height = 24,
             Width = 30,
-            Margin = new Thickness(8, 0, 0, 0),
-            ToolTip = "锁定比例：改一边另一边跟着算（和图片软件里的锁一样）",
+            Margin = new Thickness(6, 0, 6, 0),
+            ToolTip = "锁定比例：改一边另一边跟着算（点开就是不等比）",
             VerticalAlignment = VerticalAlignment.Center,
+            Cursor = Cursors.Hand,
         };
         sizeRow.Children.Add(lockBtn);
+        sizeRow.Children.Add(new TextBlock { Text = "高", FontSize = 11.5, Foreground = mutedBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
+        var hBox = new TextBox { Width = 64, Height = 24, FontSize = 11.5, VerticalContentAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center };
+        sizeRow.Children.Add(hBox);
         side.Children.Add(sizeRow);
 
         var sizeHint = new TextBlock
@@ -296,19 +300,94 @@ public partial class MainWindow
         Grid.SetRow(footer, 3);
         root.Children.Add(footer);
 
-        win.Content = new Border
+        var shell = new Grid();
+        shell.Children.Add(new Border
         {
             BorderBrush = lineBrush,
             BorderThickness = new Thickness(1),
             Background = panelBrush,
             Child = root,
+        });
+
+        /* ---------- 100% 看图遮罩（点预览框打开，看压缩后原尺寸够不够用） ---------- */
+        var fullOverlay = new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(0xE0, 0, 0, 0)),
+            Visibility = Visibility.Collapsed,
+            Focusable = true,
         };
+        var fullGrid = new Grid();
+        fullGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(38) });
+        fullGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        var fullBar = new Grid();
+        fullBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        fullBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var fullInfo = new TextBlock
+        {
+            Foreground = Brushes.White,
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(14, 0, 0, 0),
+        };
+        fullBar.Children.Add(fullInfo);
+        var fullClose = new Button
+        {
+            Content = "✕",
+            Width = 38,
+            Height = 28,
+            Margin = new Thickness(0, 0, 8, 0),
+            Style = (Style)FindResource("FlatBtn"),
+            Foreground = Brushes.White,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(fullClose, 1);
+        fullBar.Children.Add(fullClose);
+        Grid.SetRow(fullBar, 0);
+        fullGrid.Children.Add(fullBar);
+
+        var fullScroll = new ScrollViewer
+        {
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Padding = new Thickness(10),
+        };
+        var fullImg = new Image
+        {
+            Stretch = Stretch.None,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            SnapsToDevicePixels = true,
+        };
+        RenderOptions.SetBitmapScalingMode(fullImg, BitmapScalingMode.NearestNeighbor);
+        fullScroll.Content = fullImg;
+        Grid.SetRow(fullScroll, 1);
+        fullGrid.Children.Add(fullScroll);
+
+        var fullHint = new TextBlock
+        {
+            Text = "100% 实际像素　·　滚轮滚动查看　·　Esc 关闭",
+            Foreground = new SolidColorBrush(Color.FromArgb(0xC0, 255, 255, 255)),
+            FontSize = 11,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 0, 8),
+            IsHitTestVisible = false,
+        };
+        Grid.SetRow(fullHint, 1);
+        fullGrid.Children.Add(fullHint);
+
+        fullOverlay.Child = fullGrid;
+        shell.Children.Add(fullOverlay);
+        win.Content = shell;
 
         /* ================= 状态 ================= */
         var rows = new List<(Border El, CheckBox Box, AssetInfo Info)>();
         var scan = default(ImageAssets.ScanResult);
         AssetInfo? selected = null;
         var previewGen = 0;
+        byte[]? lastBytes = null;      // 最近一次预览编码结果，供 100% 查看
+        int lastW = 0, lastH = 0;
+        var lastInfo = "";
         var suppressSync = false;
 
         var lockAspect = _settings.ImageLockAspect;
@@ -451,6 +530,14 @@ public partial class MainWindow
             {
                 previewImg.Source = LoadPreview(it.Path, 520);
                 newLine.Text = "这张已经压缩过（-min）；要重新压就先取消勾选「压缩后保留原图」再处理原图。";
+                try
+                {
+                    lastBytes = File.ReadAllBytes(it.Path);
+                    lastW = it.Width;
+                    lastH = it.Height;
+                    lastInfo = Path.GetFileName(it.Path) + "　" + it.Width + "×" + it.Height + "　" + FmtSize(it.Size);
+                }
+                catch { lastBytes = null; }
                 return;
             }
             var gen = ++previewGen;
@@ -471,6 +558,10 @@ public partial class MainWindow
                 var ratio = origSize > 0 ? (double)res.Bytes.Length / origSize : 1;
                 newLine.Text = "压缩后　" + res.Width + "×" + res.Height + "　" + FmtSize(res.Bytes.Length)
                     + "　（" + (ratio <= 1 ? "省 " + (int)Math.Round((1 - ratio) * 100) + "%" : "反而大 " + (int)Math.Round((ratio - 1) * 100) + "%") + "）";
+                lastBytes = res.Bytes;
+                lastW = res.Width;
+                lastH = res.Height;
+                lastInfo = Path.GetFileName(path) + "　" + res.Width + "×" + res.Height + "　" + FmtSize(res.Bytes.Length);
                 try
                 {
                     var bmp = new BitmapImage();
@@ -538,6 +629,40 @@ public partial class MainWindow
                   + (skipped > 0 ? "；" + skipped + " 张已经够小，跳过" : "")
                   + (changedFiles > 0 ? "，改了 " + changedFiles + " 篇笔记的引用" : ""));
         }
+
+        void ShowFull()
+        {
+            if (lastBytes == null) { Toast("还没有可看的压缩结果"); return; }
+            try
+            {
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.StreamSource = new MemoryStream(lastBytes);
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.EndInit();
+                bmp.Freeze();
+                fullImg.Source = bmp;
+                // 1 图素 = 1 界面单位，才是真正的 100%
+                fullImg.Width = bmp.PixelWidth;
+                fullImg.Height = bmp.PixelHeight;
+                fullInfo.Text = lastInfo;
+                fullOverlay.Visibility = Visibility.Visible;
+                fullOverlay.Focus();
+            }
+            catch { Toast("这张图打不开预览"); }
+        }
+
+        previewBorder.MouseLeftButtonUp += (_, _) => ShowFull();
+        fullClose.Click += (_, _) => fullOverlay.Visibility = Visibility.Collapsed;
+        fullOverlay.MouseLeftButtonDown += (_, e) => { if (e.OriginalSource == fullOverlay) fullOverlay.Visibility = Visibility.Collapsed; };
+        win.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape && fullOverlay.Visibility == Visibility.Visible)
+            {
+                fullOverlay.Visibility = Visibility.Collapsed;
+                e.Handled = true;
+            }
+        };
 
         /* ================= 事件 ================= */
         closeBtn.Click += (_, _) => win.Close();
