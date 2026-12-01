@@ -32,7 +32,8 @@ const withTable = base.spec.nodes.addBefore('blockquote', 'table_raw', {
 // 列表标记字符要原样记住（"-" / "*" / "+"，有序列表的 "." 或 ")"），
 // 不然用户写的 * 列表过一遍编辑器就全变成 - 了
 // table 自己带 alignment 列表，序列化时用来写 |:---:| 那一行
-tn.table = { ...tn.table, attrs: { aligns: { default: [] } } };
+// aligned：源码里是否按显示宽度补齐（类似 vim Tabular）。只是序列化选项，不改渲染。
+tn.table = { ...tn.table, attrs: { aligns: { default: [] }, aligned: { default: false } } };
 const withTableNodes = withTable.append(tn);
 
 const withBullet = withTableNodes

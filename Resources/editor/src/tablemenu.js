@@ -248,6 +248,24 @@ export function buildTableMenu(view, closeAll, place, confirmFn) {
 
   box.appendChild(Object.assign(document.createElement('div'), { className: 'cm-sep' }));
 
+  // ---- 排版：等宽对齐（类似 vim 的 Tabular） ----
+  const layoutRow = mkRow('排版');
+  const layoutGroup = mkGroup(layoutRow);
+  const aligned = !!(cell && cell.found.node.attrs.aligned);
+  put(layoutGroup, mkBtn(aligned ? '改为紧凑' : '等宽对齐', aligned
+    ? '去掉补空格，恢复成 | a | b | 的紧凑写法'
+    : '按显示宽度补空格，源码里各列对齐（中文按两列算）', () => {
+    const c = currentCell(view);
+    if (!c) return;
+    closeAll();
+    const node = c.found.node;
+    view.dispatch(view.state.tr.setNodeMarkup(c.found.start - 1, null, { ...node.attrs, aligned: !node.attrs.aligned }));
+    view.focus();
+  }));
+  box.appendChild(layoutRow);
+
+  box.appendChild(Object.assign(document.createElement('div'), { className: 'cm-sep' }));
+
   // ---- 删整表：单独一行、危险色、先确认 ----
   const tableRow = document.createElement('div');
   tableRow.className = 'cm-row cm-center-row';

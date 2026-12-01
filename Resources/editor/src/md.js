@@ -15,6 +15,7 @@ import Token from 'markdown-it/lib/token.mjs';
 import { MarkdownParser, defaultMarkdownParser } from 'prosemirror-markdown';
 import { EditorState } from 'prosemirror-state';
 import { schema, isTask } from './schema.js';
+import { renderTableMd } from './table-align.js';
 
 export const IND = 4;
 
@@ -359,7 +360,14 @@ export function buildTableNode(raw) {
     }
     return schema.nodes.table_row.create(null, made);
   });
-  return schema.nodes.table.create({ aligns }, nodeRows);
+  const table = schema.nodes.table.create({ aligns }, nodeRows);
+  // 源文件本来就是补齐过的（比如用 Tabular 对齐过）就记住这个意图，保存时继续按等宽写回
+  try {
+    const want = renderTableMd(table, '', true);
+    const have = lines.map((l) => l.replace(/\s+$/, '')).join(String.fromCharCode(10));
+    if (want === have) table.attrs.aligned = true;
+  } catch { }
+  return table;
 }
 
 /* 把一段 GFM 表格原文渲染成 <table>（只读展示用）。
@@ -477,7 +485,7 @@ function paragraphText(node, indent) {
 
 /* 单元格内容：走 inline() 保住粗体/链接/行内代码，换行写成 <br>
    （GFM 表格里一个单元格只能占一行，多段/硬换行都压成 <br>） */
-function cellMd(cell) {
+export function cellMd(cell) {
   const parts = [];
   cell.forEach((blk) => {
     if (blk.isTextblock) parts.push(inline(blk).replace(/\n/g, '<br>'));
@@ -505,21 +513,8 @@ function oneBlock(node, indent, ctx) {
       return pad + '$$' + String.fromCharCode(10) + (node.attrs.text || '') + String.fromCharCode(10) + pad + '$$';
     case 'table_raw':
       return node.attrs.raw;
-    case 'table': {
-      const out = [];
-      node.forEach((row, _off, ri) => {
-        const cells = [];
-        const delims = [];
-        row.forEach((cell, __, ci) => {
-          cells.push(cellMd(cell));
-          const a = cell.attrs.alignment || (node.attrs.aligns || [])[ci];
-          delims.push(a === 'center' ? ':---:' : a === 'right' ? '---:' : a === 'left' ? ':---' : '---');
-        });
-        out.push(pad + '| ' + cells.join(' | ') + ' |');
-        if (ri === 0) out.push(pad + '| ' + delims.join(' | ') + ' |');
-      });
-      return out.join('\n');
-    }
+    case 'table':
+      return renderTableMd(node, pad, !!node.attrs.aligned);
     case 'bullet_list':
       return listBody(node, indent, ctx, (node.attrs.bullet || '-') + ' ');
     case 'ordered_list': {

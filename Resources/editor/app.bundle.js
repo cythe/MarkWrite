@@ -20145,12 +20145,12 @@
             if (!this.atBlank())
               this.append("\n");
             if (size > 1) {
-              let delimMin = this.delim;
-              let trim = /\s+$/.exec(delimMin);
+              let delimMin2 = this.delim;
+              let trim = /\s+$/.exec(delimMin2);
               if (trim)
-                delimMin = delimMin.slice(0, delimMin.length - trim[0].length);
+                delimMin2 = delimMin2.slice(0, delimMin2.length - trim[0].length);
               for (let i = 1; i < size; i++)
-                this.append(delimMin + "\n");
+                this.append(delimMin2 + "\n");
             }
             this.closed = null;
           }
@@ -20487,7 +20487,7 @@
         parseDOM: [{ tag: "div[data-table-raw]", getAttrs: (dom) => ({ raw: dom.getAttribute("data-raw") || "" }) }],
         toDOM: (node) => ["div", { class: "table-raw", "data-table-raw": "1", "data-raw": node.attrs.raw }, node.attrs.raw]
       });
-      tn.table = { ...tn.table, attrs: { aligns: { default: [] } } };
+      tn.table = { ...tn.table, attrs: { aligns: { default: [] }, aligned: { default: false } } };
       withTableNodes = withTable.append(tn);
       withBullet = withTableNodes.update("bullet_list", { ...withTable.get("bullet_list"), attrs: { bullet: { default: "-" } } }).update("ordered_list", {
         ...withTable.get("ordered_list"),
@@ -20558,11 +20558,83 @@
     }
   });
 
+  // Resources/editor/src/table-align.js
+  function charWidth(cp) {
+    return cp >= 4352 && (cp <= 4447 || cp === 9001 || cp === 9002 || cp >= 11904 && cp <= 42191 && cp !== 12351 || cp >= 44032 && cp <= 55203 || cp >= 63744 && cp <= 64255 || cp >= 65072 && cp <= 65135 || cp >= 65280 && cp <= 65376 || cp >= 65504 && cp <= 65510 || cp >= 127744 && cp <= 129791) ? 2 : 1;
+  }
+  function displayWidth(str) {
+    let w = 0;
+    for (const ch of String(str)) w += charWidth(ch.codePointAt(0));
+    return w;
+  }
+  function padCell(str, width, align) {
+    const padLen = Math.max(0, width - displayWidth(str));
+    if (padLen === 0) return str;
+    if (align === "right") return " ".repeat(padLen) + str;
+    if (align === "center") {
+      const l = Math.floor(padLen / 2);
+      return " ".repeat(l) + str + " ".repeat(padLen - l);
+    }
+    return str + " ".repeat(padLen);
+  }
+  function delimMin(align) {
+    return align === "center" ? 5 : align === "right" || align === "left" ? 4 : 3;
+  }
+  function delimFor(align, width) {
+    const w = Math.max(delimMin(align), width);
+    if (align === "center") return ":" + "-".repeat(w - 2) + ":";
+    if (align === "right") return "-".repeat(w - 1) + ":";
+    if (align === "left") return ":" + "-".repeat(w - 1);
+    return "-".repeat(w);
+  }
+  function renderTableMd(node, prefix, aligned) {
+    const rows2 = [];
+    node.forEach((row) => {
+      const cells = [];
+      const aligns = [];
+      row.forEach((cell, __, ci) => {
+        cells.push(cellMd(cell));
+        aligns.push(cell.attrs.alignment || (node.attrs.aligns || [])[ci] || null);
+      });
+      rows2.push({ cells, aligns });
+    });
+    if (!rows2.length) return "";
+    const cols = Math.max(...rows2.map((r) => r.cells.length));
+    const widths = new Array(cols).fill(3);
+    if (aligned) {
+      rows2.forEach((r) => {
+        for (let i = 0; i < cols; i++) {
+          widths[i] = Math.max(widths[i], displayWidth(r.cells[i] || ""));
+          widths[i] = Math.max(widths[i], delimMin(r.aligns[i]));
+        }
+      });
+    }
+    const out = [];
+    rows2.forEach((r, ri) => {
+      const parts = [];
+      const ds = [];
+      for (let i = 0; i < cols; i++) {
+        const text2 = r.cells[i] == null ? "" : r.cells[i];
+        parts.push(aligned ? padCell(text2, widths[i], r.aligns[i]) : text2);
+        ds.push(aligned ? padCell(delimFor(r.aligns[i], widths[i]), widths[i], "left") : delimFor(r.aligns[i], 3));
+      }
+      out.push(prefix + "| " + parts.join(" | ") + " |");
+      if (ri === 0) out.push(prefix + "| " + ds.join(" | ") + " |");
+    });
+    return out.join(String.fromCharCode(10));
+  }
+  var init_table_align = __esm({
+    "Resources/editor/src/table-align.js"() {
+      init_md();
+    }
+  });
+
   // Resources/editor/src/md.js
   var md_exports = {};
   __export(md_exports, {
     IND: () => IND,
     buildTableNode: () => buildTableNode,
+    cellMd: () => cellMd,
     parseMarkdown: () => parseMarkdown,
     parser: () => parser,
     renderTableHTML: () => renderTableHTML,
@@ -20752,7 +20824,14 @@
       }
       return schema2.nodes.table_row.create(null, made);
     });
-    return schema2.nodes.table.create({ aligns }, nodeRows);
+    const table2 = schema2.nodes.table.create({ aligns }, nodeRows);
+    try {
+      const want = renderTableMd(table2, "", true);
+      const have = lines.map((l) => l.replace(/\s+$/, "")).join(String.fromCharCode(10));
+      if (want === have) table2.attrs.aligned = true;
+    } catch {
+    }
+    return table2;
   }
   function renderTableHTML(raw) {
     return mdBase.render(String(raw || ""));
@@ -20866,21 +20945,8 @@
         return pad + "$$" + String.fromCharCode(10) + (node.attrs.text || "") + String.fromCharCode(10) + pad + "$$";
       case "table_raw":
         return node.attrs.raw;
-      case "table": {
-        const out = [];
-        node.forEach((row, _off, ri) => {
-          const cells = [];
-          const delims2 = [];
-          row.forEach((cell, __, ci) => {
-            cells.push(cellMd(cell));
-            const a = cell.attrs.alignment || (node.attrs.aligns || [])[ci];
-            delims2.push(a === "center" ? ":---:" : a === "right" ? "---:" : a === "left" ? ":---" : "---");
-          });
-          out.push(pad + "| " + cells.join(" | ") + " |");
-          if (ri === 0) out.push(pad + "| " + delims2.join(" | ") + " |");
-        });
-        return out.join("\n");
-      }
+      case "table":
+        return renderTableMd(node, pad, !!node.attrs.aligned);
       case "bullet_list":
         return listBody(node, indent, ctx, (node.attrs.bullet || "-") + " ");
       case "ordered_list": {
@@ -20949,6 +21015,7 @@
       init_dist8();
       init_dist4();
       init_schema();
+      init_table_align();
       IND = 4;
       mdBase = lib_default({ html: true, linkify: false });
       mdBase.disable("escape");
@@ -22763,6 +22830,19 @@
       mkAlign("\u53F3", "right", "\u8FD9\u4E00\u5217\u53F3\u5BF9\u9F50")
     );
     box.appendChild(alignRow);
+    box.appendChild(Object.assign(document.createElement("div"), { className: "cm-sep" }));
+    const layoutRow = mkRow("\u6392\u7248");
+    const layoutGroup = mkGroup(layoutRow);
+    const aligned = !!(cell && cell.found.node.attrs.aligned);
+    put(layoutGroup, mkBtn(aligned ? "\u6539\u4E3A\u7D27\u51D1" : "\u7B49\u5BBD\u5BF9\u9F50", aligned ? "\u53BB\u6389\u8865\u7A7A\u683C\uFF0C\u6062\u590D\u6210 | a | b | \u7684\u7D27\u51D1\u5199\u6CD5" : "\u6309\u663E\u793A\u5BBD\u5EA6\u8865\u7A7A\u683C\uFF0C\u6E90\u7801\u91CC\u5404\u5217\u5BF9\u9F50\uFF08\u4E2D\u6587\u6309\u4E24\u5217\u7B97\uFF09", () => {
+      const c = currentCell(view2);
+      if (!c) return;
+      closeAll();
+      const node = c.found.node;
+      view2.dispatch(view2.state.tr.setNodeMarkup(c.found.start - 1, null, { ...node.attrs, aligned: !node.attrs.aligned }));
+      view2.focus();
+    }));
+    box.appendChild(layoutRow);
     box.appendChild(Object.assign(document.createElement("div"), { className: "cm-sep" }));
     const tableRow = document.createElement("div");
     tableRow.className = "cm-row cm-center-row";
@@ -25276,6 +25356,9 @@
         }
         break;
       }
+      case "alignTables":
+        setTablesAligned(m.on !== false);
+        break;
       case "insertTable":
         showTablePicker(view);
         break;
@@ -25701,6 +25784,19 @@
       window.scrollBy(0, delta);
     }
   }
+  function setTablesAligned(aligned) {
+    let tr = view.state.tr;
+    let n = 0;
+    view.state.doc.descendants((node, pos) => {
+      if (node.type.name !== "table") return true;
+      if (!!node.attrs.aligned === aligned) return true;
+      tr = tr.setNodeMarkup(pos, null, { ...node.attrs, aligned });
+      n++;
+      return true;
+    });
+    if (n) view.dispatch(tr.scrollIntoView());
+    return n;
+  }
   var outlineActivePos = null;
   var outlineTimer = null;
   function currentHeadingPos() {
@@ -25781,6 +25877,7 @@
     nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
     // 排查用：暴露 prosemirror-tables 的几个定位工具
     tables: { findTable, TableMap, isInTable, goToNextCell },
+    alignTables: (on) => setTablesAligned(on !== false),
     outlineProbe: () => ({ current: currentHeadingPos(), last: outlineActivePos }),
     gotoBlock: (pos) => {
       scrollBlockToMiddle(Number(pos));

@@ -1569,6 +1569,9 @@ function onHost(msg) {
       }
       break;
     }
+    case 'alignTables':
+      setTablesAligned(m.on !== false);
+      break;
     case 'insertTable':
       showTablePicker(view);
       break;
@@ -2044,6 +2047,22 @@ function scrollBlockToMiddle(pos, ratio) {
   }
 }
 
+/* 表格等宽对齐：把所有表（或指定一张）标成 aligned，序列化时按显示宽度补齐。
+   不做成"每次保存都自动对齐"，是因为那会改动用户所有历史文档的字节。 */
+function setTablesAligned(aligned) {
+  let tr = view.state.tr;
+  let n = 0;
+  view.state.doc.descendants((node, pos) => {
+    if (node.type.name !== 'table') return true;
+    if (!!node.attrs.aligned === aligned) return true;
+    tr = tr.setNodeMarkup(pos, null, { ...node.attrs, aligned });
+    n++;
+    return true;
+  });
+  if (n) view.dispatch(tr.scrollIntoView());
+  return n;
+}
+
 /* ---------------- 大纲跟随滚动 ----------------
    滚动时算出"当前在屏幕顶部的那一节"（viewport 里 top <= 60 的最后一个标题），
    变了才发一次 {type:'outlineActive', pos} —— 宿主据此高亮侧栏大纲。
@@ -2137,6 +2156,7 @@ window.MW = {
   nextCell: (dir) => goToNextCell(dir)(view.state, view.dispatch),
   // 排查用：暴露 prosemirror-tables 的几个定位工具
   tables: { findTable, TableMap, isInTable, goToNextCell },
+  alignTables: (on) => setTablesAligned(on !== false),
   outlineProbe: () => ({ current: currentHeadingPos(), last: outlineActivePos }),
   gotoBlock: (pos) => { scrollBlockToMiddle(Number(pos)); },
   debugQuoteBackspace: () => quoteBackspace(view.state, view.dispatch),

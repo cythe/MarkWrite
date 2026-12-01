@@ -82,6 +82,8 @@ public partial class MainWindow
             new("para.table", "表格…", "段落", null, "biaoge table", "host", () => Send(new { cmd = "insertTable" }), true),
             new("para.code", "代码块", "段落", null, "daima code block", "host", () => InsertSnippet("```\n\n```\n\n"), true),
             new("para.math", "公式块", "段落", null, "gongshi math formula", "host", () => InsertSnippet("$$\n\n$$\n\n"), true),
+            new("table.align", "表格等宽对齐（本文件）", "段落", null, "biaoge duiqi align tabular table", "host",
+                () => Send(new { cmd = "alignTables", on = true }), true),
             new("para.mermaid", "Mermaid 图", "段落", null, "mermaid tu graph", "host", () => InsertSnippet("```mermaid" + Environment.NewLine + "graph LR" + Environment.NewLine + "  A --> B" + Environment.NewLine + "```" + Environment.NewLine + Environment.NewLine), true),
             new("para.image", "插入图片…", "段落", null, "tupian image insert", "host", () => Later(PickImageAsync), true),
 
