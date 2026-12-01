@@ -572,7 +572,11 @@ public partial class MainWindow : Window
                     break;
 
                 case "splitState":
-                    if (root.TryGetProperty("mode", out var sm)) _splitMode = sm.GetString() ?? "off";
+                    if (root.TryGetProperty("mode", out var sm))
+                    {
+                        _splitMode = sm.GetString() ?? "off";
+                        if (_splitMode == "off") _splitOtherPath = null;   // 页面点 ✕ 关掉后，宿主别还惦记着那篇
+                    }
                     break;
 
                 case "replaceDone": {

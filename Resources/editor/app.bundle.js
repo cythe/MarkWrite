@@ -25403,7 +25403,7 @@
     closeEl.id = "side-close";
     closeEl.textContent = "\u2715";
     closeEl.title = "\u5173\u95ED\u5206\u5C4F";
-    closeEl.addEventListener("click", () => post3({ type: "splitClose" }));
+    closeEl.addEventListener("click", () => splitOff());
     head.appendChild(titleEl);
     head.appendChild(closeEl);
     const page = document.createElement("div");

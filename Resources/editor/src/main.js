@@ -1716,7 +1716,8 @@ function ensureSidePane() {
   closeEl.id = 'side-close';
   closeEl.textContent = '✕';
   closeEl.title = '关闭分屏';
-  closeEl.addEventListener('click', () => post({ type: 'splitClose' }));
+  // 关闭要在这里收尾：只发消息给宿主的话，页面自己的 #side 没人拆（旧 bug：点 ✕ 没反应）
+  closeEl.addEventListener('click', () => splitOff());
   head.appendChild(titleEl);
   head.appendChild(closeEl);
 
