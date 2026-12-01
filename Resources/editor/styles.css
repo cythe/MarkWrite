@@ -705,6 +705,8 @@ html[data-theme="night"] { color-scheme: dark; }
   cursor: default;
 }
 
+.cm-center-row { justify-content: center; }
+
 /* 危险动作：只包住文字，不铺满整行 */
 .cm-row > .cm-btn.cm-danger {
   flex: 0 0 auto;

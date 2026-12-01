@@ -250,7 +250,7 @@ export function buildTableMenu(view, closeAll, place, confirmFn) {
 
   // ---- 删整表：单独一行、危险色、先确认 ----
   const tableRow = document.createElement('div');
-  tableRow.className = 'cm-row';
+  tableRow.className = 'cm-row cm-center-row';
   const delTable = mkBtn('删除表格', '删掉整个表格（会先确认）', async () => {
     closeAll();
     let ok = 1;

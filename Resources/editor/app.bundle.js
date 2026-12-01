@@ -22765,7 +22765,7 @@
     box.appendChild(alignRow);
     box.appendChild(Object.assign(document.createElement("div"), { className: "cm-sep" }));
     const tableRow = document.createElement("div");
-    tableRow.className = "cm-row";
+    tableRow.className = "cm-row cm-center-row";
     const delTable = mkBtn("\u5220\u9664\u8868\u683C", "\u5220\u6389\u6574\u4E2A\u8868\u683C\uFF08\u4F1A\u5148\u786E\u8BA4\uFF09", async () => {
       closeAll();
       let ok = 1;
