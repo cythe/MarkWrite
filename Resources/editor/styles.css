@@ -787,6 +787,30 @@ html[data-theme="night"] { color-scheme: dark; }
   color: var(--fg-muted);
 }
 
+/* ---------- ![ 图片路径补全：带缩略图，能一眼认出是哪张 ---------- */
+.img-pop {
+  min-width: 260px;
+  max-width: 420px;
+}
+.img-pop-item {
+  align-items: center;
+  gap: 9px;
+  padding: 4px 6px;
+}
+.img-pop-thumb {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: var(--hover);
+}
+.img-pop-item .wiki-pop-name {
+  flex: 1 1 auto;
+  text-align: left;
+}
+
 /* ---------- 多光标（Ctrl+左键加的额外插入点） ---------- */
 .mc-layer {
   position: fixed;

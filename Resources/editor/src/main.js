@@ -22,6 +22,7 @@ import { schema, isTask } from './schema.js';
 import { parseMarkdown, serializeMarkdown, renderTableHTML, IND } from './md.js';
 import { installContextMenu, showTablePicker } from './contextmenu.js';
 import { installWikiAutocomplete, setWikiCandidates } from './wikiauto.js';
+import { installImageAutocomplete, setImageCandidates } from './imageauto.js';
 import { multiCursorPlugin, addCursor, clearCursors, extraRanges, isComposing, noteCompositionMeta } from './multicursor.js';
 import { hideWikiPreview } from './wikipreview.js';
 
@@ -353,6 +354,13 @@ function buildPlugins() {
         return state.tr.replaceWith(start, end,
           schema.nodes.wikilink.create({ target: target.trim(), alias: alias.trim(), anchor }));
       }),
+      // 手打 ![alt](path) 收尾就变图片节点（补全插入走 imageauto，这里是兜底）
+      new InputRule(/!\[([^\]\n]*)\]\(([^)\n]+)\)$/, (state, match, start, end) => {
+        const src = match[2].trim();
+        if (!src) return null;
+        return state.tr.replaceWith(start, end,
+          schema.nodes.image.create({ src, alt: match[1] || '', title: null }));
+      }),
       wrappingInputRule(/^\s*([-+*])\s$/, schema.nodes.bullet_list),
       wrappingInputRule(/^(\d+)\.\s$/, schema.nodes.ordered_list, (m) => ({ order: +m[1] })),
       wrappingInputRule(/^\s*>\s$/, schema.nodes.blockquote),
@@ -412,7 +420,7 @@ function buildPlugins() {
 
   // installWikiAutocomplete 必须在最前面：候选面板打开时 Enter/Tab 要先被它吃掉，
   // 排在 keymap 后面的话回车会先被"拆块"处理，双链插不进去
-  return [multiCursorPlugin(), installWikiAutocomplete(), rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge, markSrcPlugin(), findDecoPlugin,
+  return [multiCursorPlugin(), installWikiAutocomplete(), installImageAutocomplete(), rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge, markSrcPlugin(), findDecoPlugin,
     tableArrowsPlugin, columnResizing({ handleWidth: 6, cellMinWidth: 56 }), tableEditing()];
 }
 
@@ -1489,6 +1497,9 @@ function onHost(msg) {
     }
     case 'wikiCandidates':
       setWikiCandidates(m.items || []);
+      break;
+    case 'imageCandidates':
+      setImageCandidates(m.items || []);
       break;
     case 'getContent':
       post({ type: 'content', md: currentMarkdown() });

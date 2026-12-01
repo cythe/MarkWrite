@@ -111,6 +111,8 @@ public partial class MainWindow : Window
 
         // 首次运行的图片位置选择：等编辑器就绪、启动文档也加载完再弹，别把它挡在门外
         if (!_settings.FirstRunDone) _ = ShowFirstRunAfterReadyAsync();
+        if (Environment.GetEnvironmentVariable("MW_TEST_UI") == "images")
+            _ = Task.Delay(5000).ContinueWith(_ => Dispatcher.BeginInvoke(new Action(() => _ = ShowImageAssetsAsync())));
 
 
 
@@ -825,6 +827,7 @@ public partial class MainWindow : Window
                     FlushPending();
                     SendPrefs();
                     RefreshWikiCandidates();
+        RefreshImageCandidates();
                     // 启动文件可能已经在 SwitchToAsync 里加载过了，别重复发一次 load
                     if (_current != null && _editorTab == null) LoadTabIntoEditor(_current);
                     break;
@@ -1337,6 +1340,66 @@ public partial class MainWindow : Window
         Send(new { cmd = "wikiCandidates", items });
     }
 
+    /// <summary>
+    /// 把当前笔记能用到的图片发给页面，供 ![ 补全用：
+    /// 笔记目录本身、assets/（递归两层）、&lt;笔记名&gt;.assets/。路径都是相对笔记目录的，
+    /// 和 ImageStore 写进 markdown 的形态一致，补全插进去就能直接渲染。
+    /// </summary>
+    private async void RefreshImageCandidates()
+    {
+        if (!_ready) return;
+        var docPath = _current?.FilePath;
+        var root = docPath != null ? Path.GetDirectoryName(docPath) : _folderRoot;
+        if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
+        {
+            Send(new { cmd = "imageCandidates", items = Array.Empty<object>() });
+            return;
+        }
+        var noteName = docPath != null ? Path.GetFileNameWithoutExtension(docPath) : null;
+        List<object> items;
+        try { items = await Task.Run(() => ScanImagePaths(root!, noteName)); }
+        catch (Exception ex) { MWLOG("IMG 扫描失败: " + ex.Message); return; }
+        Send(new { cmd = "imageCandidates", items });
+    }
+
+    private static readonly string[] ImageExts = { ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg" };
+
+    private static List<object> ScanImagePaths(string root, string? noteName)
+    {
+        var found = new List<(string Rel, string Name, string Size, string Url)>();
+        var dirs = new List<string> { root };
+        var shared = Path.Combine(root, "assets");
+        if (Directory.Exists(shared)) dirs.Add(shared);
+        if (!string.IsNullOrEmpty(noteName))
+        {
+            var own = Path.Combine(root, noteName + ".assets");
+            if (Directory.Exists(own)) dirs.Add(own);
+        }
+
+        foreach (var dir in dirs)
+        {
+            IEnumerable<string> files;
+            try { files = Directory.EnumerateFiles(dir, "*", SearchOption.TopDirectoryOnly); }
+            catch { continue; }
+            foreach (var f in files)
+            {
+                var ext = Path.GetExtension(f).ToLowerInvariant();
+                if (Array.IndexOf(ImageExts, ext) < 0) continue;
+                long size = 0;
+                try { size = new FileInfo(f).Length; } catch { }
+                var rel = Path.GetRelativePath(root, f).Replace('\\', '/');
+                var human = size >= 1024 * 1024
+                    ? (size / 1048576.0).ToString("0.0") + " MB"
+                    : Math.Max(1, size / 1024) + " KB";
+                found.Add((rel, Path.GetFileName(f), human,
+                    "mw-img://local/" + Uri.EscapeDataString(Path.GetFullPath(f))));
+            }
+        }
+
+        found.Sort((a, b) => string.CompareOrdinal(a.Rel, b.Rel));
+        return found.Select(x => (object)new { rel = x.Rel, name = x.Name, size = x.Size, url = x.Url }).ToList();
+    }
+
     private static List<object> ScanNoteNames(string root)
     {
         var items = new List<object>();
@@ -1717,6 +1780,7 @@ public partial class MainWindow : Window
         UpdateModeButton();
         // 换文档就刷新 [[ 补全的候选（根目录可能跟着变）
         RefreshWikiCandidates();
+        RefreshImageCandidates();
         Dispatcher.BeginInvoke(new Action(() => Web.Focus()));
         RefreshLinks(tab);
         ReapplySplit();   // 分屏开着的话，把右侧内容跟当前标签对齐
@@ -1973,6 +2037,7 @@ public partial class MainWindow : Window
             await SwitchToAsync(tab);
             SyncSidebarToFile(path);
             RefreshWikiCandidates();
+        RefreshImageCandidates();
             _settings.PushRecent(path);
             _settings.Save();
         }
@@ -2634,6 +2699,7 @@ public partial class MainWindow : Window
         FillNode(node, 0);
         FileTree.ItemsSource = new[] { node };
         RefreshWikiCandidates();
+        RefreshImageCandidates();
         PrewarmSearchCache(root);
         StartWatchingFolder(root);   // 外部增删改名（含从系统回收站恢复）自动刷新树
     }

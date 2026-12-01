@@ -243,14 +243,14 @@
       throw new RangeError("Removing non-flat range");
     return content.replaceChild(index, child.copy(removeRange(child.content, from2 - offset - 1, to - offset - 1)));
   }
-  function insertInto(content, dist, insert2, openStart, openEnd, parent) {
+  function insertInto(content, dist, insert3, openStart, openEnd, parent) {
     let { index, offset } = content.findIndex(dist), child = content.maybeChild(index);
     if (offset == dist || child.isText) {
-      if (parent && openStart <= 0 && openEnd <= 0 && !parent.canReplace(index, index, insert2))
+      if (parent && openStart <= 0 && openEnd <= 0 && !parent.canReplace(index, index, insert3))
         return null;
-      return content.cut(0, dist).append(insert2).append(content.cut(dist));
+      return content.cut(0, dist).append(insert3).append(content.cut(dist));
     }
-    let inner = insertInto(child.content, dist - offset - 1, insert2, index == 0 ? openStart - 1 : 0, index == content.childCount - 1 ? openEnd - 1 : 0, child);
+    let inner = insertInto(child.content, dist - offset - 1, insert3, index == 0 ? openStart - 1 : 0, index == content.childCount - 1 ? openEnd - 1 : 0, child);
     return inner && content.replaceChild(index, child.copy(inner));
   }
   function replace($from, $to, slice2) {
@@ -2183,9 +2183,9 @@
         @internal
         */
         computeWrapping(target) {
-          let seen = /* @__PURE__ */ Object.create(null), active2 = [{ match: this, type: null, via: null }];
-          while (active2.length) {
-            let current2 = active2.shift(), match2 = current2.match;
+          let seen = /* @__PURE__ */ Object.create(null), active3 = [{ match: this, type: null, via: null }];
+          while (active3.length) {
+            let current2 = active3.shift(), match2 = current2.match;
             if (match2.matchType(target)) {
               let result = [];
               for (let obj = current2; obj.type; obj = obj.via)
@@ -2195,7 +2195,7 @@
             for (let i = 0; i < match2.next.length; i++) {
               let { type, next } = match2.next[i];
               if (!type.isLeaf && !type.hasRequiredAttrs() && !(type.name in seen) && (!current2.type || next.validEnd)) {
-                active2.push({ match: type.contentMatch, type, via: current2 });
+                active3.push({ match: type.contentMatch, type, via: current2 });
                 seen[type.name] = true;
               }
             }
@@ -2479,9 +2479,9 @@
         /**
         @internal
         */
-        constructor(name, rank2, schema3, spec) {
+        constructor(name, rank3, schema3, spec) {
           this.name = name;
-          this.rank = rank2;
+          this.rank = rank3;
           this.schema = schema3;
           this.spec = spec;
           this.attrs = initAttrs(name, spec.attrs);
@@ -2503,8 +2503,8 @@
         @internal
         */
         static compile(marks2, schema3) {
-          let result = /* @__PURE__ */ Object.create(null), rank2 = 0;
-          marks2.forEach((name, spec) => result[name] = new _MarkType(name, rank2++, schema3, spec));
+          let result = /* @__PURE__ */ Object.create(null), rank3 = 0;
+          marks2.forEach((name, spec) => result[name] = new _MarkType(name, rank3++, schema3, spec));
           return result;
         }
         /**
@@ -2704,7 +2704,7 @@
         */
         static schemaRules(schema3) {
           let result = [];
-          function insert2(rule) {
+          function insert3(rule) {
             let priority = rule.priority == null ? 50 : rule.priority, i = 0;
             for (; i < result.length; i++) {
               let next = result[i], nextPriority = next.priority == null ? 50 : next.priority;
@@ -2717,7 +2717,7 @@
             let rules = schema3.marks[name].spec.parseDOM;
             if (rules)
               rules.forEach((rule) => {
-                insert2(rule = copy(rule));
+                insert3(rule = copy(rule));
                 if (!(rule.mark || rule.ignore || rule.clearMark))
                   rule.mark = name;
               });
@@ -2726,7 +2726,7 @@
             let rules = schema3.nodes[name].spec.parseDOM;
             if (rules)
               rules.forEach((rule) => {
-                insert2(rule = copy(rule));
+                insert3(rule = copy(rule));
                 if (!(rule.node || rule.ignore || rule.mark))
                   rule.node = name;
               });
@@ -2926,13 +2926,13 @@
               this.open = Math.max(0, this.open - 1);
             else if (rule && rule.skip.nodeType)
               dom = rule.skip;
-            let sync2, oldNeedsBlock = this.needsBlock;
+            let sync3, oldNeedsBlock = this.needsBlock;
             if (blockTags.hasOwnProperty(name)) {
               if (top.content.length && top.content[0].isInline && this.open) {
                 this.open--;
                 top = this.top;
               }
-              sync2 = true;
+              sync3 = true;
               if (!top.type)
                 this.needsBlock = true;
             } else if (!dom.firstChild) {
@@ -2942,7 +2942,7 @@
             let innerMarks = rule && rule.skip ? marks2 : this.readStyles(dom, marks2);
             if (innerMarks)
               this.addAll(dom, innerMarks);
-            if (sync2)
+            if (sync3)
               this.sync(top);
             this.needsBlock = oldNeedsBlock;
           } else {
@@ -2993,13 +2993,13 @@
         // false. Otherwise, apply it, use its return value to drive the way
         // the node's content is wrapped, and return true.
         addElementByRule(dom, rule, marks2, continueAfter) {
-          let sync2, nodeType;
+          let sync3, nodeType;
           if (rule.node) {
             nodeType = this.parser.schema.nodes[rule.node];
             if (!nodeType.isLeaf) {
               let inner = this.enter(nodeType, rule.attrs || null, marks2, rule.preserveWhitespace);
               if (inner) {
-                sync2 = true;
+                sync3 = true;
                 marks2 = inner;
               }
             } else if (!this.insertNode(nodeType.create(rule.attrs), marks2, dom.nodeName == "BR")) {
@@ -3029,7 +3029,7 @@
             this.addAll(contentDOM, marks2);
             this.findAround(dom, contentDOM, false);
           }
-          if (sync2 && this.sync(startIn))
+          if (sync3 && this.sync(startIn))
             this.open--;
         }
         // Add all child nodes between `startIndex` and `endIndex` (or the
@@ -3047,13 +3047,13 @@
         // context. May add intermediate wrappers and/or leave non-solid
         // nodes that we're in.
         findPlace(node, marks2, cautious) {
-          let route, sync2;
+          let route, sync3;
           for (let depth = this.open, penalty = 0; depth >= 0; depth--) {
             let cx = this.nodes[depth];
             let found2 = cx.findWrapping(node);
             if (found2 && (!route || route.length > found2.length + penalty)) {
               route = found2;
-              sync2 = cx;
+              sync3 = cx;
               if (!found2.length)
                 break;
             }
@@ -3065,7 +3065,7 @@
           }
           if (!route)
             return null;
-          this.sync(sync2);
+          this.sync(sync3);
           for (let i = 0; i < route.length; i++)
             marks2 = this.enterInner(route[i], null, marks2, false);
           return marks2;
@@ -3256,28 +3256,28 @@
         serializeFragment(fragment, options = {}, target) {
           if (!target)
             target = doc(options).createDocumentFragment();
-          let top = target, active2 = [];
+          let top = target, active3 = [];
           fragment.forEach((node) => {
-            if (active2.length || node.marks.length) {
+            if (active3.length || node.marks.length) {
               let keep = 0, rendered = 0;
-              while (keep < active2.length && rendered < node.marks.length) {
+              while (keep < active3.length && rendered < node.marks.length) {
                 let next = node.marks[rendered];
                 if (!this.marks[next.type.name]) {
                   rendered++;
                   continue;
                 }
-                if (!next.eq(active2[keep][0]) || next.type.spec.spanning === false)
+                if (!next.eq(active3[keep][0]) || next.type.spec.spanning === false)
                   break;
                 keep++;
                 rendered++;
               }
-              while (keep < active2.length)
-                top = active2.pop()[1];
+              while (keep < active3.length)
+                top = active3.pop()[1];
               while (rendered < node.marks.length) {
                 let add2 = node.marks[rendered++];
                 let markDOM = this.serializeMark(add2, node.isInline, options);
                 if (markDOM) {
-                  active2.push([add2, top]);
+                  active3.push([add2, top]);
                   top.appendChild(markDOM.dom);
                   top = markDOM.contentDOM || markDOM.dom;
                 }
@@ -3875,8 +3875,8 @@
     }
     for (let j = slice2.openStart; j >= 0; j--) {
       let openDepth = (j + preferredDepth + 1) % (slice2.openStart + 1);
-      let insert2 = leftNodes[openDepth];
-      if (!insert2)
+      let insert3 = leftNodes[openDepth];
+      if (!insert3)
         continue;
       for (let i = 0; i < targetDepths.length; i++) {
         let targetDepth = targetDepths[(i + preferredTargetIndex) % targetDepths.length], expand = true;
@@ -3885,7 +3885,7 @@
           targetDepth = -targetDepth;
         }
         let parent = $from.node(targetDepth - 1), index = $from.index(targetDepth - 1);
-        if (parent.canReplaceWith(index, index, insert2.type, insert2.marks))
+        if (parent.canReplaceWith(index, index, insert3.type, insert3.marks))
           return tr.replace($from.before(targetDepth), expand ? $to.after(targetDepth) : to, new Slice(closeFragment(slice2.content, 0, slice2.openStart, openDepth), openDepth, slice2.openEnd));
       }
     }
@@ -4642,14 +4642,14 @@
         of the gap should be moved. `structure` has the same meaning as
         it has in the [`ReplaceStep`](https://prosemirror.net/docs/ref/#transform.ReplaceStep) class.
         */
-        constructor(from2, to, gapFrom, gapTo, slice2, insert2, structure = false) {
+        constructor(from2, to, gapFrom, gapTo, slice2, insert3, structure = false) {
           super();
           this.from = from2;
           this.to = to;
           this.gapFrom = gapFrom;
           this.gapTo = gapTo;
           this.slice = slice2;
-          this.insert = insert2;
+          this.insert = insert3;
           this.structure = structure;
         }
         apply(doc3) {
@@ -6734,18 +6734,18 @@
     return { top: y, bottom: y, left: rect.left, right: rect.right };
   }
   function withFlushedState(view2, state, f2) {
-    let viewState = view2.state, active2 = view2.root.activeElement;
+    let viewState = view2.state, active3 = view2.root.activeElement;
     if (viewState != state)
       view2.updateState(state);
-    if (active2 != view2.dom)
+    if (active3 != view2.dom)
       view2.focus();
     try {
       return f2();
     } finally {
       if (viewState != state)
         view2.updateState(viewState);
-      if (active2 != view2.dom && active2)
-        active2.focus();
+      if (active3 != view2.dom && active3)
+        active3.focus();
     }
   }
   function endOfTextblockVertical(view2, state, dir) {
@@ -6989,7 +6989,7 @@
       }
       return;
     }
-    let decoIndex = 0, active2 = [], restNode = null;
+    let decoIndex = 0, active3 = [], restNode = null;
     for (let parentIndex = 0; ; ) {
       let widget, widgets;
       while (decoIndex < locals.length && locals[decoIndex].to == offset) {
@@ -7021,19 +7021,19 @@
       } else {
         break;
       }
-      for (let i = 0; i < active2.length; i++)
-        if (active2[i].to <= offset)
-          active2.splice(i--, 1);
+      for (let i = 0; i < active3.length; i++)
+        if (active3[i].to <= offset)
+          active3.splice(i--, 1);
       while (decoIndex < locals.length && locals[decoIndex].from <= offset && locals[decoIndex].to > offset)
-        active2.push(locals[decoIndex++]);
+        active3.push(locals[decoIndex++]);
       let end = offset + child.nodeSize;
       if (child.isText) {
         let cutAt = end;
         if (decoIndex < locals.length && locals[decoIndex].from < cutAt)
           cutAt = locals[decoIndex].from;
-        for (let i = 0; i < active2.length; i++)
-          if (active2[i].to < cutAt)
-            cutAt = active2[i].to;
+        for (let i = 0; i < active3.length; i++)
+          if (active3[i].to < cutAt)
+            cutAt = active3[i].to;
         if (cutAt < end) {
           restNode = child.cut(cutAt - offset);
           child = child.cut(0, cutAt - offset);
@@ -7044,7 +7044,7 @@
         while (decoIndex < locals.length && locals[decoIndex].to < end)
           decoIndex++;
       }
-      let outerDeco = child.isInline && !child.isLeaf ? active2.filter((d) => !d.inline) : active2.slice();
+      let outerDeco = child.isInline && !child.isLeaf ? active3.filter((d) => !d.inline) : active3.slice();
       onNode(child, outerDeco, deco.forChild(offset, child), index);
       offset = end;
     }
@@ -8180,7 +8180,7 @@
     let next = focusNode.childNodes[focusOffset];
     return isElt(next) && next.contentEditable == "false";
   }
-  function leaveComposition(view2, sync2 = false) {
+  function leaveComposition(view2, sync3 = false) {
     view2.input.composing = false;
     view2.input.compositionEndedAt = Date.now();
     view2.input.compositionPendingChanges = view2.domObserver.pendingRecords().length ? view2.input.compositionID : 0;
@@ -8190,7 +8190,7 @@
     else if (view2.input.compositionPendingChanges)
       Promise.resolve().then(() => view2.domObserver.flush());
     view2.input.compositionID++;
-    if (sync2)
+    if (sync3)
       endComposition(view2);
     else
       scheduleComposeEnd(view2, 20);
@@ -10197,9 +10197,9 @@
         if (event.button == 0) {
           if (!view2.hasFocus()) {
             focusPreventScroll(view2.dom);
-            let active2 = view2.root.activeElement;
-            if (active2 && !active2.contains(view2.dom))
-              active2.blur();
+            let active3 = view2.root.activeElement;
+            if (active3 && !active3.contains(view2.dom))
+              active3.blur();
           }
           let mouseDown = view2.input.mouseDown = new MouseDown(view2, pos, event, type);
           if (!mouseDown.mightDrag)
@@ -12615,22 +12615,22 @@
     }
     const first = content.child(0);
     const role = first.type.spec.tableRole;
-    const schema3 = first.type.schema, rows2 = [];
+    const schema3 = first.type.schema, rows3 = [];
     if (role == "row") for (let i = 0; i < content.childCount; i++) {
       let cells = content.child(i).content;
       const left = i ? 0 : Math.max(0, openStart - 1);
       const right = i < content.childCount - 1 ? 0 : Math.max(0, openEnd - 1);
       if (left || right) cells = fitSlice(tableNodeTypes(schema3).row, new Slice(cells, left, right)).content;
-      rows2.push(cells);
+      rows3.push(cells);
     }
-    else if (role == "cell" || role == "header_cell") rows2.push(openStart || openEnd ? fitSlice(tableNodeTypes(schema3).row, new Slice(content, openStart, openEnd)).content : content);
+    else if (role == "cell" || role == "header_cell") rows3.push(openStart || openEnd ? fitSlice(tableNodeTypes(schema3).row, new Slice(content, openStart, openEnd)).content : content);
     else return null;
-    return ensureRectangular(schema3, rows2);
+    return ensureRectangular(schema3, rows3);
   }
-  function ensureRectangular(schema3, rows2) {
+  function ensureRectangular(schema3, rows3) {
     const widths = [];
-    for (let i = 0; i < rows2.length; i++) {
-      const row = rows2[i];
+    for (let i = 0; i < rows3.length; i++) {
+      const row = rows3[i];
       for (let j = row.childCount - 1; j >= 0; j--) {
         const { rowspan, colspan } = row.child(j).attrs;
         for (let r = i; r < i + rowspan; r++) widths[r] = (widths[r] || 0) + colspan;
@@ -12639,30 +12639,30 @@
     let width = 0;
     for (let r = 0; r < widths.length; r++) width = Math.max(width, widths[r]);
     for (let r = 0; r < widths.length; r++) {
-      if (r >= rows2.length) rows2.push(Fragment.empty);
+      if (r >= rows3.length) rows3.push(Fragment.empty);
       if (widths[r] < width) {
         const empty2 = tableNodeTypes(schema3).cell.createAndFill();
         const cells = [];
         for (let i = widths[r]; i < width; i++) cells.push(empty2);
-        rows2[r] = rows2[r].append(Fragment.from(cells));
+        rows3[r] = rows3[r].append(Fragment.from(cells));
       }
     }
     return {
-      height: rows2.length,
+      height: rows3.length,
       width,
-      rows: rows2
+      rows: rows3
     };
   }
   function fitSlice(nodeType, slice2) {
     const node = nodeType.createAndFill();
     return new Transform(node).replace(0, node.content.size, slice2).doc;
   }
-  function clipCells({ width, height, rows: rows2 }, newWidth, newHeight) {
+  function clipCells({ width, height, rows: rows3 }, newWidth, newHeight) {
     if (width != newWidth) {
       const added = [];
       const newRows = [];
-      for (let row = 0; row < rows2.length; row++) {
-        const frag = rows2[row], cells = [];
+      for (let row = 0; row < rows3.length; row++) {
+        const frag = rows3[row], cells = [];
         for (let col = added[row] || 0, i = 0; col < newWidth; i++) {
           let cell = frag.child(i % frag.childCount);
           if (col + cell.attrs.colspan > newWidth) cell = cell.type.createChecked(removeColSpan(cell.attrs, cell.attrs.colspan, col + cell.attrs.colspan - newWidth), cell.content);
@@ -12672,13 +12672,13 @@
         }
         newRows.push(Fragment.from(cells));
       }
-      rows2 = newRows;
+      rows3 = newRows;
       width = newWidth;
     }
     if (height != newHeight) {
       const newRows = [];
       for (let row = 0, i = 0; row < newHeight; row++, i++) {
-        const cells = [], source = rows2[i % height];
+        const cells = [], source = rows3[i % height];
         for (let j = 0; j < source.childCount; j++) {
           let cell = source.child(j);
           if (row + cell.attrs.rowspan > newHeight) cell = cell.type.create({
@@ -12689,13 +12689,13 @@
         }
         newRows.push(Fragment.from(cells));
       }
-      rows2 = newRows;
+      rows3 = newRows;
       height = newHeight;
     }
     return {
       width,
       height,
-      rows: rows2
+      rows: rows3
     };
   }
   function growTable(tr, map3, table2, start, width, height, mapFrom) {
@@ -12719,9 +12719,9 @@
         const header = i >= map3.width ? false : table2.nodeAt(map3.map[start$1 + i]).type == types.header_cell;
         cells.push(header ? emptyHead || (emptyHead = types.header_cell.createAndFill()) : empty2 || (empty2 = types.cell.createAndFill()));
       }
-      const emptyRow = types.row.create(null, Fragment.from(cells)), rows2 = [];
-      for (let i = map3.height; i < height; i++) rows2.push(emptyRow);
-      tr.insert(tr.mapping.slice(mapFrom).map(start + table2.nodeSize - 2), rows2);
+      const emptyRow = types.row.create(null, Fragment.from(cells)), rows3 = [];
+      for (let i = map3.height; i < height; i++) rows3.push(emptyRow);
+      tr.insert(tr.mapping.slice(mapFrom).map(start + table2.nodeSize - 2), rows3);
     }
     return !!(empty2 || emptyHead);
   }
@@ -13346,7 +13346,7 @@
           const tableStart = this.$anchorCell.start(-1);
           const rect = map3.rectBetween(this.$anchorCell.pos - tableStart, this.$headCell.pos - tableStart);
           const seen = {};
-          const rows2 = [];
+          const rows3 = [];
           for (let row = rect.top; row < rect.bottom; row++) {
             const rowContent = [];
             for (let index = row * map3.width + rect.left, col = rect.left; col < rect.right; col++, index++) {
@@ -13377,9 +13377,9 @@
               }
               rowContent.push(cell);
             }
-            rows2.push(table2.child(row).copy(Fragment.from(rowContent)));
+            rows3.push(table2.child(row).copy(Fragment.from(rowContent)));
           }
-          const fragment = this.isColSelection() && this.isRowSelection() ? table2 : rows2;
+          const fragment = this.isColSelection() && this.isRowSelection() ? table2 : rows3;
           return new Slice(Fragment.from(fragment), 1, 1);
         }
         replace(tr, content = Slice.empty) {
@@ -18946,18 +18946,18 @@
         const indexes = [0, 0, 0];
         let lastIndex = 0;
         for (; ; ) {
-          const candidates2 = [
+          const candidates3 = [
             type_schemed[indexes[0]],
             type_fuzzy_email[indexes[1]],
             type_fuzzy_link[indexes[2]]
           ];
-          const candidate = choose(choose(candidates2[0], candidates2[1]), candidates2[2]);
+          const candidate = choose(choose(candidates3[0], candidates3[1]), candidates3[2]);
           if (!candidate) {
             break;
           }
-          if (candidate === candidates2[0]) {
+          if (candidate === candidates3[0]) {
             indexes[0]++;
-          } else if (candidate === candidates2[1]) {
+          } else if (candidate === candidates3[1]) {
             indexes[1]++;
           } else {
             indexes[2]++;
@@ -20279,7 +20279,7 @@
         */
         renderInline(parent, fromBlockStart = true) {
           this.atBlockStart = fromBlockStart;
-          let active2 = [], trailing = "";
+          let active3 = [], trailing = "";
           let progress = (node, offset, index) => {
             var _a2, _b;
             let marks2 = node ? node.marks : [];
@@ -20297,8 +20297,8 @@
               let mark = marks2[i];
               if (!this.getMark(mark.type.name).mixable)
                 break;
-              for (let j = 0; j < active2.length; j++) {
-                let other = active2[j];
+              for (let j = 0; j < active3.length; j++) {
+                let other = active3[j];
                 if (!this.getMark(other.type.name).mixable)
                   break;
                 if (mark.eq(other)) {
@@ -20311,7 +20311,7 @@
               }
             }
             let keep = 0;
-            while (keep < Math.min(active2.length, len) && marks2[keep].eq(active2[keep]))
+            while (keep < Math.min(active3.length, len) && marks2[keep].eq(active3[keep]))
               ++keep;
             let leading = trailing;
             trailing = "";
@@ -20321,7 +20321,7 @@
                 leading += lead;
                 node = rest ? node.withText(rest) : null;
                 if (!node)
-                  marks2 = active2;
+                  marks2 = active3;
               }
             }
             if (node && node.isText && marks2.length)
@@ -20335,20 +20335,20 @@
                     trailing = trail;
                     node = rest ? node.withText(rest) : null;
                     if (!node)
-                      marks2 = active2;
+                      marks2 = active3;
                   }
                   break;
                 }
               }
             if (node || index == parent.childCount)
-              while (keep < active2.length)
-                this.text(this.markString(active2.pop(), false, parent, index), false);
+              while (keep < active3.length)
+                this.text(this.markString(active3.pop(), false, parent, index), false);
             if (leading)
               this.text(leading);
             if (node) {
-              while (active2.length < len) {
-                let add2 = marks2[active2.length];
-                active2.push(add2);
+              while (active3.length < len) {
+                let add2 = marks2[active3.length];
+                active3.push(add2);
                 this.text(this.markString(add2, true, parent, index), false);
                 this.atBlockStart = false;
               }
@@ -20588,7 +20588,7 @@
     return "-".repeat(w);
   }
   function renderTableMd(node, prefix, aligned) {
-    const rows2 = [];
+    const rows3 = [];
     node.forEach((row) => {
       const cells = [];
       const aligns = [];
@@ -20596,13 +20596,13 @@
         cells.push(cellMd(cell));
         aligns.push(cell.attrs.alignment || (node.attrs.aligns || [])[ci] || null);
       });
-      rows2.push({ cells, aligns });
+      rows3.push({ cells, aligns });
     });
-    if (!rows2.length) return "";
-    const cols = Math.max(...rows2.map((r) => r.cells.length));
+    if (!rows3.length) return "";
+    const cols = Math.max(...rows3.map((r) => r.cells.length));
     const widths = new Array(cols).fill(3);
     if (aligned) {
-      rows2.forEach((r) => {
+      rows3.forEach((r) => {
         for (let i = 0; i < cols; i++) {
           widths[i] = Math.max(widths[i], displayWidth(r.cells[i] || ""));
           widths[i] = Math.max(widths[i], delimMin(r.aligns[i]));
@@ -20610,7 +20610,7 @@
       });
     }
     const out = [];
-    rows2.forEach((r, ri) => {
+    rows3.forEach((r, ri) => {
       const parts = [];
       const ds = [];
       for (let i = 0; i < cols; i++) {
@@ -20811,9 +20811,9 @@
     const delim = splitRow(lines[1]);
     if (!delim.length || !delim.every((c) => DELIM_RE.test(c.trim()))) return null;
     const aligns = delim.map(alignOf);
-    const rows2 = [head, ...lines.slice(2).map(splitRow)];
+    const rows3 = [head, ...lines.slice(2).map(splitRow)];
     const cols = head.length;
-    const nodeRows = rows2.map((cells, ri) => {
+    const nodeRows = rows3.map((cells, ri) => {
       const type = ri === 0 ? schema2.nodes.table_header : schema2.nodes.table_cell;
       const made = [];
       for (let i = 0; i < cols; i++) {
@@ -20851,7 +20851,7 @@
     for (const m of node.marks) if (m.type.name === name) return m;
     return null;
   }
-  function leafMd(child, active2) {
+  function leafMd(child, active3) {
     if (child.isText) return child.text;
     if (child.type.name === "hard_break") return "\n";
     if (child.type.name === "wikilink") {
@@ -20886,16 +20886,16 @@
         return inner;
     }
   }
-  function renderRun(kids, active2) {
+  function renderRun(kids, active3) {
     let name = null;
     for (const k of kids) {
-      const fresh = k.marks.filter((m) => active2.indexOf(m.type.name) < 0).map((m) => m.type.name);
+      const fresh = k.marks.filter((m) => active3.indexOf(m.type.name) < 0).map((m) => m.type.name);
       if (!fresh.length) continue;
       fresh.sort((a, b) => MARK_ORDER.indexOf(a) - MARK_ORDER.indexOf(b));
       name = fresh[0];
       break;
     }
-    if (!name) return kids.map((k) => leafMd(k, active2)).join("");
+    if (!name) return kids.map((k) => leafMd(k, active3)).join("");
     let out = "";
     let i = 0;
     while (i < kids.length) {
@@ -20908,7 +20908,7 @@
         j++;
       }
       const slice2 = kids.slice(i, j);
-      out += key ? applyMark(name, renderRun(slice2, active2.concat([name])), m0) : renderRun(slice2, active2);
+      out += key ? applyMark(name, renderRun(slice2, active3.concat([name])), m0) : renderRun(slice2, active3);
       i = j;
     }
     return out;
@@ -22462,18 +22462,18 @@
   };
   function stringHandler(string) {
     return function(state, match2, start, end) {
-      let insert2 = string;
+      let insert3 = string;
       if (match2[1]) {
         let offset = match2[0].lastIndexOf(match2[1]);
-        insert2 += match2[0].slice(offset + match2[1].length);
+        insert3 += match2[0].slice(offset + match2[1].length);
         start += offset;
         let cutOff = start - end;
         if (cutOff > 0) {
-          insert2 = match2[0].slice(offset - cutOff, offset) + insert2;
+          insert3 = match2[0].slice(offset - cutOff, offset) + insert3;
           start = end;
         }
       }
-      return state.tr.insertText(insert2, start, end);
+      return state.tr.insertText(insert3, start, end);
     };
   }
   var MAX_MATCH = 500;
@@ -22682,11 +22682,11 @@
     const from2 = rect.top;
     const to = from2 + dir;
     if (from2 <= 0 || to <= 0 || to >= table2.childCount) return;
-    const rows2 = [];
-    table2.forEach((r) => rows2.push(r));
-    const [moved] = rows2.splice(from2, 1);
-    rows2.splice(to, 0, moved);
-    const next = table2.type.create(table2.attrs, rows2);
+    const rows3 = [];
+    table2.forEach((r) => rows3.push(r));
+    const [moved] = rows3.splice(from2, 1);
+    rows3.splice(to, 0, moved);
+    const next = table2.type.create(table2.attrs, rows3);
     view2.dispatch(view2.state.tr.replaceWith(found2.start, found2.start + table2.nodeSize, next));
     view2.focus();
   }
@@ -22706,13 +22706,13 @@
       cells.splice(to, 0, moved);
       return node.type.create(node.attrs, cells);
     };
-    const rows2 = [];
-    table2.forEach((row) => rows2.push(rebuild(row)));
+    const rows3 = [];
+    table2.forEach((row) => rows3.push(rebuild(row)));
     let aligns = Array.isArray(table2.attrs.aligns) ? [...table2.attrs.aligns] : [];
     while (aligns.length < width) aligns.push(null);
     const [colAlign] = aligns.splice(from2, 1);
     aligns.splice(to, 0, colAlign);
-    const next = table2.type.create({ ...table2.attrs, aligns }, rows2);
+    const next = table2.type.create({ ...table2.attrs, aligns }, rows3);
     view2.dispatch(view2.state.tr.replaceWith(found2.start, found2.start + table2.nodeSize, next));
     view2.focus();
   }
@@ -22948,12 +22948,12 @@
     requestAnimationFrame(() => setTaskItems(view2, false));
     return true;
   }
-  function makeTable(rows2, cols) {
+  function makeTable(rows3, cols) {
     const cell = (type, text2) => type.create(null, schema2.nodes.paragraph.create(null, text2 ? schema2.text(text2) : null));
     const headCells = [];
     for (let c = 0; c < cols; c++) headCells.push(cell(schema2.nodes.table_header, "\u5217" + (c + 1)));
     const rowNodes = [schema2.nodes.table_row.create(null, headCells)];
-    for (let r = 1; r < rows2; r++) {
+    for (let r = 1; r < rows3; r++) {
       const cells = [];
       for (let c = 0; c < cols; c++) cells.push(cell(schema2.nodes.table_cell, " "));
       rowNodes.push(schema2.nodes.table_row.create(null, cells));
@@ -22962,7 +22962,7 @@
   }
   var TABLE_GRID_MAX = 8;
   function openTablePicker(view2, closeAll) {
-    const panel3 = mk("div", "cm-table-picker");
+    const panel4 = mk("div", "cm-table-picker");
     const label = mk("div", "cm-table-label", "\u63D2\u5165\u8868\u683C");
     const hint = mk("div", "cm-table-hint", "\u9009\u62E9\u884C\u5217\u6570");
     const grid = mk("div", "cm-table-grid");
@@ -22988,17 +22988,17 @@
         cells.push(cell);
       }
     }
-    const paint = (rows2, cols) => {
+    const paint = (rows3, cols) => {
       for (const cell of cells) {
         const r = +cell.dataset.r;
         const c = +cell.dataset.c;
-        cell.classList.toggle("on", r <= rows2 && c <= cols);
+        cell.classList.toggle("on", r <= rows3 && c <= cols);
       }
-      hint.textContent = rows2 + " \u884C \xD7 " + cols + " \u5217";
+      hint.textContent = rows3 + " \u884C \xD7 " + cols + " \u5217";
     };
-    panel3.append(label, hint, grid);
+    panel4.append(label, hint, grid);
     grid.addEventListener("mouseleave", () => paint(0, 0));
-    return panel3;
+    return panel4;
   }
   function insertBlock(view2, node) {
     const { state } = view2;
@@ -23051,7 +23051,7 @@
         submenu.remove();
         submenu = null;
       }
-      const panel3 = mk("div", "cm-sub");
+      const panel4 = mk("div", "cm-sub");
       for (const it of items) {
         const row = mk("button", "cm-sub-item", it.label);
         row.type = "button";
@@ -23067,21 +23067,21 @@
           if (!it.keepOpen) close2();
           it.run();
         });
-        panel3.appendChild(row);
+        panel4.appendChild(row);
       }
       const r = anchor.getBoundingClientRect();
-      place2(panel3, r.right + 2, r.top);
-      submenu = panel3;
+      place2(panel4, r.right + 2, r.top);
+      submenu = panel4;
     };
     const sep = () => mk("div", "cm-sep");
     const openTablePickerInline = (v) => {
       if (!submenu) return;
-      const panel3 = openTablePicker(v, close2);
+      const panel4 = openTablePicker(v, close2);
       const r = submenu.getBoundingClientRect();
       submenu.remove();
       submenu = null;
-      place2(panel3, r.left, r.top);
-      submenu = panel3;
+      place2(panel4, r.left, r.top);
+      submenu = panel4;
     };
     const build = () => {
       const box = mk("div", "cm");
@@ -23341,19 +23341,19 @@
     }
   }
   function showTablePicker(view2) {
-    let panel3 = null;
+    let panel4 = null;
     let closed = false;
     const close2 = () => {
       if (closed) return;
       closed = true;
-      if (panel3) panel3.remove();
+      if (panel4) panel4.remove();
       document.removeEventListener("mousedown", outside, true);
     };
     function outside(e) {
-      if (panel3 && !panel3.contains(e.target)) close2();
+      if (panel4 && !panel4.contains(e.target)) close2();
     }
-    panel3 = openTablePicker(view2, close2);
-    document.body.appendChild(panel3);
+    panel4 = openTablePicker(view2, close2);
+    document.body.appendChild(panel4);
     const anchor = (() => {
       try {
         return view2.coordsAtPos(view2.state.selection.from);
@@ -23361,13 +23361,13 @@
         return null;
       }
     })();
-    const r = panel3.getBoundingClientRect();
+    const r = panel4.getBoundingClientRect();
     const x = anchor ? anchor.left : window.innerWidth / 2 - r.width / 2;
     const y = anchor ? anchor.bottom + 6 : window.innerHeight / 2 - r.height / 2;
-    panel3.style.left = Math.max(8, Math.min(x, window.innerWidth - r.width - 8)) + "px";
-    panel3.style.top = Math.max(8, Math.min(y, window.innerHeight - r.height - 8)) + "px";
+    panel4.style.left = Math.max(8, Math.min(x, window.innerWidth - r.width - 8)) + "px";
+    panel4.style.top = Math.max(8, Math.min(y, window.innerHeight - r.height - 8)) + "px";
     setTimeout(() => document.addEventListener("mousedown", outside, true), 0);
-    return panel3;
+    return panel4;
   }
 
   // Resources/editor/src/wikiauto.js
@@ -23519,6 +23519,197 @@
           sync(v);
         },
         destroy: () => destroyPanel()
+      })
+    });
+    return plugin;
+  }
+
+  // Resources/editor/src/imageauto.js
+  init_dist4();
+  init_schema();
+  var IMG_KEY = new PluginKey("imageauto");
+  var candidates2 = [];
+  var panel2 = null;
+  var rows2 = [];
+  var active2 = 0;
+  var trigger2 = null;
+  function setImageCandidates(list2) {
+    candidates2 = Array.isArray(list2) ? list2.filter((x) => x && x.rel) : [];
+  }
+  function rank2(query) {
+    const q = query.trim().toLowerCase().replace(/\\/g, "/");
+    const base3 = q.split("/").pop();
+    const out = [];
+    for (const c of candidates2) {
+      const rel = c.rel.toLowerCase();
+      const name = (c.name || "").toLowerCase();
+      if (!q) out.push(c);
+      else if (rel.startsWith(q)) out.push(c);
+      else if (name.startsWith(base3)) out.push(c);
+      else if (rel.includes(q)) out.push(c);
+    }
+    out.sort((a, b) => {
+      const sa = a.rel.toLowerCase().startsWith(q) ? 0 : 1;
+      const sb = b.rel.toLowerCase().startsWith(q) ? 0 : 1;
+      if (sa !== sb) return sa - sb;
+      return a.rel.length - b.rel.length || a.rel.localeCompare(b.rel);
+    });
+    return out.slice(0, 8);
+  }
+  function destroyPanel2() {
+    if (panel2) panel2.remove();
+    panel2 = null;
+    rows2 = [];
+    active2 = 0;
+    trigger2 = null;
+  }
+  function detectTrigger2(state) {
+    const { $from, empty: empty2 } = state.selection;
+    if (!empty2) return null;
+    const parent = $from.parent;
+    if (!parent.isTextblock) return null;
+    const before = parent.textBetween(0, $from.parentOffset, void 0, "\uFFFC");
+    const m = /!\[([^\]\n]*)\]\(([^)\n]*)$/.exec(before);
+    if (!m) return null;
+    const start = before.length - m[0].length;
+    return {
+      start: $from.pos - before.length + start,
+      // `![` 的位置
+      from: $from.pos - m[2].length,
+      // 路径片段的起点
+      to: $from.pos,
+      query: m[2],
+      alt: m[1]
+    };
+  }
+  function render(view2, pos) {
+    if (!panel2) {
+      panel2 = document.createElement("div");
+      panel2.className = "wiki-pop img-pop";
+      document.body.appendChild(panel2);
+    }
+    panel2.innerHTML = "";
+    rows2 = [];
+    const list2 = rank2(trigger2.query);
+    if (!list2.length) {
+      const empty2 = document.createElement("div");
+      empty2.className = "wiki-pop-empty";
+      empty2.textContent = candidates2.length ? "\u6CA1\u6709\u5339\u914D\u7684\u56FE\u7247" : "\u8FD9\u4E2A\u76EE\u5F55\u91CC\u8FD8\u6CA1\u6709\u56FE\u7247";
+      panel2.appendChild(empty2);
+    } else {
+      active2 = Math.min(active2, list2.length - 1);
+      list2.forEach((c, i) => {
+        const row = document.createElement("div");
+        row.className = "wiki-pop-item img-pop-item" + (i === active2 ? " active" : "");
+        const thumb = document.createElement("img");
+        thumb.className = "img-pop-thumb";
+        thumb.src = c.url || "";
+        thumb.loading = "lazy";
+        row.appendChild(thumb);
+        const name = document.createElement("span");
+        name.className = "wiki-pop-name";
+        name.textContent = c.rel;
+        row.appendChild(name);
+        if (c.size) {
+          const size = document.createElement("span");
+          size.className = "wiki-pop-dir";
+          size.textContent = c.size;
+          row.appendChild(size);
+        }
+        row.addEventListener("mousedown", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          insert2(view2, c.rel);
+        });
+        panel2.appendChild(row);
+        rows2.push({ el: row, cast: c });
+      });
+      panel2.dataset.count = String(list2.length);
+    }
+    let coords = null;
+    try {
+      coords = view2.coordsAtPos(pos);
+    } catch (e) {
+      coords = null;
+    }
+    const r = panel2.getBoundingClientRect();
+    const x = coords ? coords.left : 40;
+    const y = coords ? coords.bottom + 4 : 80;
+    panel2.style.left = Math.max(8, Math.min(x, window.innerWidth - r.width - 8)) + "px";
+    panel2.style.top = Math.max(8, Math.min(y, window.innerHeight - r.height - 8)) + "px";
+  }
+  function insert2(view2, rel) {
+    if (!trigger2) return;
+    const { start, to, alt } = trigger2;
+    let src = rel.replace(/\\/g, "/");
+    if (alt) src = src;
+    const node = schema2.nodes.image.create({ src, alt: alt || "", title: null });
+    var end = to;
+    try {
+      if (view2.state.doc.textBetween(to, to + 1, "\n", "\uFFFC") === ")") end = to + 1;
+    } catch (e) {
+      end = to;
+    }
+    destroyPanel2();
+    const tr = view2.state.tr.replaceWith(start, end, node);
+    view2.dispatch(tr.scrollIntoView());
+    view2.focus();
+  }
+  function sync2(view2) {
+    const t = detectTrigger2(view2.state);
+    if (!t) {
+      destroyPanel2();
+      return;
+    }
+    const changed = !trigger2 || trigger2.query !== t.query || trigger2.start !== t.start;
+    trigger2 = t;
+    if (changed) active2 = 0;
+    render(view2, t.from);
+  }
+  function installImageAutocomplete() {
+    const plugin = new Plugin({
+      key: IMG_KEY,
+      props: {
+        /** 敲 `![` 的第二个字符时补成 `![]()`，光标放进括号里等路径 */
+        handleKeyDown(v, e) {
+          if (panel2 && trigger2) {
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              if (!rows2.length) return true;
+              active2 = (active2 + (e.key === "ArrowDown" ? 1 : rows2.length - 1)) % rows2.length;
+              rows2.forEach((r, i) => r.el.classList.toggle("active", i === active2));
+              return true;
+            }
+            if (e.key === "Enter" || e.key === "Tab") {
+              if (!rows2.length) return false;
+              e.preventDefault();
+              insert2(v, rows2[active2].cast.rel);
+              return true;
+            }
+            if (e.key === "Escape") {
+              destroyPanel2();
+              return true;
+            }
+          }
+          if (e.key === "[" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            const { $from, empty: empty2 } = v.state.selection;
+            if (!empty2 || !$from.parent.isTextblock) return false;
+            const before = $from.parent.textBetween(0, $from.parentOffset, void 0, "\uFFFC");
+            if (!before.endsWith("!")) return false;
+            e.preventDefault();
+            const tr = v.state.tr.insertText("[]()", $from.pos);
+            tr.setSelection(TextSelection.create(tr.doc, $from.pos + 3));
+            v.dispatch(tr);
+            return true;
+          }
+          return false;
+        }
+      },
+      view: () => ({
+        update(v, prev) {
+          if (v.state.doc === prev.doc && v.state.selection.eq(prev.selection)) return;
+          sync2(v);
+        },
+        destroy: () => destroyPanel2()
       })
     });
     return plugin;
@@ -23761,7 +23952,7 @@
   var hoverTimer = null;
   var hideTimer = null;
   var current = null;
-  var panel2 = null;
+  var panel3 = null;
   var pending = /* @__PURE__ */ new Map();
   function post2(msg) {
     try {
@@ -23770,17 +23961,17 @@
     }
   }
   function ensurePanel() {
-    if (panel2) return panel2;
-    panel2 = document.createElement("div");
-    panel2.className = "wiki-prev";
-    panel2.addEventListener("mouseenter", () => clearTimeout(hideTimer));
-    panel2.addEventListener("mouseleave", () => scheduleHide());
-    document.body.appendChild(panel2);
-    return panel2;
+    if (panel3) return panel3;
+    panel3 = document.createElement("div");
+    panel3.className = "wiki-prev";
+    panel3.addEventListener("mouseenter", () => clearTimeout(hideTimer));
+    panel3.addEventListener("mouseleave", () => scheduleHide());
+    document.body.appendChild(panel3);
+    return panel3;
   }
   function hide(immediate = false) {
     clearTimeout(hoverTimer);
-    const p = panel2;
+    const p = panel3;
     if (!p) return;
     if (immediate) {
       p.classList.remove("show");
@@ -23792,10 +23983,10 @@
   function scheduleHide() {
     clearTimeout(hideTimer);
     hideTimer = setTimeout(() => {
-      if (!panel2) return;
-      panel2.classList.remove("show");
+      if (!panel3) return;
+      panel3.classList.remove("show");
       setTimeout(() => {
-        if (panel2 && !panel2.classList.contains("show")) panel2.textContent = "";
+        if (panel3 && !panel3.classList.contains("show")) panel3.textContent = "";
       }, 120);
     }, 220);
   }
@@ -23814,7 +24005,7 @@
     p.style.left = Math.round(left) + "px";
     p.style.visibility = "visible";
   }
-  function render(el, msg) {
+  function render2(el, msg) {
     const p = ensurePanel();
     p.textContent = "";
     const head = document.createElement("div");
@@ -23875,7 +24066,7 @@
     if (!req) return;
     pending.delete(msg.id);
     if (!current || current.id !== msg.id) return;
-    render(req.el, msg);
+    render2(req.el, msg);
   });
 
   // Resources/editor/src/main.js
@@ -24223,6 +24414,16 @@
             schema2.nodes.wikilink.create({ target: target.trim(), alias: alias.trim(), anchor })
           );
         }),
+        // 手打 ![alt](path) 收尾就变图片节点（补全插入走 imageauto，这里是兜底）
+        new InputRule(/!\[([^\]\n]*)\]\(([^)\n]+)\)$/, (state, match2, start, end) => {
+          const src = match2[2].trim();
+          if (!src) return null;
+          return state.tr.replaceWith(
+            start,
+            end,
+            schema2.nodes.image.create({ src, alt: match2[1] || "", title: null })
+          );
+        }),
         wrappingInputRule(/^\s*([-+*])\s$/, schema2.nodes.bullet_list),
         wrappingInputRule(/^(\d+)\.\s$/, schema2.nodes.ordered_list, (m) => ({ order: +m[1] })),
         wrappingInputRule(/^\s*>\s$/, schema2.nodes.blockquote)
@@ -24276,6 +24477,7 @@
     return [
       multiCursorPlugin(),
       installWikiAutocomplete(),
+      installImageAutocomplete(),
       rules,
       keymap(keys2),
       keymap(baseKeymap),
@@ -24292,7 +24494,7 @@
   function wikiLinkView(node) {
     const el = document.createElement("span");
     el.className = "wikilink";
-    const sync2 = (nd) => {
+    const sync3 = (nd) => {
       const target = nd.attrs.target || "";
       const anchorText = nd.attrs.anchor ? "#" + nd.attrs.anchor : "";
       el.textContent = (nd.attrs.alias || target) + anchorText;
@@ -24300,7 +24502,7 @@
       el.setAttribute("data-anchor", nd.attrs.anchor || "");
       el.title = "\u6253\u5F00\uFF1A" + target + anchorText;
     };
-    sync2(node);
+    sync3(node);
     el.addEventListener("mousedown", (e) => {
       if (e.button !== 0) return;
       e.preventDefault();
@@ -24312,7 +24514,7 @@
       dom: el,
       update(nd) {
         if (nd.type !== node.type) return false;
-        sync2(nd);
+        sync3(nd);
         return true;
       },
       ignoreMutation() {
@@ -24350,21 +24552,21 @@
   function imageView(node) {
     const img = document.createElement("img");
     img.className = "md-image";
-    const sync2 = (nd, first) => {
+    const sync3 = (nd, first) => {
       img.alt = nd.attrs.alt || "";
       if (nd.attrs.title) img.title = nd.attrs.title;
       const want = absImagePath(nd.attrs.src || "");
       if (first || img.getAttribute("src") !== want) img.setAttribute("src", want);
       img.setAttribute("data-src", nd.attrs.src || "");
     };
-    sync2(node, true);
+    sync3(node, true);
     img.addEventListener("error", () => img.classList.add("broken"));
     img.addEventListener("load", () => img.classList.remove("broken"));
     return {
       dom: img,
       update(nd) {
         if (nd.type !== node.type) return false;
-        sync2(nd, false);
+        sync3(nd, false);
         return true;
       },
       ignoreMutation() {
@@ -24747,7 +24949,7 @@
       closeLangList();
       langList = document.createElement("div");
       langList.className = "code-lang-pop";
-      const render2 = () => {
+      const render3 = () => {
         const q = input.value.trim().toLowerCase();
         const items = LANGS.filter((l) => !q || l.indexOf(q) >= 0);
         langList.textContent = "";
@@ -24769,9 +24971,9 @@
           langList.appendChild(row);
         }
       };
-      render2();
+      render3();
       wrap2.appendChild(langList);
-      input.addEventListener("input", render2);
+      input.addEventListener("input", render3);
     };
     const applyLang = (raw) => {
       if (typeof getPos !== "function") return;
@@ -24820,11 +25022,11 @@
       };
       const move = (delta) => {
         if (!langList) return;
-        const rows2 = [...langList.querySelectorAll(".code-lang-item")];
-        const idx = rows2.findIndex((r) => r.classList.contains("active"));
-        const next = Math.max(0, Math.min(rows2.length - 1, idx + delta));
-        rows2.forEach((r, i) => r.classList.toggle("active", i === next));
-        if (rows2[next]) input.value = rows2[next].textContent;
+        const rows3 = [...langList.querySelectorAll(".code-lang-item")];
+        const idx = rows3.findIndex((r) => r.classList.contains("active"));
+        const next = Math.max(0, Math.min(rows3.length - 1, idx + delta));
+        rows3.forEach((r, i) => r.classList.toggle("active", i === next));
+        if (rows3[next]) input.value = rows3[next].textContent;
       };
       input.addEventListener("keydown", (e) => {
         e.stopPropagation();
@@ -25277,6 +25479,9 @@
       case "wikiCandidates":
         setWikiCandidates(m.items || []);
         break;
+      case "imageCandidates":
+        setImageCandidates(m.items || []);
+        break;
       case "getContent":
         post3({ type: "content", md: currentMarkdown() });
         break;
@@ -25702,7 +25907,7 @@
     const text2 = node.textContent;
     if (!text2) return false;
     if (text2.indexOf("*") < 0 && text2.indexOf("~~") < 0 && text2.indexOf("`") < 0) return false;
-    const candidates2 = [];
+    const candidates3 = [];
     for (const spec of INLINE_MARKS) {
       const markType = schema2.marks[spec.type];
       if (!markType) continue;
@@ -25714,14 +25919,14 @@
         const start = m.index + spec.open;
         const end = start + content.length;
         if (end > m.index + m[0].length) continue;
-        candidates2.push({ start, end, markStart: m.index, markEnd: m.index + m[0].length, markType });
+        candidates3.push({ start, end, markStart: m.index, markEnd: m.index + m[0].length, markType });
       }
     }
-    if (!candidates2.length) return false;
-    candidates2.sort((a, b) => a.markStart - b.markStart || b.markEnd - a.markEnd);
+    if (!candidates3.length) return false;
+    candidates3.sort((a, b) => a.markStart - b.markStart || b.markEnd - a.markEnd);
     const picked = [];
     let lastEnd = -1;
-    for (const c of candidates2) {
+    for (const c of candidates3) {
       if (c.markStart < lastEnd) continue;
       picked.push(c);
       lastEnd = c.markEnd;
