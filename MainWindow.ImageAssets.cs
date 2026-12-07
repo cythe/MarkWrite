@@ -410,6 +410,8 @@ public partial class MainWindow
         {
             ClipToBounds = true,
             Background = subBrush,
+            Focusable = true,          // 回车后焦点要能落在画布上（否则会跑回缩放框）
+            FocusVisualStyle = null,
         };
         var fullImg = new Image
         {
@@ -876,6 +878,9 @@ public partial class MainWindow
         {
             if (e.Key != Key.Enter) return;
             ApplyZoomFromBox();
+            // 回车后把焦点从输入框里挪走（画布是 Focusable 的，能接住），
+            // 否则光标一直留在框里，看着像没生效
+            Keyboard.ClearFocus();
             fullCanvas.Focus();
             e.Handled = true;
         };

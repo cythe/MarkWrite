@@ -120,6 +120,7 @@ public partial class MainWindow : Window
 
 
 
+
         if (Environment.GetEnvironmentVariable("MW_TEST_UI") == "images")
             _ = Task.Delay(5000).ContinueWith(_ => Dispatcher.BeginInvoke(new Action(() => _ = ShowImageAssetsAsync())));
 
