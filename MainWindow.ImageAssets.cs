@@ -148,27 +148,8 @@ public partial class MainWindow
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        // 对比：点一下换成原图，再点回压缩结果（压在右上角，不占版面）
-        var compareChip = new Button
-        {
-            Content = "看原图",
-            Style = (Style)FindResource("FlatBtn"),
-            FontSize = 11,
-            Padding = new Thickness(11, 4, 11, 4),
-            MinWidth = 74,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 8, 10, 0),
-            Background = panelBrush,
-            BorderBrush = lineBrush,
-            BorderThickness = new Thickness(1),
-            Opacity = 0.95,
-            ToolTip = "切换显示原图 / 压缩后的结果",
-            Visibility = Visibility.Collapsed,
-        };
         previewGrid.Children.Add(previewImg);
         previewGrid.Children.Add(previewHint);
-        previewGrid.Children.Add(compareChip);
         previewBorder.Child = previewGrid;
         side.Children.Add(previewBorder);
 
@@ -471,6 +452,7 @@ public partial class MainWindow
         // 用 Canvas 绝对定位 + 改 Image 尺寸来做缩放/平移，位置好算也好调
         var imgPan = new TranslateTransform(0, 0);   // 只用于记录左上角坐标
         var fullZoom = 1.0;   // 1.0 = 100%（1 图素 = 1 物理像素）
+        ImageSource? overlayCompressed = null;   // 100% 视图里的「压缩后」那份
 
         double DpiScale()
         {
@@ -501,7 +483,7 @@ public partial class MainWindow
         // 提示放顶部条里：压在图片上会看不清（尤其浅色主题 + 深色图）
         var fullHint = new TextBlock
         {
-            Text = "滚轮缩放　·　按住左键拖动图片　·　Esc 关闭",
+            Text = "空格 原图/压缩后　·　滚轮缩放　·　按住左键拖动图片　·　Esc 关闭",
             Foreground = mutedBrush,
             FontSize = 11,
             VerticalAlignment = VerticalAlignment.Center,
@@ -520,8 +502,8 @@ public partial class MainWindow
         AssetInfo? selected = null;
         var previewGen = 0;
         ImageSource? compressedBmp = null;   // 压缩结果（预览面板显示的那份）
-        ImageSource? originalBmp = null;     // 原图（对比用，按需加载）
-        var showOriginal = false;             // 预览面板当前显示原图？
+        ImageSource? originalBmp = null;     // 原图（100% 视图里按空格对比用）
+        var overlayOriginal = false;         // 100% 视图当前显示原图？
         byte[]? lastBytes = null;      // 最近一次预览编码结果，供 100% 查看
         var curPct = 100.0;      // 尺寸比例的「真值」，切图时保留
         int lastW = 0, lastH = 0;
@@ -662,12 +644,8 @@ public partial class MainWindow
             }
             finally { suppressSync = false; }
             qHint.Visibility = Visibility.Collapsed;   // 等预览编出来知道是不是 PNG 再决定
-            showOriginal = false;
             compressedBmp = null;
             originalBmp = null;
-            compareChip.Visibility = it.Compressed ? Visibility.Collapsed : Visibility.Visible;
-            compareChip.Content = "看原图";
-            compareChip.Foreground = mutedBrush;
             SchedulePreview();
         }
 
@@ -680,7 +658,6 @@ public partial class MainWindow
             {
                 compressedBmp = LoadPreview(it.Path, 520);
                 previewImg.Source = compressedBmp;
-                compareChip.Visibility = Visibility.Collapsed;
                 newLine.Text = "这张已经压缩过（-min）；要重新压就先取消勾选「压缩后保留原图」再处理原图。";
                 try
                 {
@@ -723,7 +700,7 @@ public partial class MainWindow
                     bmp.EndInit();
                     bmp.Freeze();
                     compressedBmp = bmp;
-                    if (!showOriginal) previewImg.Source = bmp;
+                    previewImg.Source = bmp;
                 }
                 catch { }
             })));
@@ -805,6 +782,9 @@ public partial class MainWindow
                 bmp.EndInit();
                 bmp.Freeze();
                 fullImg.Source = bmp;
+                overlayCompressed = bmp;
+                overlayOriginal = false;
+                fullInfo.Text = lastInfo;
                 // 图片控件按自身像素尺寸摆放，1 图素 = 1 界面单位；缩放交给 ScaleTransform
                 fullImg.Width = bmp.PixelWidth;
                 fullImg.Height = bmp.PixelHeight;
@@ -818,6 +798,27 @@ public partial class MainWindow
             catch { Toast("这张图打不开预览"); }
         }
 
+        void ToggleOverlayOriginal()
+        {
+            if (selected == null || overlayCompressed == null) return;
+            if (!overlayOriginal)
+            {
+                originalBmp ??= LoadPreview(selected.Path, 0);   // 0 = 不缩放，整张原图
+                if (originalBmp == null) { Toast("原图读不出来"); return; }
+                fullImg.Source = originalBmp;
+                overlayOriginal = true;
+                fullInfo.Text = "原图　" + selected.Width + "×" + selected.Height + "　" + FmtSize(selected.Size);
+            }
+            else
+            {
+                fullImg.Source = overlayCompressed;
+                overlayOriginal = false;
+                fullInfo.Text = lastInfo;
+            }
+            ApplyFullZoom();
+            CenterImage();
+        }
+
         void ApplyFullZoom()
         {
             if (fullImg.Source is not BitmapSource src) return;
@@ -825,7 +826,10 @@ public partial class MainWindow
             fullImg.Width = Math.Max(1, ImageDip(src.PixelWidth));
             fullImg.Height = Math.Max(1, ImageDip(src.PixelHeight));
             PlaceImage();
-            fullInfo.Text = lastInfo;
+            // 对比态下 info 要写「原图 …」，别被压缩后的信息覆盖
+            fullInfo.Text = overlayOriginal && selected != null
+                ? "原图　" + selected.Width + "×" + selected.Height + "　" + FmtSize(selected.Size)
+                : lastInfo;
             if (!zoomBox.IsKeyboardFocusWithin)
                 zoomBox.Text = ((int)Math.Round(fullZoom * 100)).ToString();
         }
@@ -923,6 +927,12 @@ public partial class MainWindow
         win.PreviewKeyDown += (_, e) =>
         {
             // 遮罩开着时回车归缩放框/画布，别触发「完成」把窗口关掉
+            if (e.Key == Key.Space && fullOverlay.Visibility == Visibility.Visible && !zoomBox.IsKeyboardFocusWithin)
+            {
+                ToggleOverlayOriginal();
+                e.Handled = true;
+                return;
+            }
             if (e.Key == Key.Enter && fullOverlay.Visibility == Visibility.Visible && !zoomBox.IsKeyboardFocusWithin)
             {
                 e.Handled = true;
@@ -974,28 +984,6 @@ public partial class MainWindow
             if (suppressSync) return;
             if (selected is { Width: > 0, Height: > 0 } s3) SyncSizeFrom(s3.Width, s3.Height, false);
             SchedulePreview();
-        };
-
-        compareChip.Click += (_, e) =>
-        {
-            e.Handled = true;
-            if (selected == null) return;
-            if (!showOriginal)
-            {
-                originalBmp ??= LoadPreview(selected.Path, 900);
-                if (originalBmp == null) { Toast("原图读不出来"); return; }
-                previewImg.Source = originalBmp;
-                showOriginal = true;
-                compareChip.Content = "看压缩后";
-                compareChip.Foreground = accentBrush;
-            }
-            else
-            {
-                previewImg.Source = compressedBmp;
-                showOriginal = false;
-                compareChip.Content = "看原图";
-                compareChip.Foreground = mutedBrush;
-            }
         };
 
         void ApplyPercent()
@@ -1079,7 +1067,7 @@ public partial class MainWindow
             var bmp = new BitmapImage();
             bmp.BeginInit();
             bmp.UriSource = new Uri(Path.GetFullPath(path));
-            bmp.DecodePixelWidth = decodeWidth;
+            if (decodeWidth > 0) bmp.DecodePixelWidth = decodeWidth;
             bmp.CacheOption = BitmapCacheOption.OnLoad;
             bmp.EndInit();
             bmp.Freeze();
