@@ -148,8 +148,27 @@ public partial class MainWindow
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         };
+        // 对比：点一下换成原图，再点回压缩结果（压在右上角，不占版面）
+        var compareChip = new Button
+        {
+            Content = "看原图",
+            Style = (Style)FindResource("FlatBtn"),
+            FontSize = 11,
+            Padding = new Thickness(11, 4, 11, 4),
+            MinWidth = 74,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 8, 10, 0),
+            Background = panelBrush,
+            BorderBrush = lineBrush,
+            BorderThickness = new Thickness(1),
+            Opacity = 0.95,
+            ToolTip = "切换显示原图 / 压缩后的结果",
+            Visibility = Visibility.Collapsed,
+        };
         previewGrid.Children.Add(previewImg);
         previewGrid.Children.Add(previewHint);
+        previewGrid.Children.Add(compareChip);
         previewBorder.Child = previewGrid;
         side.Children.Add(previewBorder);
 
@@ -500,6 +519,9 @@ public partial class MainWindow
         var scan = default(ImageAssets.ScanResult);
         AssetInfo? selected = null;
         var previewGen = 0;
+        ImageSource? compressedBmp = null;   // 压缩结果（预览面板显示的那份）
+        ImageSource? originalBmp = null;     // 原图（对比用，按需加载）
+        var showOriginal = false;             // 预览面板当前显示原图？
         byte[]? lastBytes = null;      // 最近一次预览编码结果，供 100% 查看
         var curPct = 100.0;      // 尺寸比例的「真值」，切图时保留
         int lastW = 0, lastH = 0;
@@ -640,6 +662,12 @@ public partial class MainWindow
             }
             finally { suppressSync = false; }
             qHint.Visibility = Visibility.Collapsed;   // 等预览编出来知道是不是 PNG 再决定
+            showOriginal = false;
+            compressedBmp = null;
+            originalBmp = null;
+            compareChip.Visibility = it.Compressed ? Visibility.Collapsed : Visibility.Visible;
+            compareChip.Content = "看原图";
+            compareChip.Foreground = mutedBrush;
             SchedulePreview();
         }
 
@@ -650,7 +678,9 @@ public partial class MainWindow
             if (it == null) { previewImg.Source = null; newLine.Text = ""; return; }
             if (it.Compressed)
             {
-                previewImg.Source = LoadPreview(it.Path, 520);
+                compressedBmp = LoadPreview(it.Path, 520);
+                previewImg.Source = compressedBmp;
+                compareChip.Visibility = Visibility.Collapsed;
                 newLine.Text = "这张已经压缩过（-min）；要重新压就先取消勾选「压缩后保留原图」再处理原图。";
                 try
                 {
@@ -692,7 +722,8 @@ public partial class MainWindow
                     bmp.CacheOption = BitmapCacheOption.OnLoad;
                     bmp.EndInit();
                     bmp.Freeze();
-                    previewImg.Source = bmp;
+                    compressedBmp = bmp;
+                    if (!showOriginal) previewImg.Source = bmp;
                 }
                 catch { }
             })));
@@ -943,6 +974,28 @@ public partial class MainWindow
             if (suppressSync) return;
             if (selected is { Width: > 0, Height: > 0 } s3) SyncSizeFrom(s3.Width, s3.Height, false);
             SchedulePreview();
+        };
+
+        compareChip.Click += (_, e) =>
+        {
+            e.Handled = true;
+            if (selected == null) return;
+            if (!showOriginal)
+            {
+                originalBmp ??= LoadPreview(selected.Path, 900);
+                if (originalBmp == null) { Toast("原图读不出来"); return; }
+                previewImg.Source = originalBmp;
+                showOriginal = true;
+                compareChip.Content = "看压缩后";
+                compareChip.Foreground = accentBrush;
+            }
+            else
+            {
+                previewImg.Source = compressedBmp;
+                showOriginal = false;
+                compareChip.Content = "看原图";
+                compareChip.Foreground = mutedBrush;
+            }
         };
 
         void ApplyPercent()
