@@ -2,7 +2,7 @@ import WebSocket from 'ws';
 const port = process.argv[2] || '9241';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const list = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
-const page = (list || []).find((t) => /app\.local/.test(t.url || ''));
+const page = (list || []).find((t) => /mw\.localhost/.test(t.url || ''));
 const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false });
 await new Promise((r) => ws.on('open', r));
 let seq = 0; const pending = new Map();

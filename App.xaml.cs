@@ -12,8 +12,10 @@ public partial class App : Application
 {
     protected override void OnStartup(StartupEventArgs e)
     {
+        MarkWrite.MainWindow.Boot = System.Diagnostics.Stopwatch.StartNew();
         // 便携版目录：必须在建主窗口之前初始化 —— MainWindow 的字段初始化器里就会读配置
         Services.AppPaths.Init();
+        MarkWrite.MainWindow.BootLog("OnStartup after AppPaths.Init");
         base.OnStartup(e);
         // UI 线程上未处理的异常：先落盘再退出。
         // 否则“右键一下窗口就没了”这类问题完全没有线索（没日志、没堆栈）。

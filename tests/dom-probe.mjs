@@ -23,7 +23,7 @@ const page = await (async () => {
   for (let i = 0; i < 80; i++) {
     try {
       const l = await (await fetch('http://127.0.0.1:' + PORT + '/json/list')).json();
-      const p = (l || []).find((t) => /app\.local/.test(t.url || ''));
+      const p = (l || []).find((t) => /mw\.localhost/.test(t.url || ''));
       if (p) return p;
     } catch { /* 还没起来 */ }
     await sleep(250);

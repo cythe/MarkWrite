@@ -2,7 +2,7 @@ import { execSync } from 'node:child_process';
 import WebSocket from 'ws';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const list = await (await fetch('http://127.0.0.1:9241/json/list')).json();
-const page = (list || []).find((t) => /app\.local/.test(t.url || ''));
+const page = (list || []).find((t) => /mw\.localhost/.test(t.url || ''));
 const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false });
 await new Promise((r) => ws.on('open', r));
 let seq = 0; const pending = new Map();

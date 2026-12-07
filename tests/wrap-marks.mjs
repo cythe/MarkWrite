@@ -34,7 +34,7 @@ let page = null;
 for (let i = 0; i < 80; i++) {
   try {
     const list = await (await fetch('http://127.0.0.1:' + PORT + '/json/list')).json();
-    page = (list || []).find((t) => /app\.local/.test(t.url || ''));
+    page = (list || []).find((t) => /mw\.localhost/.test(t.url || ''));
     if (page) break;
   } catch { /* 还没起来 */ }
   await sleep(250);

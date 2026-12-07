@@ -8,7 +8,7 @@ import WebSocket from 'ws';
 
 const port = process.argv[2] || '9241';
 const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-const page = (list || []).find((t) => /app\.local/.test(t.url || ''));
+const page = (list || []).find((t) => /mw\.localhost/.test(t.url || ''));
 if (!page) { console.log('NO_PAGE'); process.exit(2); }
 const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false });
 await new Promise((r) => ws.on('open', r));

@@ -25,6 +25,7 @@ import { installWikiAutocomplete, setWikiCandidates } from './wikiauto.js';
 import { installImageAutocomplete, setImageCandidates } from './imageauto.js';
 import { multiCursorPlugin, addCursor, clearCursors, extraRanges, isComposing, noteCompositionMeta } from './multicursor.js';
 import { hideWikiPreview } from './wikipreview.js';
+import { ensureHljs, ensureKatex, ensureMermaid } from './lazy.js';
 
 const editorEl = document.getElementById('editor');
 const S = {
@@ -463,7 +464,7 @@ function wikiLinkView(node) {
 
 /* ---------------- 图片 ----------------/* ---------------- 图片 ----------------
    markdown 里存的是相对路径（assets/xxx.png），显示时要换成宿主注册的
-   mw-img://local/<绝对路径>，否则 WebView 里请求的是 https://app.local/assets/xxx.png，必然 404。 */
+   mw-img://local/<绝对路径>，否则 WebView 里请求的是 https://mw.localhost/assets/xxx.png，必然 404。 */
 function absImagePath(src) {
   if (!src) return '';
   const low = src.toLowerCase();
@@ -535,6 +536,12 @@ function mathView(node, view, getPos, display) {
 
   const paint = () => {
     const text = current.attrs.text || '';
+    // 第一次遇到公式才去拉 katex，拉到之后再重画一次（先显示原始 LaTeX 兜底）
+    if (!window.katex) {
+      dom.textContent = text;
+      ensureKatex().then(() => { if (!editing) paint(); }).catch(() => {});
+      return;
+    }
     const html = katexHtml(text, display);
     dom.textContent = '';
     if (html) dom.innerHTML = html;
@@ -821,6 +828,12 @@ function codeView(node, view, getPos) {
   const paint = (n) => {
     const lang = langOf(n);
     const text = n.textContent;
+    // highlight.js 也懒加载：首屏少解析 120KB，第一次出现代码块时再拉，拉完重画
+    if (!window.hljs) {
+      hlCode.textContent = text;
+      ensureHljs().then(() => paint(current)).catch(() => {});
+      return;
+    }
     const h = window.hljs;
     if (h && lang && h.getLanguage && h.getLanguage(lang)) {
       try { hlCode.innerHTML = h.highlight(text, { language: lang, ignoreIllegals: true }).value; return; } catch (e) { /* 纯文本兜底 */ }
@@ -846,8 +859,12 @@ function codeView(node, view, getPos) {
       preview.style.display = 'none';
       return;
     }
+    // 第一次遇到 mermaid 图才加载那 3.2MB；加载完重跑一次渲染
+    if (!window.mermaid) {
+      ensureMermaid().then(renderMermaid).catch(() => { preview.style.display = 'none'; });
+      return;
+    }
     const mm = window.mermaid;
-    if (!mm) { preview.style.display = 'none'; return; }
     preview.style.display = '';
     const text = current.textContent;
     const seq = ++mermaidSeq;
@@ -1514,6 +1531,8 @@ function onHost(msg) {
       S.loadSeq = seq;
       S.docDir = m.docDir || '';
       setDoc(m.md || '');
+      // 首屏渲染完成打点：宿主用来判断「启动 → 出内容」到底花在哪
+      requestAnimationFrame(() => post({ type: 'renderDone', ms: Math.round(performance.now()) }));
       break;
     }
     case 'wikiCandidates':

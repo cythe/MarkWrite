@@ -31,7 +31,7 @@ async function findPage() {
   for (let i = 0; i < 80; i++) {
     try {
       const list = await (await fetch('http://127.0.0.1:' + PORT + '/json/list')).json();
-      const page = (list || []).find((t) => t.type === 'page' && /app\.local/.test(t.url || ''));
+      const page = (list || []).find((t) => t.type === 'page' && /mw\.localhost/.test(t.url || ''));
       if (page) return page;
     } catch {}
     await sleep(250);

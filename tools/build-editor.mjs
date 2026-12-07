@@ -14,5 +14,6 @@ await esbuild.build({
   target: ['chrome110'],
   outfile: path.join(ROOT, 'Resources/editor/app.bundle.js'),
   legalComments: 'none',
+  minify: true,           // 首屏少解析一半字节（1.0MB → ~0.45MB）
   logLevel: 'info',
 });

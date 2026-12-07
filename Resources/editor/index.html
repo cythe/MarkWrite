@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <!-- 页面只该碰自己包里的资源：脚本/样式/字体来自 app.local，图片可以是本地文件（mw-img:）或内嵌 data:。
+  <!-- 页面只该碰自己包里的资源：脚本/样式/字体来自 mw.localhost，图片可以是本地文件（mw-img:）或内嵌 data:。
        不放开外连 —— 一份 .md 里写个外链图片，不该让程序替它去访问外部服务器。 -->
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: mw-img:; font-src 'self' data:; connect-src 'none'; media-src 'self' data: blob: mw-img:">
@@ -14,9 +14,7 @@
 </head>
 <body>
   <div id="page"><div id="editor" class="pm-doc"></div></div>
-  <script src="vendor/highlight.min.js"></script>
-  <script src="vendor/katex/katex.min.js"></script>
-  <script src="vendor/mermaid.min.js"></script>
+  <!-- katex / mermaid 按需加载：首屏少解析 4.5MB，页面有公式或 mermaid 时才拉 -->
   <script src="app.bundle.js"></script>
 </body>
 </html>

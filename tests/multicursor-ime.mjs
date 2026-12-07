@@ -5,7 +5,7 @@ const port = process.argv[2] || '9241';
 const DOC = ['# ime', '', 'alpha', '', 'beta', '', 'gamma', ''].join('\n');
 
 const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-const page = (list || []).find((t) => /app\.local/.test(t.url || ''));
+const page = (list || []).find((t) => /mw\.localhost/.test(t.url || ''));
 const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false });
 await new Promise((r) => ws.on('open', r));
 let seq = 0;

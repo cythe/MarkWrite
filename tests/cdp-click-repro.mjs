@@ -44,7 +44,7 @@ async function findPage() {
       const r = await fetch('http://127.0.0.1:' + PORT + '/json/list');
       const list = await r.json();
       last = list;
-      const page = (list || []).find((t) => t.type === 'page' && /app\.local/.test(t.url || ''));
+      const page = (list || []).find((t) => t.type === 'page' && /mw\.localhost/.test(t.url || ''));
       if (page) return page;
     } catch (e) { /* 端口还没起来 */ }
     await sleep(250);

@@ -72,6 +72,9 @@ public partial class MainWindow : Window
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
+        // WebView2 进程启动最快也要一秒多：先让它跑起来，界面初始化在后面并行做
+        _ = InitWebAsync();
+        BootLog("InitWebAsync kicked, start UI init");
         RestoreWindow();
         ApplyTheme(_settings.Theme, notifyEditor: false);
         ShowSideMode(_settings.SidebarMode);
@@ -95,7 +98,7 @@ public partial class MainWindow : Window
         ShowWelcome(true);
         UpdateModeButton();
         BuildOutlinePanel();
-        _ = InitWebAsync();
+
         // 每 6 秒给脏文档拍一张快照（崩溃/断电后可恢复）
         var autosave = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
         autosave.Tick += (_, _) => AutoSnapshot();
@@ -108,6 +111,7 @@ public partial class MainWindow : Window
         // 就是这个竞态：启动的 OpenPathAsync 比用户的操作后完成）
         if (_startupFile != null) _ = OpenStartupFileAsync(_startupFile);
         else _ = RestoreSessionAsync();
+        BootLog("Window_Loaded end");
 
         // 首次运行的图片位置选择：等编辑器就绪、启动文档也加载完再弹，别把它挡在门外
         if (!_settings.FirstRunDone) _ = ShowFirstRunAfterReadyAsync();
@@ -645,13 +649,16 @@ public partial class MainWindow : Window
 
     private async Task InitWebAsync()
     {
+        BootLog("InitWebAsync enter");
         try
         {
             var userData = AppPaths.WebView2;
             Directory.CreateDirectory(userData);
             CleanupInstanceData(userData);
 
+            BootLog("CreateAsync start");
             var env = await CoreWebView2Environment.CreateAsync(null, userData);
+            BootLog("CreateAsync done");
             try
             {
                 await Web.EnsureCoreWebView2Async(env);
@@ -666,6 +673,7 @@ public partial class MainWindow : Window
                 await Web.EnsureCoreWebView2Async(env2);
             }
 
+            BootLog("EnsureCoreWebView2 done");
             var core = Web.CoreWebView2!;
             var st = core.Settings;
             st.AreDefaultContextMenusEnabled = false;
@@ -678,12 +686,16 @@ public partial class MainWindow : Window
             // WPF 的 DragOver/Drop 只在侧栏、工具栏那种非 WebView2 区域才会触发。
             Web.AllowExternalDrop = true;
 
-            core.SetVirtualHostNameToFolderMapping("app.local", EditorDir, CoreWebView2HostResourceAccessKind.Allow);
+            var vhost = Environment.GetEnvironmentVariable("MW_VHOST") ?? "mw.localhost";
+            core.SetVirtualHostNameToFolderMapping(vhost, EditorDir, CoreWebView2HostResourceAccessKind.Allow);
             core.AddWebResourceRequestedFilter("mw-img://*", CoreWebView2WebResourceContext.All);
             core.WebResourceRequested += OnResourceRequested;
             core.WebMessageReceived += OnWebMessage;
+            core.NavigationStarting += (_, _) => BootLog("NavigationStarting");
+            core.DOMContentLoaded += (_, _) => BootLog("DOMContentLoaded(host)");
             core.NavigationCompleted += (_, _) =>
             {
+                BootLog("NavigationCompleted");
                 ApplyWebBackground();
                 // 页面加载完把键盘焦点交给编辑器，新建/打开文档后不用先点一下
                 Dispatcher.BeginInvoke(new Action(() => Web.Focus()));
@@ -695,7 +707,8 @@ public partial class MainWindow : Window
             };
 
             ApplyWebBackground();
-            core.Navigate("https://app.local/index.html");
+            BootLog("Navigate");
+            core.Navigate($"https://{vhost}/index.html");
         }
         catch (Exception ex)
         {
@@ -778,6 +791,17 @@ public partial class MainWindow : Window
         };
     }
 
+    internal static System.Diagnostics.Stopwatch Boot = System.Diagnostics.Stopwatch.StartNew();
+    internal static void BootLog(string msg)
+    {
+        try
+        {
+            var proc = DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime;
+            MWLOG($"[boot {Boot.ElapsedMilliseconds,5}ms | proc {proc.TotalMilliseconds,5:0}ms] {msg}");
+        }
+        catch { }
+    }
+
     private static void MWLOG(string msg)
     {
         try
@@ -834,7 +858,12 @@ public partial class MainWindow : Window
 
             switch (type)
             {
+                case "renderDone":
+                    BootLog("doc rendered (page ms=" + (root.TryGetProperty("ms", out var rms) ? rms.ToString() : "?") + ")");
+                    break;
+
                 case "ready":
+                    BootLog("page ready");
                     _ready = true;
                     FlushPending();
                     SendPrefs();
@@ -842,6 +871,7 @@ public partial class MainWindow : Window
         RefreshImageCandidates();
                     // 启动文件可能已经在 SwitchToAsync 里加载过了，别重复发一次 load
                     if (_current != null && _editorTab == null) LoadTabIntoEditor(_current);
+                    BootLog("ready handled / load pushed");
                     break;
 
                 case "change":

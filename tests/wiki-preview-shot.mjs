@@ -8,7 +8,7 @@ const y = Number(process.argv[4] || 141);
 const out = process.argv[5] || '<tmp>/wiki-prev.png';
 
 const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-const page = (list || []).find((t) => /app\.local/.test(t.url || ''));
+const page = (list || []).find((t) => /mw\.localhost/.test(t.url || ''));
 const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false });
 await new Promise((r) => ws.on('open', r));
 let seq = 0;
