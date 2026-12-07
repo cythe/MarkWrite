@@ -449,10 +449,30 @@ public partial class MainWindow
         zoomChip.PreviewMouseWheel += (_, e) => e.Handled = true;
         // 用 Canvas 绝对定位 + 改 Image 尺寸来做缩放/平移，位置好算也好调
         var imgPan = new TranslateTransform(0, 0);   // 只用于记录左上角坐标
+        var fullZoom = 1.0;   // 1.0 = 100%（1 图素 = 1 物理像素）
+
+        double DpiScale()
+        {
+            try
+            {
+                var s = VisualTreeHelper.GetDpi(fullCanvas).DpiScaleX;
+                return s > 0 ? s : 1;
+            }
+            catch { return 1; }
+        }
+
+        /** 图片按「1 图素 = 1 物理像素」摆放：DIP 尺寸 = 像素 × zoom ÷ DPI 缩放 */
+        double ImageDip(int pixels) => pixels * fullZoom / DpiScale();
+
         void PlaceImage()
         {
-            Canvas.SetLeft(fullImg, imgPan.X);
-            Canvas.SetTop(fullImg, imgPan.Y);
+            // 对齐到物理像素：WPF 用 DIP，显示缩放不是 100% 时 1 DIP ≠ 1 硬件像素，
+            // 位置落在半像素上会让位图被重采样（看着发虚）。这里按当前 DPI 吸附。
+            var s = 1.0;
+            try { s = VisualTreeHelper.GetDpi(fullCanvas).DpiScaleX; } catch { }
+            if (s <= 0) s = 1;
+            Canvas.SetLeft(fullImg, Math.Round(imgPan.X * s) / s);
+            Canvas.SetTop(fullImg, Math.Round(imgPan.Y * s) / s);
         }
         Grid.SetRow(fullCanvas, 1);
         fullGrid.Children.Add(fullCanvas);
@@ -479,7 +499,6 @@ public partial class MainWindow
         AssetInfo? selected = null;
         var previewGen = 0;
         byte[]? lastBytes = null;      // 最近一次预览编码结果，供 100% 查看
-        var fullZoom = 1.0;
         var curPct = 100.0;      // 尺寸比例的「真值」，切图时保留
         int lastW = 0, lastH = 0;
         var lastInfo = "";
@@ -736,8 +755,8 @@ public partial class MainWindow
             if (fullImg.Source is not BitmapSource src) return;
             var cw = fullCanvas.ActualWidth > 0 ? fullCanvas.ActualWidth : 900;
             var ch = fullCanvas.ActualHeight > 0 ? fullCanvas.ActualHeight : 500;
-            imgPan.X = (cw - src.PixelWidth * fullZoom) / 2;
-            imgPan.Y = (ch - src.PixelHeight * fullZoom) / 2;
+            imgPan.X = (cw - ImageDip(src.PixelWidth)) / 2;
+            imgPan.Y = (ch - ImageDip(src.PixelHeight)) / 2;
             PlaceImage();
         }
 
@@ -769,9 +788,9 @@ public partial class MainWindow
         void ApplyFullZoom()
         {
             if (fullImg.Source is not BitmapSource src) return;
-            // 尺寸跟着缩放走（布局尺寸），平移用 TranslateTransform
-            fullImg.Width = Math.Max(1, src.PixelWidth * fullZoom);
-            fullImg.Height = Math.Max(1, src.PixelHeight * fullZoom);
+            // 尺寸跟着缩放走；100% 时 1 图素占 1 个物理像素（高 DPI 屏幕上要除以缩放比）
+            fullImg.Width = Math.Max(1, ImageDip(src.PixelWidth));
+            fullImg.Height = Math.Max(1, ImageDip(src.PixelHeight));
             PlaceImage();
             fullInfo.Text = lastInfo;
             if (!zoomBox.IsKeyboardFocusWithin)
@@ -792,12 +811,13 @@ public partial class MainWindow
             if (Math.Abs(next - old) < 0.0001) { e.Handled = true; return; }
 
             var p = e.GetPosition(fullCanvas);
-            var ix = (p.X - imgPan.X) / old;      // 鼠标下的图内坐标
-            var iy = (p.Y - imgPan.Y) / old;
+            var s = DpiScale();
+            var ix = (p.X - imgPan.X) * s / old;      // 鼠标下的图内坐标（图片像素）
+            var iy = (p.Y - imgPan.Y) * s / old;
             fullZoom = next;
             ApplyFullZoom();
-            imgPan.X = p.X - ix * next;
-            imgPan.Y = p.Y - iy * next;
+            imgPan.X = p.X - ix * next / s;
+            imgPan.Y = p.Y - iy * next / s;
             PlaceImage();
             e.Handled = true;
         };
@@ -842,12 +862,13 @@ public partial class MainWindow
             pct = Math.Clamp(pct, 5, 800);
             var cw = fullCanvas.ActualWidth > 0 ? fullCanvas.ActualWidth : 900;
             var ch = fullCanvas.ActualHeight > 0 ? fullCanvas.ActualHeight : 500;
-            var cx = (cw / 2 - imgPan.X) / fullZoom;   // 视口中心对应的图内坐标
-            var cy = (ch / 2 - imgPan.Y) / fullZoom;
+            var s = DpiScale();
+            var cx = (cw / 2 - imgPan.X) * s / fullZoom;   // 视口中心对应的图内坐标
+            var cy = (ch / 2 - imgPan.Y) * s / fullZoom;
             fullZoom = pct / 100.0;
             ApplyFullZoom();
-            imgPan.X = cw / 2 - cx * fullZoom;
-            imgPan.Y = ch / 2 - cy * fullZoom;
+            imgPan.X = cw / 2 - cx * fullZoom / s;
+            imgPan.Y = ch / 2 - cy * fullZoom / s;
             PlaceImage();
         }
 
