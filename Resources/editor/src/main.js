@@ -1216,6 +1216,27 @@ const view = new EditorView(editorEl, {
   handlePaste(view, event) {
     const cd = event.clipboardData;
     if (!cd) return false;
+
+    // 代码块里粘贴：一律按纯文本原样插入。
+    // 不能走下面的 markdown 解析 —— 解析出来的段落/标题插不进代码框，PM 会把内容
+    // 挪到块外（现象：粘贴的代码跑到代码框外面）；带 HTML 的复制（浏览器、VS Code）
+    // 若交给默认处理器还会丢掉换行。
+    const $sel = view.state.selection.$from;
+    if ($sel.parent.type.spec.code) {
+      const filesInCode = cd.files ? Array.from(cd.files) : [];
+      if (filesInCode.some((f) => (f.type || '').indexOf('image/') === 0)) {
+        post({ type: 'toast', text: '代码块里不能直接粘图片' });
+        return true;
+      }
+      const raw = cd.getData('text/plain');
+      if (!raw) return false;
+      const { from, to } = view.state.selection;
+      view.dispatch(view.state.tr
+        .insertText(raw.replace(/\r\n?/g, '\n'), from, to)
+        .scrollIntoView());
+      return true;
+    }
+
     // 剪贴板里的图片文件：交给宿主存成 assets/xxx.png 再回插
     const files = cd.files ? Array.from(cd.files) : [];
     const imgFile = files.find((f) => (f.type || '').indexOf('image/') === 0);

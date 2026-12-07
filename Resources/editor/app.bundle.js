@@ -25249,6 +25249,19 @@
     handlePaste(view2, event) {
       const cd = event.clipboardData;
       if (!cd) return false;
+      const $sel = view2.state.selection.$from;
+      if ($sel.parent.type.spec.code) {
+        const filesInCode = cd.files ? Array.from(cd.files) : [];
+        if (filesInCode.some((f2) => (f2.type || "").indexOf("image/") === 0)) {
+          post3({ type: "toast", text: "\u4EE3\u7801\u5757\u91CC\u4E0D\u80FD\u76F4\u63A5\u7C98\u56FE\u7247" });
+          return true;
+        }
+        const raw = cd.getData("text/plain");
+        if (!raw) return false;
+        const { from: from2, to } = view2.state.selection;
+        view2.dispatch(view2.state.tr.insertText(raw.replace(/\r\n?/g, "\n"), from2, to).scrollIntoView());
+        return true;
+      }
       const files = cd.files ? Array.from(cd.files) : [];
       const imgFile = files.find((f2) => (f2.type || "").indexOf("image/") === 0);
       if (imgFile) {
