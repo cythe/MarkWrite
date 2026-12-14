@@ -19,7 +19,7 @@ index 6e65a7f..727f91b 100644
 @@ -1,120 +1,120 @@
 -# MarkWrite（ProseMirror 内核迁移）
 -
--这是 `<repo>` 的迁移分支：外壳（WPF + WebView2、标签、侧栏、文件、
+-这是 `<repo>\MarkWrite` 的迁移分支：外壳（WPF + WebView2、标签、侧栏、文件、
 -导出、设置）整套沿用，**只把编辑内核从自研 contenteditable 换成 ProseMirror**。
 -
 -换内核的原因写在旧仓库的提交里：光标跑位、按方向键失焦、列表退层吞兄弟项、粘贴停在源码
@@ -139,7 +139,7 @@ index 6e65a7f..727f91b 100644
 -会按 ANSI 解析，中文注释里的引号/花括号会直接把脚本解析炸掉。
 +# MarkWrite（ProseMirror 内核迁移）
 +
-+这是 `<repo>` 的迁移分支：外壳（WPF + WebView2、标签、侧栏、文件、
++这是 `<repo>\MarkWrite` 的迁移分支：外壳（WPF + WebView2、标签、侧栏、文件、
 +导出、设置）整套沿用，**只把编辑内核从自研 contenteditable 换成 ProseMirror**。
 +
 +换内核的原因写在旧仓库的提交里：光标跑位、按方向键失焦、列表退层吞兄弟项、粘贴停在源码

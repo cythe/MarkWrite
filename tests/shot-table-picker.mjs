@@ -28,6 +28,6 @@ await ev(`(async () => {
 await sleep(300);
 const shot = await send('Page.captureScreenshot', { format: 'png' });
 const fs = await import('node:fs');
-fs.writeFileSync('<tmp>/n-tablepicker.png', Buffer.from(shot.data, 'base64'));
+fs.writeFileSync(`${process.env.TEMP || '/tmp'}/n-tablepicker.png`, Buffer.from(shot.data, 'base64'));
 console.log('saved');
 ws.close();

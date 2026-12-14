@@ -5,7 +5,7 @@ import fs from 'node:fs';
 const port = process.argv[2] || '9241';
 const x = Number(process.argv[3] || 144);
 const y = Number(process.argv[4] || 141);
-const out = process.argv[5] || '<tmp>/wiki-prev.png';
+const out = process.argv[5] || `${process.env.TEMP || '/tmp'}/wiki-prev.png`;
 
 const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
 const page = (list || []).find((t) => /mw\.localhost/.test(t.url || ''));

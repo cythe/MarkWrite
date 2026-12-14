@@ -21,6 +21,6 @@ await ev(`(() => { const td = [...document.querySelectorAll('#editor td')].find(
   td.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 8, clientY: r.top + 8 })); return 1; })()`);
 await sleep(300);
 const shot = await send('Page.captureScreenshot', { format: 'png' });
-fs.writeFileSync('<tmp>/n-tablemenu.png', Buffer.from(shot.data, 'base64'));
+fs.writeFileSync(`${process.env.TEMP || '/tmp'}/n-tablemenu.png`, Buffer.from(shot.data, 'base64'));
 console.log('saved');
 ws.close();

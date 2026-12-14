@@ -44,5 +44,5 @@ const out2 = await ev(`(() => {
 await sleep(300);
 console.log('菜单命令后 md:', JSON.stringify(await ev('window.MW.toMarkdown()')));
 const shot = await send('Page.captureScreenshot', { format: 'png' });
-fs.writeFileSync('<tmp>/n-hl.png', Buffer.from(shot.data, 'base64'));
+fs.writeFileSync(`${process.env.TEMP || '/tmp'}/n-hl.png`, Buffer.from(shot.data, 'base64'));
 ws.close();

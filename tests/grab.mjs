@@ -3,7 +3,7 @@ import WebSocket from 'ws';
 import fs from 'node:fs';
 
 const port = process.argv[2] || '9241';
-const out = process.argv[3] || '<tmp>/mw-page.png';
+const out = process.argv[3] || `${process.env.TEMP || '/tmp'}/mw-page.png`;
 
 const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
 const page = (list || []).find((t) => /mw\.localhost/.test(t.url || ''));

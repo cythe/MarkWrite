@@ -15,5 +15,5 @@ const out = await ev(`(() => ({
 }))()`);
 console.log(JSON.stringify(out, null, 1));
 const shot = await send('Page.captureScreenshot', { format: 'png' });
-fs.writeFileSync('<tmp>/n-hl2.png', Buffer.from(shot.data, 'base64'));
+fs.writeFileSync(`${process.env.TEMP || '/tmp'}/n-hl2.png`, Buffer.from(shot.data, 'base64'));
 ws.close();

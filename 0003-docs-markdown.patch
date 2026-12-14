@@ -22,7 +22,7 @@ index 77e94fb..be7f52d 100644
 +# MarkWrite（ProseMirror 内核迁移）
  
 -一个用 C# / WPF + WebView2 实现的 Typora 风格 Markdown 编辑器：编辑区是**块级所见即所得**（光标所在的块显示 Markdown 源码，离开后立刻渲染成排版结果），左右两侧提供文件树与大纲，支持多标签、表格、公式、Mermaid 图表和导出。
-+这是 `<repo>` 的迁移分支：外壳（WPF + WebView2、标签、侧栏、文件、
++这是 `<repo>\MarkWrite` 的迁移分支：外壳（WPF + WebView2、标签、侧栏、文件、
 +导出、设置）整套沿用，**只把编辑内核从自研 contenteditable 换成 ProseMirror**。
  
 -## 运行
