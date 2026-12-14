@@ -1733,7 +1733,7 @@ public partial class MainWindow : Window
             NewNoteFromTemplate(_settings.DefaultTemplate);
             return;
         }
-        var tab = new DocTab();
+        var tab = new DocTab { Root = _folderRoot };
         _tabs.Add(tab);
         _ = SwitchToAsync(tab);
     }
@@ -1770,6 +1770,7 @@ public partial class MainWindow : Window
             UpdateChrome();
             ShowWelcome(false);
             LoadTabIntoEditor(tab);
+            ApplyTabRoot(tab);
         }
         finally
         {
@@ -2074,10 +2075,13 @@ public partial class MainWindow : Window
                 Content = content,
                 DiskMtime = fi.Exists ? fi.LastWriteTimeUtc : null,
                 DiskSize = fi.Exists ? fi.Length : 0,
+                // 文件在当前侧栏根下就沿用这个根（保留用户展开的目录），否则用它自己的目录
+                Root = !string.IsNullOrEmpty(_folderRoot) && IsUnder(path, _folderRoot!)
+                    ? _folderRoot
+                    : (Path.GetDirectoryName(path) ?? _folderRoot),
             };
             _tabs.Add(tab);
             await SwitchToAsync(tab);
-            SyncSidebarToFile(path);
             RefreshWikiCandidates();
         RefreshImageCandidates();
             _settings.PushRecent(path);
@@ -2445,25 +2449,41 @@ public partial class MainWindow : Window
     /// 换了目录才重建树（同目录不动，保留展开状态和滚动位置），
     /// 再把当前文件在树里选中并滚到可见处。
     /// </summary>
-    private void SyncSidebarToFile(string path)
+    /// <summary>
+    /// 侧栏跟着「当前标签」走：每个标签记着自己的根目录，切过去就把侧栏切到那里。
+    /// 关掉这个标签后，下一个标签被激活，侧栏自然会回到它自己的目录 —— 不再出现
+    /// 「文件在 A、侧栏停在 B」的割裂。
+    /// </summary>
+    private void ApplyTabRoot(DocTab tab)
     {
         try
         {
-            var dir = Path.GetDirectoryName(path);
-            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
-
-            // 文件本来就在用户选的那个根目录里：不动树，只把文件选中（保留用户展开的目录）
-            var insideCurrentRoot = !string.IsNullOrEmpty(_folderRoot) && IsUnder(path, _folderRoot!);
-            if (!insideCurrentRoot && !string.Equals(dir, _folderRoot, StringComparison.OrdinalIgnoreCase))
+            var want = tab.Root;
+            if (string.IsNullOrEmpty(want) && !string.IsNullOrEmpty(tab.FilePath))
             {
-                LoadFolder(dir);
-                // 侧栏开着就切到"文件"页，让用户直接看到这个目录；关着就不硬弹出来
-                if (_settings.SidebarVisible) ShowSideMode("files");
-                _settings.Save();
+                want = !string.IsNullOrEmpty(_folderRoot) && IsUnder(tab.FilePath!, _folderRoot!)
+                    ? _folderRoot
+                    : Path.GetDirectoryName(tab.FilePath!);
+                tab.Root = want;
             }
-            SelectFileInTree(path);
+
+            if (!string.IsNullOrEmpty(want) && Directory.Exists(want) &&
+                !string.Equals(want, _folderRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                LoadFolder(want!);
+                // 侧栏开着就切到「文件」页，让用户直接看到这个目录；关着就不硬弹出来
+                if (_settings.SidebarVisible) ShowSideMode("files");
+            }
+
+            if (!string.IsNullOrEmpty(tab.FilePath)) SelectFileInTree(tab.FilePath!);
         }
         catch { /* 侧栏同步失败不该影响打开文件 */ }
+    }
+
+    private void SyncSidebarToFile(string path)
+    {
+        if (_current == null) return;
+        ApplyTabRoot(_current);
     }
 
     /// <summary>path 是否在 root 目录之下（不含 root 本身）</summary>
@@ -2734,6 +2754,7 @@ public partial class MainWindow : Window
     private void LoadFolder(string root)
     {
         _folderRoot = root;
+        if (_current != null) _current.Root = root;   // 显式换目录：这篇也跟着换，免得切回来又跳
         _settings.LastFolder = root;
         _settings.PushRecentFolder(root);
         UpdateFolderBar();

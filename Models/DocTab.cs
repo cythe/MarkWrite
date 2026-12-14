@@ -7,6 +7,9 @@ public class DocTab : INotifyPropertyChanged
 {
     public string Id { get; } = Guid.NewGuid().ToString("N");
     public string? FilePath { get; set; }
+
+    /// <summary>这篇笔记归属的侧栏根目录：切到这个标签时，侧栏跟着它走</summary>
+    public string? Root { get; set; }
     public string Content { get; set; } = "";
     public string Mode { get; set; } = "wysiwyg";
     public double ScrollRatio { get; set; }
