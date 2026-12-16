@@ -1830,11 +1830,17 @@ function renderSide(md, title) {
 
 function splitOff() {
   splitMode = 'off';
-  document.body.classList.remove('split');
+  document.body.classList.remove('split', 'split-drag');
   try { sideView && sideView.destroy(); } catch { }
   sideView = null;
   if (sidePane) sidePane.remove();
   sidePane = null;
+  // 分隔条和并不存在了 —— 以前只拆 #side，这两样留在页面上：
+  // 7px 的分隔条还能悬停出手势/提示，左边 #page 也还是半宽，看着像分屏线没退。
+  const gutter = document.getElementById('side-gutter');
+  if (gutter) gutter.remove();
+  const page = document.getElementById('page');
+  if (page) page.style.width = '';
   post({ type: 'splitState', mode: 'off' });
 }
 
