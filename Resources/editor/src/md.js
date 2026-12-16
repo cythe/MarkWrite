@@ -576,3 +576,79 @@ export function serializeMarkdown(doc, opts) {
   const trailing = !opts || opts.trailingNewline !== false;
   return body + (trailing ? '\n' : '');
 }
+
+/* ---------------- 源码 ↔ 渲染 光标换算 ----------------
+   两边的“文字”其实是同一批字符：源码多了 # * _ ` [ ](url) 这些记号。
+   这里按源码从左到右扫一遍，记下「第 k 个正文字符结束后，在源码里是第几个字符」
+   （plainMap[k] = 源码下标）。渲染态光标位置用 doc.textBetween 得到正文偏移，
+   查这张表就是源码里的光标；反过来在表里二分就是正文偏移。 */
+export function plainMap(md) {
+  const n = md.length;
+  const map = [0];
+  let i = 0;
+  const emitTo = (mdIdx) => { map.push(mdIdx); };
+  while (i < n) {
+    // 行首的块级记号
+    if (i === 0 || md[i - 1] === '\n') {
+      const rest = md.slice(i);
+      const fence = rest.match(/^(```+|~~~+)[^\n]*\n?/);
+      if (fence) {
+        i += fence[0].length;
+        while (i < n) {
+          const lineEnd = md.indexOf('\n', i);
+          const end = lineEnd === -1 ? n : lineEnd;
+          if (/^\s*(```+|~~~+)\s*$/.test(md.slice(i, end))) {
+            i = end;
+            if (md[i] === '\n') i++;
+            break;
+          }
+          for (let j = i; j < end; j++) emitTo(j + 1);
+          i = end;
+          if (md[i] === '\n') { emitTo(i + 1); i++; }
+        }
+        continue;
+      }
+      const h = rest.match(/^#{1,6} /); if (h) { i += h[0].length; continue; }
+      const q = rest.match(/^>\s?/); if (q) { i += q[0].length; continue; }
+      const sep = rest.match(/^\s*\|?(\s*:?-{2,}:?\s*\|)+\s*(:?-{2,}:?)?\s*\|?\n?/);
+      if (sep) { i += sep[0].length; continue; }
+      const li = rest.match(/^[ \t]*([-*+]|\d+[.)])[ \t]+/); if (li) { i += li[0].length; continue; }
+    }
+    const c = md[i];
+    if (c === '\\' && i + 1 < n) { i += 2; emitTo(i); continue; }
+    const two = md.slice(i, i + 2);
+    if (two === '**' || two === '__' || two === '~~' || two === '==') { i += 2; continue; }
+    if (c === '*' || c === '_' || c === '`' || c === '$' || c === '|') { i++; continue; }
+    if (two === '![') {
+      const m = md.slice(i).match(/^!\[[^\]]*\]\([^)]*\)/);
+      if (m) { i += m[0].length; continue; }
+    }
+    if (c === '[') {
+      if (md[i + 1] === '[') {
+        const close = md.indexOf(']]', i + 2);
+        if (close !== -1) { i = close + 2; continue; }
+      }
+      const m = md.slice(i).match(/^\[[^\]]*\]\([^)]*\)/);
+      if (m) {
+        // 链接：方括号里的字是正文，其余是记号
+        const close = md.indexOf('](', i);
+        for (let j = i + 1; j < close; j++) emitTo(j + 1);
+        i += m[0].length;
+        continue;
+      }
+    }
+    i++; emitTo(i);
+  }
+  return map;
+}
+
+/* 源码光标下标 → 正文字符偏移 */
+export function plainOffsetAt(md, caret) {
+  const map = plainMap(md);
+  let lo = 0, hi = map.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (map[mid] <= caret) lo = mid; else hi = mid - 1;
+  }
+  return lo;
+}

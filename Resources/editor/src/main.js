@@ -19,7 +19,7 @@ import { splitListItem, liftListItem, sinkListItem } from 'prosemirror-schema-li
 import { history, undo, redo } from 'prosemirror-history';
 import { inputRules, wrappingInputRule, textblockTypeInputRule, InputRule } from 'prosemirror-inputrules';
 import { schema, isTask } from './schema.js';
-import { parseMarkdown, serializeMarkdown, renderTableHTML, IND } from './md.js';
+import { parseMarkdown, serializeMarkdown, renderTableHTML, IND, plainMap, plainOffsetAt } from './md.js';
 import { installContextMenu, showTablePicker } from './contextmenu.js';
 import { installWikiAutocomplete, setWikiCandidates } from './wikiauto.js';
 import { installImageAutocomplete, setImageCandidates } from './imageauto.js';
@@ -1506,21 +1506,66 @@ function toggleSource() {
   const root = document.documentElement;
   if (!inSourceMode()) {
     const ratio = scrollRatioOf(document.scrollingElement || document.documentElement);
-    ensureSourceEl().value = currentMarkdown();
+    const md = currentMarkdown();
+    const sel = view.state.selection;
+    // 渲染态 → 源码：空选区就按「光标前的正文字符数」查表换算成源码下标；
+    // 有选区（拖选了文字）则两头都换算
+    const plainOf = (pos) => view.state.doc.textBetween(0, pos, '\n').length;
+    const map = plainMap(md);
+    const mdOf = (plain) => map[Math.max(0, Math.min(plain, map.length - 1))] ?? md.length;
+    const from = mdOf(plainOf(sel.from));
+    const to = mdOf(plainOf(sel.to));
+    const el = ensureSourceEl();
+    el.value = md;
     root.setAttribute('data-mode', 'source');
-    sourceEl.focus();
-    sourceEl.scrollTop = 0;
-    applyScrollRatio(sourceEl, ratio);
+    el.focus();
+    el.setSelectionRange(from, to);
+    el.scrollTop = 0;
+    applyScrollRatio(el, ratio);
+    revealSourceCaret();
     post({ type: 'mode', mode: 'source' });
   } else {
     const ratio = scrollRatioOf(sourceEl);
     const text = sourceEl.value;
+    const caretFrom = sourceEl.selectionStart;
+    const caretTo = sourceEl.selectionEnd;
+    const plainFrom = plainOffsetAt(text, caretFrom);
+    const plainTo = plainOffsetAt(text, caretTo);
     root.setAttribute('data-mode', 'wysiwyg');
     setDoc(text);
+    const doc = view.state.doc;
+    const posFor = (plain) => {
+      if (plain <= 0) return 0;
+      let lo = 0, hi = doc.content.size;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (doc.textBetween(0, mid, '\n').length < plain) lo = mid + 1; else hi = mid;
+      }
+      return lo;
+    };
+    const a = posFor(plainFrom);
+    const b = posFor(plainTo);
+    const sel = PMSelection.near(doc.resolve(Math.min(a, doc.content.size)), 1);
+    const selEnd = b > a ? PMSelection.near(doc.resolve(Math.min(b, doc.content.size)), -1) : sel;
+    const tr = view.state.tr.setSelection(TextSelection.create(doc, sel.from, Math.max(sel.from, selEnd.from)));
+    view.dispatch(tr.scrollIntoView());
+    view.focus();
     applyScrollRatio(document.scrollingElement || document.documentElement, ratio);
     post({ type: 'mode', mode: 'wysiwyg' });
     post({ type: 'change', md: currentMarkdown(), dirty: true });
   }
+}
+
+/* 让 textarea 里的光标行出现在可视范围（比例滚动之后光标可能刚好在屏外） */
+function revealSourceCaret() {
+  const el = sourceEl;
+  const before = el.value.slice(0, el.selectionStart);
+  const line = before.split('\n').length - 1;
+  const cs = getComputedStyle(el);
+  const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.5 || 20;
+  const y = line * lh;
+  if (y < el.scrollTop + lh) el.scrollTop = Math.max(0, y - lh * 2);
+  else if (y > el.scrollTop + el.clientHeight - lh * 2) el.scrollTop = y - el.clientHeight + lh * 3;
 }
 
 /* ---------------- 点空白处 → 光标落到最近的编辑点 ----------------
