@@ -1213,20 +1213,22 @@ function closeFind() {
   view.focus();
 }
 
+const editorNodeViews = {
+  code_block: (node, view, getPos) => codeView(node, view, getPos),
+  image: (node) => imageView(node),
+  wikilink: (node) => wikiLinkView(node),
+  math_inline: (node, view, getPos) => mathView(node, view, getPos, false),
+  math_block: (node, view, getPos) => mathView(node, view, getPos, true),
+  // table_raw 只在"表格原文解析不出来"时兜底显示
+  table_raw: (node) => tableView(node),
+};
+
 const view = new EditorView(editorEl, {
   state: EditorState.create({
     doc: parseMarkdown(''),
     plugins: buildPlugins(),
   }),
-  nodeViews: {
-    code_block: (node, view, getPos) => codeView(node, view, getPos),
-    image: (node) => imageView(node),
-    wikilink: (node) => wikiLinkView(node),
-    math_inline: (node, view, getPos) => mathView(node, view, getPos, false),
-    math_block: (node, view, getPos) => mathView(node, view, getPos, true),
-    // table_raw 只在"表格原文解析不出来"时兜底显示
-    table_raw: (node) => tableView(node),
-  },
+  nodeViews: editorNodeViews,
   // 纯文本粘贴按 markdown 解析成块。这里不用 clipboardTextParser + replaceSelection：
   // PM 的 Fitter 会把"闭合切片"拆开，第一块的内容被并进当前段落（文本混进正文里）。
   // 自己按块边界插入，顺序和层级才不会被揉。
@@ -1820,10 +1822,19 @@ function renderSide(md, title) {
   const state = EditorState.create({ doc: parseMarkdown(md || ''), plugins: [] });
   const root = document.getElementById('side-editor');
   if (!sideView) {
-    sideView = new EditorView(root, { state, editable: () => false });
+    sideView = new EditorView(document.createElement('div'), {
+      state,
+      editable: () => false,
+      nodeViews: editorNodeViews,
+    });
+    root.replaceChildren(sideView.dom);
   } else {
     sideView.updateState(state);
   }
+  // 右侧只读，但要能选中复制：Chromium 里 contenteditable=false 的容器拖不出选区
+  // （实测拖完 selection 永远为空），所以把根节点这个属性摘掉，当普通静态 DOM 用。
+  sideView.dom.removeAttribute('contenteditable');
+  sideView.dom.removeAttribute('tabindex');
   const t = document.getElementById('side-title');
   if (t && title != null) t.textContent = title;
 }
@@ -1835,6 +1846,8 @@ function splitOff() {
   sideView = null;
   if (sidePane) sidePane.remove();
   sidePane = null;
+  const sideRoot = document.getElementById('side-editor');
+  if (sideRoot) sideRoot.replaceChildren();
   // 分隔条和并不存在了 —— 以前只拆 #side，这两样留在页面上：
   // 7px 的分隔条还能悬停出手势/提示，左边 #page 也还是半宽，看着像分屏线没退。
   const gutter = document.getElementById('side-gutter');
