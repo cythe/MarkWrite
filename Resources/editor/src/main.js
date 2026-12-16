@@ -368,6 +368,31 @@ function buildPlugins() {
     ],
   });
 
+  /* 光标停在行内格式（粗体/斜体/行内代码…）的一侧边界时，打字不要再继承那种格式。
+     PM 的默认规则是「跟光标前那个字符的标记走」，于是：
+       **粗体**|的示例  → 在「的」前打字，字被吞进粗体
+       这是|**粗体**    → 在粗体前打字（若行首是粗体，nodeBefore 为空时取 nodeAfter）也会粗体
+     行内代码同理。
+     这里在选区变化后（只针对空选区、storedMarks 为空）算一次「左右两边的标记交集」：
+     两边都有的（正常在格式中间）保持不动，只有一边有的（边界）就置为交集（通常是空），
+     这样在边界上敲出来的字就是普通文字。段落开头/末尾只有一侧时维持原样。 */
+  const boundaryMarks = new Plugin({
+    appendTransaction(trs, oldState, newState) {
+      if (!trs.some((t) => t.selectionSet || t.docChanged)) return null;
+      if (!newState.selection.empty || newState.storedMarks) return null;
+      const $pos = newState.doc.resolve(newState.selection.from);
+      const before = $pos.nodeBefore;
+      const after = $pos.nodeAfter;
+      if (!before || !after || !before.isText || !after.isText) return null;
+      const common = before.marks.filter((m) => after.marks.some((x) => x.eq(m)));
+      const inherited = $pos.marks();
+      if (common.length === inherited.length && common.every((m) => inherited.some((x) => x.eq(m)))) return null;
+      const tr = newState.tr.setStoredMarks(common);
+      tr.setMeta('addToHistory', false);
+      return tr;
+    },
+  });
+
   /* 点任务框：翻转 checked（不靠 DOM 结构判断，直接改属性） */
   const taskClick = new Plugin({
     props: {
@@ -421,7 +446,7 @@ function buildPlugins() {
 
   // installWikiAutocomplete 必须在最前面：候选面板打开时 Enter/Tab 要先被它吃掉，
   // 排在 keymap 后面的话回车会先被"拆块"处理，双链插不进去
-  return [multiCursorPlugin(), installWikiAutocomplete(), installImageAutocomplete(), rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge, markSrcPlugin(), findDecoPlugin,
+  return [multiCursorPlugin(), installWikiAutocomplete(), installImageAutocomplete(), boundaryMarks, rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge, markSrcPlugin(), findDecoPlugin,
     tableArrowsPlugin, columnResizing({ handleWidth: 6, cellMinWidth: 56 }), tableEditing()];
 }
 
@@ -1390,6 +1415,9 @@ function appendTailIfNeeded(tr) {
 }
 
 function setDoc(md) {
+  // 先把还没被 DOMObserver 处理的输入落进旧 state，再换文档；
+  // 否则刚打完字就切文件时，旧 DOM 的 mutation 之后会被回放，把新内容顶掉（实测出现过）
+  try { view.domObserver && view.domObserver.flush(); } catch (e) { }
   S.trailingNewline = !md || md.endsWith('\n');
   const doc = withEditableTail(parseMarkdown(md || ''));
   const state = EditorState.create({ doc, plugins: buildPlugins() });
