@@ -19,7 +19,7 @@ import { splitListItem, liftListItem, sinkListItem } from 'prosemirror-schema-li
 import { history, undo, redo } from 'prosemirror-history';
 import { inputRules, wrappingInputRule, textblockTypeInputRule, InputRule } from 'prosemirror-inputrules';
 import { schema, isTask } from './schema.js';
-import { parseMarkdown, serializeMarkdown, renderTableHTML, IND, plainMap, plainOffsetAt } from './md.js';
+import { parseMarkdown, serializeMarkdown, renderTableHTML, IND } from './md.js';
 import { installContextMenu, showTablePicker } from './contextmenu.js';
 import { installWikiAutocomplete, setWikiCandidates } from './wikiauto.js';
 import { installImageAutocomplete, setImageCandidates } from './imageauto.js';
@@ -1502,19 +1502,79 @@ function applyScrollRatio(el, ratio) {
   el.scrollTop = max * ratio;
 }
 
+/* ---------------- 源码 ↔ 渲染 光标换算 ----------------
+   不按字符去猜 markdown 记号，而是借序列化器本身算：把文档在光标处截断、
+   序列化出的 markdown 长度，就是光标在源码里的位置。这样粗体/斜体/行内代码/
+   链接/列表/表格等的开合记号都自动算对，不会累积偏移。
+   做法：先把每个顶层块单独序列化（拼起来就是整篇），得到各块在源码里的起点；
+   块内用「截断块序列化 → 与整块源码求公共前缀长度」得到相对位置。 */
+
+function serializeBlock(node) {
+  return serializeMarkdown(view.state.schema.topNodeType.create(null, node), { trailingNewline: false });
+}
+
+/* 截取顶层块里 [0, rel) 这一段的序列化结果（rel 是文档坐标，块起点=0） */
+function serializeBlockPrefix(node, rel) {
+  const size = node.content.size;
+  const cutLen = Math.max(0, Math.min(rel - 1, size));
+  const partial = node.copy(node.content.cut(0, cutLen));
+  return serializeMarkdown(view.state.schema.topNodeType.create(null, partial), { trailingNewline: false, keepTrailing: true });
+}
+
+function sourceBlocks() {
+  const doc = view.state.doc;
+  const blocks = [];
+  let start = 0;
+  let docPos = 0;
+  doc.forEach((child) => {
+    const md = serializeBlock(child);
+    blocks.push({ node: child, docStart: docPos, docEnd: docPos + child.nodeSize, start, md });
+    start += md.length + 2;   // 块间两个换行
+    docPos += child.nodeSize;
+  });
+  return blocks;
+}
+
+function commonPrefixLen(a, b) {
+  const n = Math.min(a.length, b.length);
+  let i = 0;
+  while (i < n && a.charCodeAt(i) === b.charCodeAt(i)) i++;
+  return i;
+}
+
+function posToSourceIndex(pos, blocks, mdLen) {
+  let b = blocks[0];
+  for (const x of blocks) { if (pos >= x.docStart) b = x; else break; }
+  if (!b) return 0;
+  if (pos >= b.docEnd) return Math.min(b.start + b.md.length, mdLen);
+  const partial = serializeBlockPrefix(b.node, pos - b.docStart);
+  return Math.min(b.start + commonPrefixLen(partial, b.md), mdLen);
+}
+
+function sourceIndexToPos(idx, blocks, doc) {
+  if (!blocks.length) return 0;
+  let b = blocks[blocks.length - 1];
+  for (const x of blocks) { if (idx <= x.start + x.md.length + 1) { b = x; break; } }
+  const target = Math.max(0, Math.min(idx - b.start, b.md.length));
+  let lo = b.docStart, hi = b.docEnd;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    const partial = serializeBlockPrefix(b.node, mid - b.docStart);
+    const got = commonPrefixLen(partial, b.md);
+    if (got <= target) lo = mid; else hi = mid - 1;
+  }
+  return Math.min(lo, doc.content.size);
+}
+
 function toggleSource() {
   const root = document.documentElement;
   if (!inSourceMode()) {
     const ratio = scrollRatioOf(document.scrollingElement || document.documentElement);
     const md = currentMarkdown();
+    const blocks = sourceBlocks();
     const sel = view.state.selection;
-    // 渲染态 → 源码：空选区就按「光标前的正文字符数」查表换算成源码下标；
-    // 有选区（拖选了文字）则两头都换算
-    const plainOf = (pos) => view.state.doc.textBetween(0, pos, '\n').length;
-    const map = plainMap(md);
-    const mdOf = (plain) => map[Math.max(0, Math.min(plain, map.length - 1))] ?? md.length;
-    const from = mdOf(plainOf(sel.from));
-    const to = mdOf(plainOf(sel.to));
+    const from = posToSourceIndex(sel.from, blocks, md.length);
+    const to = sel.empty ? from : posToSourceIndex(sel.to, blocks, md.length);
     const el = ensureSourceEl();
     el.value = md;
     root.setAttribute('data-mode', 'source');
@@ -1529,25 +1589,15 @@ function toggleSource() {
     const text = sourceEl.value;
     const caretFrom = sourceEl.selectionStart;
     const caretTo = sourceEl.selectionEnd;
-    const plainFrom = plainOffsetAt(text, caretFrom);
-    const plainTo = plainOffsetAt(text, caretTo);
     root.setAttribute('data-mode', 'wysiwyg');
     setDoc(text);
     const doc = view.state.doc;
-    const posFor = (plain) => {
-      if (plain <= 0) return 0;
-      let lo = 0, hi = doc.content.size;
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1;
-        if (doc.textBetween(0, mid, '\n').length < plain) lo = mid + 1; else hi = mid;
-      }
-      return lo;
-    };
-    const a = posFor(plainFrom);
-    const b = posFor(plainTo);
-    const sel = PMSelection.near(doc.resolve(Math.min(a, doc.content.size)), 1);
-    const selEnd = b > a ? PMSelection.near(doc.resolve(Math.min(b, doc.content.size)), -1) : sel;
-    const tr = view.state.tr.setSelection(TextSelection.create(doc, sel.from, Math.max(sel.from, selEnd.from)));
+    const blocks = sourceBlocks();
+    const a = sourceIndexToPos(caretFrom, blocks, doc);
+    const b = caretTo > caretFrom ? sourceIndexToPos(caretTo, blocks, doc) : a;
+    const selA = PMSelection.near(doc.resolve(a), 1);
+    const selB = b > a ? PMSelection.near(doc.resolve(b), -1) : selA;
+    const tr = view.state.tr.setSelection(TextSelection.create(doc, selA.from, Math.max(selA.from, selB.from)));
     view.dispatch(tr.scrollIntoView());
     view.focus();
     applyScrollRatio(document.scrollingElement || document.documentElement, ratio);
