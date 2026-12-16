@@ -103,14 +103,13 @@ public partial class MainWindow : Window
         var autosave = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
         autosave.Tick += (_, _) => AutoSnapshot();
         autosave.Start();
-        // 上次是不是异常退出？是的话问用户要不要恢复
-        _ = CheckRecoveryAsync();
         // 第一次用：先把图片存哪儿定下来（后面基本不会动）
         // 启动时要打开的文档放到后台做；如果这期间用户已经自己打开了别的文件，
         // 就不要再把界面抢回启动文件（之前"选了另一个文件，打开的却是 try-now.md"
         // 就是这个竞态：启动的 OpenPathAsync 比用户的操作后完成）
-        if (_startupFile != null) _ = OpenStartupFileAsync(_startupFile);
-        else _ = RestoreSessionAsync();
+        // 顺序很重要：先把启动文件/上次会话的标签恢复出来，再检查崩溃快照。
+        // 否则两者并发：会话恢复开一个 test.md，快照恢复又加一个 test.md，变成两个同文件标签。
+        _ = StartupThenRecoveryAsync();
         BootLog("Window_Loaded end");
 
         // 首次运行的图片位置选择：等编辑器就绪、启动文档也加载完再弹，别把它挡在门外
@@ -183,6 +182,18 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>启动流程：先恢复启动文件/上次会话的标签，再检查崩溃快照</summary>
+    private async Task StartupThenRecoveryAsync()
+    {
+        try
+        {
+            if (_startupFile != null) await OpenStartupFileAsync(_startupFile);
+            else await RestoreSessionAsync();
+        }
+        catch (Exception ex) { MWLOG("启动恢复标签失败: " + ex); }
+        await CheckRecoveryAsync();
+    }
+
     /// <summary>启动时检查快照：内容与磁盘不一致（或文件已没了）才提示恢复</summary>
     private async Task CheckRecoveryAsync()
     {
@@ -216,16 +227,42 @@ public partial class MainWindow : Window
         }
 
         DocTab? first = null;
+        var appliedExisting = false;
         foreach (var e in candidates)
         {
             var path = !string.IsNullOrEmpty(e.FilePath) && File.Exists(e.FilePath!) ? e.FilePath : null;
-            var tab = new DocTab { FilePath = path, Content = e.Content, Dirty = true };
-            _tabs.Add(tab);
-            first ??= tab;
+            // 同一个文件已经作为标签开着（启动文件 / 上次会话恢复出来的）→ 把快照内容
+            // 灌回那个标签，不要再开第二个同名标签
+            var same = path != null
+                ? _tabs.FirstOrDefault(t => !string.IsNullOrEmpty(t.FilePath) &&
+                    string.Equals(Path.GetFullPath(t.FilePath!), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
+                : null;
+            if (same != null)
+            {
+                same.Content = e.Content;
+                same.Dirty = true;
+                appliedExisting = true;
+                first ??= same;
+            }
+            else
+            {
+                var tab = new DocTab { FilePath = path, Content = e.Content, Dirty = true };
+                _tabs.Add(tab);
+                first ??= tab;
+            }
         }
         _recovery.Clear();
         _snapshotted.Clear();
-        if (first != null) await SwitchToAsync(first);
+        if (first != null)
+        {
+            if (appliedExisting)
+            {
+                if (ReferenceEquals(first, _current)) LoadTabIntoEditor(first);
+                else await SwitchToAsync(first);
+                UpdateChrome();
+            }
+            else await SwitchToAsync(first);
+        }
         Toast($"已恢复 {candidates.Count} 个未保存的文档");
     }
 

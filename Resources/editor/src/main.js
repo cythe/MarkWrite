@@ -1589,6 +1589,7 @@ function toggleSource() {
     const text = sourceEl.value;
     const caretFrom = sourceEl.selectionStart;
     const caretTo = sourceEl.selectionEnd;
+    const beforeMd = currentMarkdown();
     root.setAttribute('data-mode', 'wysiwyg');
     setDoc(text);
     const doc = view.state.doc;
@@ -1602,7 +1603,9 @@ function toggleSource() {
     view.focus();
     applyScrollRatio(document.scrollingElement || document.documentElement, ratio);
     post({ type: 'mode', mode: 'wysiwyg' });
-    post({ type: 'change', md: currentMarkdown(), dirty: true });
+    // 只是来回切模式、内容一字没变（重新序列化后等价）→ 不要标脏，也别触发快照/退出提示
+    const afterMd = currentMarkdown();
+    if (afterMd !== beforeMd) post({ type: 'change', md: afterMd, dirty: true });
   }
 }
 
