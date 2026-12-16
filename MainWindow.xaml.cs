@@ -203,6 +203,17 @@ public partial class MainWindow : Window
 
     private async Task CheckRecoveryCoreAsync()
     {
+        // 恢复只针对「上次意外退出」的保险。如果现在还有别的 MarkWrite 窗口在跑，
+        // 那些快照很可能就是它当前正在编辑的未保存标签（双击另一个文件开了新窗口），
+        // 不是崩溃残留 —— 不弹框、也不清快照，留给那个窗口正常保存/关闭时处理。
+        try
+        {
+            var others = System.Diagnostics.Process.GetProcessesByName("MarkWrite")
+                .Count(pr => pr.Id != Environment.ProcessId);
+            if (others > 0) { MWLOG("RECOVERY 跳过：还有 " + others + " 个 MarkWrite 实例在运行"); return; }
+        }
+        catch { }
+
         List<RecoveryEntry> all;
         try { all = _recovery.List(); } catch { return; }
         MWLOG("RECOVERY 快照数=" + all.Count);
