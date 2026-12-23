@@ -1160,9 +1160,10 @@ function ensureFindBar() {
   const refresh = () => {
     findState.query = input.value;
     findState.matches = collectMatches(view.state.doc, findState.query);
-    if (findState.index >= findState.matches.length) findState.index = 0;
-    count.textContent = (findState.matches.length ? findState.index + 1 : 0) + '/' + findState.matches.length;
+    findState.index = 0;
+    count.textContent = (findState.matches.length ? 1 : 0) + '/' + findState.matches.length;
     rerenderFind();
+    scrollToCurrentHit();
   };
   const go = (delta) => {
     if (!findState.matches.length) return;
@@ -1171,6 +1172,7 @@ function ensureFindBar() {
     const m = findState.matches[findState.index];
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, m.from, m.to)).scrollIntoView());
     rerenderFind();
+    scrollToCurrentHit();
   };
   const replaceOne = () => {
     const m = findState.matches[findState.index];
@@ -1212,6 +1214,23 @@ function rerenderFind() {
   view.dispatch(view.state.tr.setMeta('findRefresh', Date.now()));
 }
 
+/* 让当前命中滚进视口中央。
+   输入框拿着焦点时 PM 不会把选区同步到 DOM，只靠 tr.scrollIntoView() 不一定动；
+   等 decoration 渲染完直接拿高亮节点滚。已经看得见就不动，避免每敲一个字母页面都跳。 */
+function scrollToCurrentHit() {
+  // 用 setTimeout 而不是 requestAnimationFrame：窗口在后台/被遮挡时 rAF 会被节流甚至不触发
+  setTimeout(() => {
+    const el = document.querySelector('#editor .find-hit-current');
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    if (r.top >= 0 && r.bottom <= window.innerHeight) return;
+    // 直接改滚动容器的 scrollTop：页面的 scrollIntoView 在 WebView2 里对这个布局没反应
+    const sc = document.scrollingElement || document.documentElement;
+    const target = sc.scrollTop + r.top - (window.innerHeight / 2 - r.height / 2);
+    sc.scrollTop = Math.max(0, target);
+  }, 0);
+}
+
 function openFind(replace) {
   const bar = ensureFindBar();
   findState.open = true;
@@ -1227,6 +1246,7 @@ function openFind(replace) {
   findState.index = 0;
   bar.querySelector('#find-count').textContent = (findState.matches.length ? 1 : 0) + '/' + findState.matches.length;
   rerenderFind();
+  scrollToCurrentHit();
 }
 
 function closeFind() {
