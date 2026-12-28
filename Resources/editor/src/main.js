@@ -380,6 +380,9 @@ function buildPlugins() {
      这样在边界上敲出来的字就是普通文字。段落开头/末尾只有一侧时维持原样。 */
   const boundaryMarks = new Plugin({
     appendTransaction(trs, oldState, newState) {
+      // 输入法组字期间的文档事务不能附加 storedMarks：PM 的 updateStateInner 看到
+      // composing 中 state.storedMarks 非空会 clearComposition 把组字打断。
+      if (imeCompositionActive) return null;
       if (!trs.some((t) => t.selectionSet || t.docChanged)) return null;
       if (!newState.selection.empty || newState.storedMarks) return null;
       const $pos = newState.doc.resolve(newState.selection.from);
@@ -1449,6 +1452,9 @@ function appendTailIfNeeded(tr) {
 }
 
 function setDoc(md) {
+  // 换文档后旧的边界光标状态不能带过来（否则新文档同一种边界会沿用旧 side）
+  edgeCaretState = { pos: -1, kind: null, side: null };
+  edgeCaretLastPos = -1;
   // 先把还没被 DOMObserver 处理的输入落进旧 state，再换文档；
   // 否则刚打完字就切文件时，旧 DOM 的 mutation 之后会被回放，把新内容顶掉（实测出现过）
   try { view.domObserver && view.domObserver.flush(); } catch (e) { }
@@ -2134,6 +2140,7 @@ const MARK_SYNTAX = {
 // 逻辑位置只有一个，所以方向键经过边界时要先后停两格（外侧→里侧或里侧→外侧），
 // 不能直接跳进代码里或者跳过下一个字。这里用 edgeCaretState 记住当前停在哪一侧，
 // ArrowRight/ArrowLeft 在边界上先切 side，切不动了再交回浏览器默认逐字移动。
+let imeCompositionActive = false;
 let edgeCaretState = { pos: -1, kind: null, side: null };
 let edgeCaretLastPos = -1;
 
@@ -2236,18 +2243,29 @@ function syncEdgeStoredMarks(view, edge, side) {
 }
 
 function nudgeCodeEdgeCaret(view, docEdited) {
-  if (view.composing) return;
   const selFrom = view.state.selection.from;
   const edge = codeEdgeAt(view.state);
+  if (view.composing || imeCompositionActive) {
+    // 输入法组字中绝不能动 DOM 选区（会把组字打断/把拼音写进文档），
+    // 但要记住边界已经挪到哪了：组字期间的文档变化发生在 composing 事务里，
+    // 提交那一次 update 的 doc 可能已经相等，靠 docEdited 会判不出来。
+    if (edge) {
+      if (edgeCaretState.pos >= 0 && edgeCaretState.kind === edge.kind) {
+        edgeCaretState = { pos: edge.pos, kind: edge.kind, side: edgeCaretState.side };
+      }
+      edgeCaretLastPos = edge.pos;
+    }
+    return;
+  }
   if (!edge) {
     edgeCaretState = { pos: -1, kind: null, side: null };
     edgeCaretLastPos = selFrom;
     return;
   }
   const prevEdge = edgeCaretState;
-  if (docEdited && prevEdge.pos >= 0 && prevEdge.kind === edge.kind && Math.abs(edge.pos - prevEdge.pos) <= 1) {
-    // 在边界上删字（Backspace/Delete）：代码缩短后边界逻辑位置跟着挪了 1，
-    // 不能当成「从另一侧走过来」而把光标甩到外侧；保持在原来那一侧。
+  if (prevEdge.pos >= 0 && prevEdge.kind === edge.kind) {
+    // 已经在同一种边界上（位置可能因为打字/删字/输入法提交而挪了 n 格）：
+    // 保持在原来那一侧，不能当成「从另一侧走过来」而把光标甩到外侧。
     edgeCaretState = { pos: edge.pos, kind: edge.kind, side: prevEdge.side };
   } else if (prevEdge.pos !== edge.pos || prevEdge.kind !== edge.kind) {
     let side;
@@ -2287,10 +2305,36 @@ function edgeArrowCommand(dir) {
 
 function codeEdgeCaretPlugin() {
   return new Plugin({
-    view() {
-      // 延到当前 update/flush 栈结束之后再摆光标，否则键盘方向键这条路径里
-      // PM 的 DOMObserver 会在 flush 末尾把光标又按默认位置写回去。
-      return { update(view, prevState) { const edited = !!(prevState && prevState.doc !== view.state.doc); setTimeout(() => nudgeCodeEdgeCaret(view, edited), 0); } };
+    view(view) {
+      // PM 在 composing 状态下如果 state.storedMarks 非空（边界里侧我们设了 code，
+      // boundaryMarks 也可能设了 []），收到 input 更新时会 clearComposition 把
+      // 输入法组字打断、拼音被当普通文字写进文档。组字开始前先把 storedMarks 清掉，
+      // 让 PM 走正常 composition 流程；此时 DOM 光标本身在 <code> 里，提交的字
+      // 会按 DOM 上下文带 code mark。
+      const doc = view.dom.ownerDocument;
+      const onCompStart = (event) => {
+        if (!view.dom.contains(event.target)) return;
+        imeCompositionActive = true;
+        if (!view.state.storedMarks) return;
+        const tr = view.state.tr.setStoredMarks(null);
+        tr.setMeta('addToHistory', false);
+        view.dispatch(tr);
+      };
+      const onCompEnd = (event) => {
+        if (view.dom.contains(event.target)) imeCompositionActive = false;
+      };
+      // 挂 document 捕获阶段：必须早于 PM 自己挂在 view.dom 上的 compositionstart
+      doc.addEventListener('compositionstart', onCompStart, true);
+      doc.addEventListener('compositionend', onCompEnd, true);
+      return {
+        // 延到当前 update/flush 栈结束之后再摆光标，否则键盘方向键这条路径里
+        // PM 的 DOMObserver 会在 flush 末尾把光标又按默认位置写回去。
+        update(view, prevState) { const edited = !!(prevState && prevState.doc !== view.state.doc); setTimeout(() => nudgeCodeEdgeCaret(view, edited), 0); },
+        destroy() {
+          doc.removeEventListener('compositionstart', onCompStart, true);
+          doc.removeEventListener('compositionend', onCompEnd, true);
+        },
+      };
     },
   });
 }
