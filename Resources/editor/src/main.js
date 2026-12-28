@@ -2309,7 +2309,30 @@ function edgeArrowCommand(dir) {
     let toggle = false;
     if (dir === 'right') toggle = (edge.kind === 'start' && side === 'out') || (edge.kind === 'end' && side === 'in');
     else toggle = (edge.kind === 'start' && side === 'in') || (edge.kind === 'end' && side === 'out');
-    if (!toggle) return false;
+    if (!toggle) {
+      // 边界外侧再往段落外面走：如果前后已经没有别的块（文档首/尾），
+      // 浏览器默认行为在 keydown 开头 forceFlush 后拿着 mark 内侧的 DOM
+      // 选区动不了，视觉上光标又落回代码里面，像卡住。这里直接把光标重新
+      // 摆回外侧并吃掉按键。
+      const $edge = state.doc.resolve(edge.pos);
+      let d = $edge.depth;
+      while (d > 0 && !$edge.node(d).isTextblock) d--;
+      if (d > 0) {
+        if (dir === 'right' && edge.kind === 'end' && side === 'out' &&
+            edge.pos === $edge.end(d) && $edge.after(d) >= state.doc.content.size) {
+          edgeCaretLastPos = edge.pos;
+          renderEdgeCaret(view, edge, 'out');
+          return true;
+        }
+        if (dir === 'left' && edge.kind === 'start' && side === 'out' &&
+            edge.pos === $edge.start(d) && $edge.before(d) <= 0) {
+          edgeCaretLastPos = edge.pos;
+          renderEdgeCaret(view, edge, 'out');
+          return true;
+        }
+      }
+      return false;
+    }
     edgeCaretState.side = side === 'out' ? 'in' : 'out';
     edgeCaretLastPos = edge.pos;
     syncEdgeStoredMarks(view, edge, edgeCaretState.side);
