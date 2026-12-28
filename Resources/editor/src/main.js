@@ -1785,8 +1785,26 @@ function onHost(msg) {
         if (empty && $from.parent.isTextblock && $from.parent.content.size === 0) {
           // 空段落里就直接放（用户通常就是这么点的）
           tr = state.tr.replaceSelectionWith(node);
+        } else if ($from.parent.isTextblock) {
+          // 光标在正文/标题/选中文字里：图片单独成段插在光标处，段落该拆就拆
+          const para = schema.nodes.paragraph.create(null, node);
+          const { from, to } = state.selection;
+          if (empty && $from.parentOffset === 0) {
+            // 在段落最前面：插到这段前面（replaceWith 在偏移 0 会多留一个空段落）
+            const at = $from.before(1);
+            tr = state.tr.insert(at, para);
+            tr = tr.setSelection(TextSelection.create(tr.doc, at + 1));
+          } else if (empty && $from.parentOffset === $from.parent.content.size) {
+            const at = $from.after(1);
+            tr = state.tr.insert(at, para);
+            tr = tr.setSelection(TextSelection.create(tr.doc, at + 1));
+          } else {
+            tr = state.tr.replaceWith(from, to, para);
+            const inside = Math.min(from + 1, tr.doc.content.size);
+            tr = tr.setSelection(TextSelection.create(tr.doc, inside));
+          }
         } else {
-          // 否则另起一段：图片单独成段，别混进标题/正文行里
+          // 其他位置（如在块外）：另起一段
           const pos = $from.depth > 0 ? $from.after(1) : state.doc.content.size;
           const para = schema.nodes.paragraph.create(null, node);
           tr = state.tr.insert(pos, para);

@@ -464,8 +464,10 @@ html[data-theme="night"] { color-scheme: dark; }
   max-width: 100%;
   height: auto;
   border-radius: 4px;
-  display: block;
-  margin: .6em 0;
+  /* 图片在 markdown 里是行内节点：跟着文字流走，不额外占整行/加外边距。
+     单独一段的图片自然由段落自己排版；正文中间的图片（源码前后没空行）不该被撑成三行。 */
+  display: inline-block;
+  vertical-align: middle;
 }
 .pm-doc img.md-image.broken {
   min-height: 2em;
