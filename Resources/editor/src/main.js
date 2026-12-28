@@ -2286,11 +2286,26 @@ function edgeArrowCommand(dir) {
     if (!view) return false;
     const edge = codeEdgeAt(state);
     if (!edge) return false;
-    if (edgeCaretState.pos !== edge.pos || edgeCaretState.kind !== edge.kind) {
+    // 状态的 side 是上一次 renderEdgeCaret/组字跟踪写下的，优先信它：
+    // keydown 开头 PM 会 forceFlush，把 DOM 光标重置回 mark 内侧，若按 DOM 判断
+    // 会把本来停在外侧的边界误判成里侧。只有状态缺失/不在同一位置时才回退。
+    let side = null;
+    if (edgeCaretState.pos === edge.pos && edgeCaretState.kind === edge.kind && edgeCaretState.side) {
+      side = edgeCaretState.side;
+    }
+    if (!side) {
+      const codeEl = findEdgeCodeEl(view, edge);
+      const dsel = view.dom.ownerDocument.getSelection();
+      if (codeEl && dsel && dsel.isCollapsed && dsel.anchorNode) {
+        side = codeEl.contains(dsel.anchorNode) ? 'in' : 'out';
+      }
+    }
+    if (!side) {
       nudgeCodeEdgeCaret(view);
       if (edgeCaretState.pos !== edge.pos) return false;
+      side = edgeCaretState.side;
     }
-    const side = edgeCaretState.side;
+    edgeCaretState = { pos: edge.pos, kind: edge.kind, side };
     let toggle = false;
     if (dir === 'right') toggle = (edge.kind === 'start' && side === 'out') || (edge.kind === 'end' && side === 'in');
     else toggle = (edge.kind === 'start' && side === 'in') || (edge.kind === 'end' && side === 'out');
@@ -2321,7 +2336,10 @@ function codeEdgeCaretPlugin() {
         view.dispatch(tr);
       };
       const onCompEnd = (event) => {
-        if (view.dom.contains(event.target)) imeCompositionActive = false;
+        if (!view.dom.contains(event.target)) return;
+        imeCompositionActive = false;
+        // 组字结束这次不一定还有新的 state update，主动补一次边界光标渲染/侧别判断
+        setTimeout(() => nudgeCodeEdgeCaret(view, false), 0);
       };
       // 挂 document 捕获阶段：必须早于 PM 自己挂在 view.dom 上的 compositionstart
       doc.addEventListener('compositionstart', onCompStart, true);
