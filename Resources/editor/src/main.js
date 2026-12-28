@@ -328,6 +328,8 @@ function buildPlugins() {
       if (dispatch) dispatch(state.tr.setSelection(new AllSelection(state.doc)));
       return true;
     },
+    ArrowRight: edgeArrowCommand('right'),
+    ArrowLeft: edgeArrowCommand('left'),
   };
 
   /* 输入规则：# 空格 → 标题、- 空格 → 列表（保持在 markdown 里手写的手感） */
@@ -2126,48 +2128,49 @@ const MARK_SYNTAX = {
   highlight: ['==', '=='],
 };
 
-// 行内 code（以及其它行内 mark）边界上的光标，PM 默认把 DOM 光标放在标记内侧：
-// 代码开头边界显示成 `|this...（像光标进了代码里），代码结尾边界显示成 code|`，
-// 再按一次右箭头就直接跳去下一个汉字。这里在 PM 同步完选区后把 DOM 光标挪到
-// 标记外侧：中|`this... 和 `|示例，这样方向键逐格走、视觉上也停在格式外面。
-function nudgeCodeEdgeCaret(view) {
-  if (view.composing) return;
-  const sel = view.state.selection;
-  if (!sel.empty) return;
-  const $pos = view.state.doc.resolve(sel.from);
+// 行内 code 边界上的光标其实有两个「视觉格」：
+//   开头边界：中|`this  （外侧 out） 和 `|this  （代码内 t 前 in）
+//   结尾边界：code|`     （代码内 in） 和 `|示例  （外侧 out）
+// 逻辑位置只有一个，所以方向键经过边界时要先后停两格（外侧→里侧或里侧→外侧），
+// 不能直接跳进代码里或者跳过下一个字。这里用 edgeCaretState 记住当前停在哪一侧，
+// ArrowRight/ArrowLeft 在边界上先切 side，切不动了再交回浏览器默认逐字移动。
+let edgeCaretState = { pos: -1, kind: null, side: null };
+let edgeCaretLastPos = -1;
+
+function codeEdgeAt(state) {
+  const sel = state.selection;
+  if (!sel.empty) return null;
+  const pos = sel.from;
+  const $pos = state.doc.resolve(pos);
   const parent = $pos.parent;
-  if (!parent.isTextblock || parent.type.name === 'code_block') return;
+  if (!parent.isTextblock || parent.type.name === 'code_block') return null;
   const isCode = (n) => !!(n && n.marks && n.marks.some((m) => m.type.name === 'code'));
   const beforeCode = isCode($pos.nodeBefore);
   const afterCode = isCode($pos.nodeAfter);
-  if (beforeCode === afterCode) return; // 不在 code 边界，或在 code 内部
-  const pDom = view.domAtPos(sel.from).node;
-  const p = pDom.nodeType === 1 ? pDom : pDom.parentNode;
-  if (!p) return;
-  const codeEl = p.querySelector && p.querySelector('code');
-  if (!codeEl) return;
-  // 确认 DOM 里的 code 就是边界旁边的那一个
-  const prev = codeEl.previousSibling;
-  const next = codeEl.nextSibling;
-  let node = null, offset = 0;
-  if (afterCode) {
-    if (!prev) return;
-    // 优先落在前面那段文字的末尾：Chrome 把选区放在 contenteditable=false 的
-    // widget 前会被自动推到 widget 后面（变成 `|this...），放在文字末尾才是
-    // 视觉上的「中|`」。
-    const t = prev.previousSibling;
-    if (t && t.nodeType === 3) { node = t; offset = t.nodeValue.length; }
-    else { node = prev.parentNode; offset = Array.prototype.indexOf.call(node.childNodes, prev); }
-  } else {
-    if (!next) return;
-    const t = next.nextSibling;
-    if (t && t.nodeType === 3) { node = t; offset = 0; }
-    else { node = next.parentNode; offset = Array.prototype.indexOf.call(node.childNodes, next) + 1; }
+  if (beforeCode === afterCode) return null; // 不在 code 边界，或在 code 内部
+  return { pos, kind: afterCode ? 'start' : 'end', parent };
+}
+
+function findEdgeCodeEl(view, edge) {
+  const domPos = view.domAtPos(edge.pos);
+  let p = domPos.node;
+  if (p.nodeType !== 1) p = p.parentNode;
+  if (!p || !p.querySelectorAll) return null;
+  const codes = p.querySelectorAll('code');
+  for (const c of codes) {
+    let start;
+    try { start = view.posAtDOM(c, 0); } catch (e) { continue; }
+    const len = c.textContent.length;
+    if (edge.kind === 'start' && start === edge.pos) return c;
+    if (edge.kind === 'end' && start + len === edge.pos) return c;
   }
+  return codes.length === 1 ? codes[0] : null;
+}
+
+function setDomCaret(view, node, offset) {
   const doc = view.dom.ownerDocument;
   const dsel = doc.getSelection();
   if (!dsel) return;
-  // 已经是目标位置就别动（避免 selectionchange 循环）
   if (dsel.anchorNode === node && dsel.anchorOffset === offset && dsel.isCollapsed) return;
   const range = doc.createRange();
   range.setStart(node, offset);
@@ -2177,6 +2180,104 @@ function nudgeCodeEdgeCaret(view) {
   // 告诉 PM 我们刚刚挪了 DOM 选区：否则它收到 selectionchange 后读到同一个
   // 逻辑位置，会把 DOM 光标又按默认（mark 内侧）摆回去。
   try { if (view.domSel && view.domSel.read) view.domSel.read(); } catch (e) { }
+}
+
+function renderEdgeCaret(view, edge, side) {
+  const codeEl = findEdgeCodeEl(view, edge);
+  if (!codeEl || !codeEl.parentNode) return;
+  const p = codeEl.parentNode;
+  if (side === 'in') {
+    // 代码内容里的位置：开头边界 = 第一个字前，结尾边界 = 最后一个字后
+    let t = codeEl.firstChild;
+    while (t && t.nodeType !== 3) t = t.nextSibling;
+    if (!t) return;
+    setDomCaret(view, t, edge.kind === 'start' ? 0 : t.nodeValue.length);
+    return;
+  }
+  if (edge.kind === 'start') {
+    // 外侧：前一段文字的末尾（中|`）；Chrome 把光标放在 contenteditable=false
+    // 的 widget 前会被推到 widget 后面，所以用文字节点末尾这个点。
+    let prev = codeEl.previousSibling;
+    let t = prev && prev.nodeType === 3 ? prev
+      : (prev && prev.previousSibling && prev.previousSibling.nodeType === 3 ? prev.previousSibling : null);
+    if (t) setDomCaret(view, t, t.nodeValue.length);
+    else if (prev) setDomCaret(view, p, Array.prototype.indexOf.call(p.childNodes, prev));
+    else setDomCaret(view, p, Array.prototype.indexOf.call(p.childNodes, codeEl));
+  } else {
+    // 外侧：收尾反引号 widget 之后、后一段文字开头（`|示例）
+    let n = codeEl.nextSibling;
+    if (n && n.nodeType === 1 && n.classList && n.classList.contains('mark-src')) n = n.nextSibling;
+    if (n && n.nodeType === 3) setDomCaret(view, n, 0);
+    else if (n) setDomCaret(view, p, Array.prototype.indexOf.call(p.childNodes, n));
+    else setDomCaret(view, p, Array.prototype.indexOf.call(p.childNodes, codeEl) + 1);
+  }
+}
+
+function edgeDesiredMarks(state, edge, side) {
+  const $pos = state.doc.resolve(edge.pos);
+  const codeNode = edge.kind === 'start' ? $pos.nodeAfter : $pos.nodeBefore;
+  const otherNode = edge.kind === 'start' ? $pos.nodeBefore : $pos.nodeAfter;
+  if (side === 'in') return codeNode ? codeNode.marks : [];
+  // 外侧 = 与 boundaryMarks 一致的两边共同标记（不含 code，通常是空）
+  if (!otherNode) return [];
+  return otherNode.marks.filter((m) => m.type.name !== 'code' &&
+    (!codeNode || codeNode.marks.some((x) => x.eq(m))));
+}
+
+// 停在边界里侧（看着在代码内）时打字应带 code；外侧时打字是普通文字。
+// boundaryMarks 默认把边界 storedMarks 清空，这里按当前视觉侧覆盖回来。
+function syncEdgeStoredMarks(view, edge, side) {
+  const desired = edgeDesiredMarks(view.state, edge, side);
+  const cur = view.state.storedMarks;
+  if (cur && cur.length === desired.length && desired.every((m) => cur.some((x) => x.eq(m)))) return;
+  const tr = view.state.tr.setStoredMarks(desired);
+  tr.setMeta('addToHistory', false);
+  view.dispatch(tr);
+}
+
+function nudgeCodeEdgeCaret(view) {
+  if (view.composing) return;
+  const selFrom = view.state.selection.from;
+  const edge = codeEdgeAt(view.state);
+  if (!edge) {
+    edgeCaretState = { pos: -1, kind: null, side: null };
+    edgeCaretLastPos = selFrom;
+    return;
+  }
+  if (edgeCaretState.pos !== edge.pos || edgeCaretState.kind !== edge.kind) {
+    let side;
+    if (edgeCaretLastPos === edge.pos) side = edgeCaretState.side || 'out';
+    else if (edge.kind === 'start') side = edgeCaretLastPos === edge.pos + 1 ? 'in' : 'out';
+    else side = edgeCaretLastPos === edge.pos - 1 ? 'in' : 'out';
+    edgeCaretState = { pos: edge.pos, kind: edge.kind, side };
+  }
+  edgeCaretLastPos = edge.pos;
+  syncEdgeStoredMarks(view, edge, edgeCaretState.side);
+  renderEdgeCaret(view, edge, edgeCaretState.side);
+}
+
+// 边界上的方向键：先在同一逻辑位置的两格之间切（外侧 ↔ 里侧），
+// 已经在外侧/里侧尽头时返回 false，让浏览器默认逐字移动。
+function edgeArrowCommand(dir) {
+  return (state, dispatch, view) => {
+    if (!view) return false;
+    const edge = codeEdgeAt(state);
+    if (!edge) return false;
+    if (edgeCaretState.pos !== edge.pos || edgeCaretState.kind !== edge.kind) {
+      nudgeCodeEdgeCaret(view);
+      if (edgeCaretState.pos !== edge.pos) return false;
+    }
+    const side = edgeCaretState.side;
+    let toggle = false;
+    if (dir === 'right') toggle = (edge.kind === 'start' && side === 'out') || (edge.kind === 'end' && side === 'in');
+    else toggle = (edge.kind === 'start' && side === 'in') || (edge.kind === 'end' && side === 'out');
+    if (!toggle) return false;
+    edgeCaretState.side = side === 'out' ? 'in' : 'out';
+    edgeCaretLastPos = edge.pos;
+    syncEdgeStoredMarks(view, edge, edgeCaretState.side);
+    renderEdgeCaret(view, edge, edgeCaretState.side);
+    return true;
+  };
 }
 
 function codeEdgeCaretPlugin() {
