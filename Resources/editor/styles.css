@@ -971,3 +971,14 @@ body.split-drag { cursor: col-resize; user-select: none; }
 }
 
 #side-editor .ProseMirror { white-space: pre-wrap; word-wrap: break-word; }
+
+/* ---------- 行内格式不做嵌套渲染 ----------
+   最外层已经是一种行内格式时，里面的粗/斜/删除/高亮不再叠加效果。
+   标注顺序固定为 strong > em > 删除线 > 高亮 > 链接之外：
+   - **粗 *斜* 粗** 里 DOM 是 <em><strong>斜</strong></em>，把 em 的斜体关掉 → 只显示粗体
+   - **粗 ~~删~~ 粗** 里 <strong> 包 <del>，把 del 的删除线关掉 → 只显示粗体
+   源码 round-trip 不受影响（DOM 里标记还在，只是不渲染出第二种样式）。 */
+.pm-doc em:has(strong) { font-style: normal; }
+.pm-doc strong :is(s, del) { text-decoration: none; }
+.pm-doc strong mark.hl { background: none; padding: 0; }
+.pm-doc mark.hl strong { font-weight: normal; }
