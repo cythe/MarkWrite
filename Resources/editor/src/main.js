@@ -2235,7 +2235,7 @@ function syncEdgeStoredMarks(view, edge, side) {
   view.dispatch(tr);
 }
 
-function nudgeCodeEdgeCaret(view) {
+function nudgeCodeEdgeCaret(view, docEdited) {
   if (view.composing) return;
   const selFrom = view.state.selection.from;
   const edge = codeEdgeAt(view.state);
@@ -2244,9 +2244,14 @@ function nudgeCodeEdgeCaret(view) {
     edgeCaretLastPos = selFrom;
     return;
   }
-  if (edgeCaretState.pos !== edge.pos || edgeCaretState.kind !== edge.kind) {
+  const prevEdge = edgeCaretState;
+  if (docEdited && prevEdge.pos >= 0 && prevEdge.kind === edge.kind && Math.abs(edge.pos - prevEdge.pos) <= 1) {
+    // 在边界上删字（Backspace/Delete）：代码缩短后边界逻辑位置跟着挪了 1，
+    // 不能当成「从另一侧走过来」而把光标甩到外侧；保持在原来那一侧。
+    edgeCaretState = { pos: edge.pos, kind: edge.kind, side: prevEdge.side };
+  } else if (prevEdge.pos !== edge.pos || prevEdge.kind !== edge.kind) {
     let side;
-    if (edgeCaretLastPos === edge.pos) side = edgeCaretState.side || 'out';
+    if (edgeCaretLastPos === edge.pos) side = prevEdge.side || 'out';
     else if (edge.kind === 'start') side = edgeCaretLastPos === edge.pos + 1 ? 'in' : 'out';
     else side = edgeCaretLastPos === edge.pos - 1 ? 'in' : 'out';
     edgeCaretState = { pos: edge.pos, kind: edge.kind, side };
@@ -2285,7 +2290,7 @@ function codeEdgeCaretPlugin() {
     view() {
       // 延到当前 update/flush 栈结束之后再摆光标，否则键盘方向键这条路径里
       // PM 的 DOMObserver 会在 flush 末尾把光标又按默认位置写回去。
-      return { update(view) { setTimeout(() => nudgeCodeEdgeCaret(view), 0); } };
+      return { update(view, prevState) { const edited = !!(prevState && prevState.doc !== view.state.doc); setTimeout(() => nudgeCodeEdgeCaret(view, edited), 0); } };
     },
   });
 }
