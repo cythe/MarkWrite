@@ -43,11 +43,31 @@ public static class LinkUpdater
         return next;
     }
 
-    /// <summary>把文本里的图片目录前缀（如 a.assets/）换成新的</summary>
+    /// <summary>
+    /// 把文本里的图片目录前缀（如 a.assets/）换成新的。
+    /// 中文/带空格的名字按 ImageStore 的规则是百分号编码进链接的，这里两种写法都替换。
+    /// </summary>
     public static string ReplaceAssetPrefix(string text, string oldPrefix, string newPrefix, out int hits)
     {
         hits = 0;
         if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(oldPrefix) || oldPrefix == newPrefix) return text;
+        var next = ReplacePrefixRaw(text, oldPrefix, newPrefix, ref hits);
+        var encOld = EncodePrefix(oldPrefix);
+        var encNew = EncodePrefix(newPrefix);
+        if (encOld != oldPrefix || encNew != newPrefix)
+            next = ReplacePrefixRaw(next, encOld, encNew, ref hits);
+        return next;
+    }
+
+    private static string EncodePrefix(string prefix)
+    {
+        if (!prefix.EndsWith('/')) return prefix;
+        return Uri.EscapeDataString(prefix[..^1]) + "/";
+    }
+
+    private static string ReplacePrefixRaw(string text, string oldPrefix, string newPrefix, ref int hits)
+    {
+        if (string.IsNullOrEmpty(oldPrefix) || oldPrefix == newPrefix) return text;
         if (!text.Contains(oldPrefix, StringComparison.Ordinal)) return text;
         var idx = 0;
         var next = text;

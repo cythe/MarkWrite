@@ -312,6 +312,9 @@ public partial class MainWindow
 
             var files = 0;
             var hits = 0;
+            var linkHits = 0;
+            var assetHitsTotal = 0;
+            var assetFiles = 0;
             var failedWrites = 0;
             if (!isDir && !string.Equals(oldName, newName, StringComparison.OrdinalIgnoreCase))
             {
@@ -319,6 +322,7 @@ public partial class MainWindow
                 var upd = LinkUpdater.RenameReferences(root, oldName, newName);
                 files = upd.Files;
                 hits = upd.Hits;
+                linkHits = upd.Hits;
                 failedWrites = upd.Failed;
 
                 // doc-assets 模式：<旧名>.assets/ 目录跟着改名，并把引用一起改掉
@@ -333,6 +337,8 @@ public partial class MainWindow
                         assetsRenamed = true;
                         var assetHits = LinkUpdater.RenameAssetFolder(root, oldName + ".assets/", newName + ".assets/");
                         hits += assetHits.Hits;
+                        assetHitsTotal = assetHits.Hits;
+                        assetFiles = assetHits.Files;
                     }
                     catch (Exception ex) { Toast("图片目录改名失败：" + ex.Message); }
                 }
@@ -367,9 +373,14 @@ public partial class MainWindow
             UpdateChrome();
             ReloadTree();
 
-            if (hits > 0)
-                return $"已重命名，并更新了 {files} 个文件里的 {hits} 处 [[双链]]" +
+            if (linkHits > 0 || assetHitsTotal > 0)
+            {
+                var parts = new List<string>();
+                if (linkHits > 0) parts.Add($"更新了 {files} 个文件里的 {linkHits} 处 [[双链]]");
+                if (assetHitsTotal > 0) parts.Add($"更新了 {assetFiles} 个文件里的 {assetHitsTotal} 处图片链接");
+                return "已重命名，并" + string.Join("、", parts) +
                        (failedWrites > 0 ? $"（{failedWrites} 个文件写入失败，可能只读）" : "");
+            }
             return "已重命名";
         }
         catch (Exception ex)
