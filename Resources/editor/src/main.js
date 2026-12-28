@@ -446,7 +446,7 @@ function buildPlugins() {
 
   // installWikiAutocomplete 必须在最前面：候选面板打开时 Enter/Tab 要先被它吃掉，
   // 排在 keymap 后面的话回车会先被"拆块"处理，双链插不进去
-  return [multiCursorPlugin(), installWikiAutocomplete(), installImageAutocomplete(), boundaryMarks, rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge, markSrcPlugin(), findDecoPlugin,
+  return [multiCursorPlugin(), installWikiAutocomplete(), installImageAutocomplete(), boundaryMarks, rules, keymap(keys), keymap(baseKeymap), history(), taskClick, headingBadge, markSrcPlugin(), codeEdgeCaretPlugin(), findDecoPlugin,
     tableArrowsPlugin, columnResizing({ handleWidth: 6, cellMinWidth: 56 }), tableEditing()];
 }
 
@@ -2125,6 +2125,69 @@ const MARK_SYNTAX = {
   strike: ['~~', '~~'],
   highlight: ['==', '=='],
 };
+
+// 行内 code（以及其它行内 mark）边界上的光标，PM 默认把 DOM 光标放在标记内侧：
+// 代码开头边界显示成 `|this...（像光标进了代码里），代码结尾边界显示成 code|`，
+// 再按一次右箭头就直接跳去下一个汉字。这里在 PM 同步完选区后把 DOM 光标挪到
+// 标记外侧：中|`this... 和 `|示例，这样方向键逐格走、视觉上也停在格式外面。
+function nudgeCodeEdgeCaret(view) {
+  if (view.composing) return;
+  const sel = view.state.selection;
+  if (!sel.empty) return;
+  const $pos = view.state.doc.resolve(sel.from);
+  const parent = $pos.parent;
+  if (!parent.isTextblock || parent.type.name === 'code_block') return;
+  const isCode = (n) => !!(n && n.marks && n.marks.some((m) => m.type.name === 'code'));
+  const beforeCode = isCode($pos.nodeBefore);
+  const afterCode = isCode($pos.nodeAfter);
+  if (beforeCode === afterCode) return; // 不在 code 边界，或在 code 内部
+  const pDom = view.domAtPos(sel.from).node;
+  const p = pDom.nodeType === 1 ? pDom : pDom.parentNode;
+  if (!p) return;
+  const codeEl = p.querySelector && p.querySelector('code');
+  if (!codeEl) return;
+  // 确认 DOM 里的 code 就是边界旁边的那一个
+  const prev = codeEl.previousSibling;
+  const next = codeEl.nextSibling;
+  let node = null, offset = 0;
+  if (afterCode) {
+    if (!prev) return;
+    // 优先落在前面那段文字的末尾：Chrome 把选区放在 contenteditable=false 的
+    // widget 前会被自动推到 widget 后面（变成 `|this...），放在文字末尾才是
+    // 视觉上的「中|`」。
+    const t = prev.previousSibling;
+    if (t && t.nodeType === 3) { node = t; offset = t.nodeValue.length; }
+    else { node = prev.parentNode; offset = Array.prototype.indexOf.call(node.childNodes, prev); }
+  } else {
+    if (!next) return;
+    const t = next.nextSibling;
+    if (t && t.nodeType === 3) { node = t; offset = 0; }
+    else { node = next.parentNode; offset = Array.prototype.indexOf.call(node.childNodes, next) + 1; }
+  }
+  const doc = view.dom.ownerDocument;
+  const dsel = doc.getSelection();
+  if (!dsel) return;
+  // 已经是目标位置就别动（避免 selectionchange 循环）
+  if (dsel.anchorNode === node && dsel.anchorOffset === offset && dsel.isCollapsed) return;
+  const range = doc.createRange();
+  range.setStart(node, offset);
+  range.collapse(true);
+  dsel.removeAllRanges();
+  dsel.addRange(range);
+  // 告诉 PM 我们刚刚挪了 DOM 选区：否则它收到 selectionchange 后读到同一个
+  // 逻辑位置，会把 DOM 光标又按默认（mark 内侧）摆回去。
+  try { if (view.domSel && view.domSel.read) view.domSel.read(); } catch (e) { }
+}
+
+function codeEdgeCaretPlugin() {
+  return new Plugin({
+    view() {
+      // 延到当前 update/flush 栈结束之后再摆光标，否则键盘方向键这条路径里
+      // PM 的 DOMObserver 会在 flush 末尾把光标又按默认位置写回去。
+      return { update(view) { setTimeout(() => nudgeCodeEdgeCaret(view), 0); } };
+    },
+  });
+}
 
 function markSrcSpan(text) {
   const el = document.createElement('span');
