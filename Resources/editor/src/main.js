@@ -336,8 +336,8 @@ function buildPlugins() {
       textblockTypeInputRule(/^(#{1,6})\s$/, schema.nodes.heading, (m) => ({ level: m[1].length })),
       textblockTypeInputRule(/^```$/, schema.nodes.code_block),
       // 手打 markdown 标记就地转换：**粗** *斜* `行内代码` ~~删~~
-      markRule(/(\*\*|__)([^*_]+)(?:\*\*|__)$/, schema.marks.strong),
-      markRule(/(?:^|[^*_])(\*|_)([^*_]+)(?:\*|_)$/, schema.marks.em),
+      markRule(/(\*\*)([^*]+)(?:\*\*)$/, schema.marks.strong),
+      markRule(/(?:^|[^*])(\*)([^*]+)(?:\*)$/, schema.marks.em),
       markRule(/(~~)([^~]+)(?:~~)$/, schema.marks.strike),
       markRule(/(`)([^`]+)(?:`)$/, schema.marks.code),
       markRule(/(==)([^=]+)(?:==)$/, schema.marks.highlight),
@@ -764,13 +764,25 @@ function enterInTable(state, dispatch, view) {
    prosemirror-inputrules 只给块级规则，mark 规则得自己写（官方示例里那个 markInputRule）。 */
 function markRule(regexp, markType, getAttrs) {
   // match[1] = 开标记，match[2] = 内容；开标记前面可能还粘着一个普通字符
-  // （正则里的 (?:^|[^*_]) 用来防止匹配到词中间），那个字符必须留着，
+  // （正则里的 (?:^|[^*]) 用来防止匹配到词中间），那个字符必须留着，
   // 只删标记本身 —— 早先按"删到内容起点"的写法会把前一个字一起吞掉，
   // 在单元格里就会把整张表搞坏。
   return new InputRule(regexp, (state, match, start, end) => {
     const marker = match[1];
     const text = match[2];
     if (!text) return null;
+    // 光标正处在未闭合的行内代码里（比如刚打了 ` 然后写 ./hdc_std.exe ... <path_）：
+    // 这里面的 * 都是代码字符，不能当 markdown 标记就地转换。
+    // 注意 handler 拿到的 state 还没插入本次字符，要数的是「匹配起点之前」的反引号。
+    try {
+      const $start = state.doc.resolve(start);
+      if ($start.parent.isTextblock) {
+        const before = $start.parent.textBetween(0, $start.parentOffset);
+        let ticks = 0;
+        for (let i = 0; i < before.length; i++) if (before.charCodeAt(i) === 96) ticks++;
+        if (ticks % 2 === 1) return null;
+      }
+    } catch (e) { }
     const attrs = getAttrs instanceof Function ? getAttrs(match) : getAttrs;
     const tr = state.tr;
     const contentStart = start + match[0].indexOf(text);
